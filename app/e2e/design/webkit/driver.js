@@ -10,12 +10,28 @@ const until = async (what, ok) => {
   }
   throw new Error(`timed out waiting for ${what}`);
 };
-// By accessible name, as Playwright's `getByRole(role, { name })`: a case-insensitive substring of the label or text.
+// An element's accessible name in the accname order Playwright's `getByRole` follows (#766): `aria-labelledby`'s
+// targets, else `aria-label`, else its native `<label>`s, else its own text. A box named by `aria-label` inside a
+// `<label>` (Settings → Athlete's "FTP, W", whose label text is the unit) is named by the attribute, not the label.
+const text = (e) => e.textContent.trim();
+const accessibleName = (e) => {
+  const by = e.getAttribute("aria-labelledby");
+  if (by)
+    return by
+      .split(/\s+/)
+      .map((id) => document.getElementById(id))
+      .filter(Boolean)
+      .map(text)
+      .join(" ");
+  const label = e.getAttribute("aria-label")?.trim();
+  if (label) return label;
+  const labels = [...(e.labels ?? [])].map(text).join(" ");
+  return labels || text(e);
+};
+// By accessible name, as Playwright's `getByRole(role, { name })`: a case-insensitive substring of the name.
 const named = (selector, name) =>
   [...document.querySelectorAll(selector)].find((e) =>
-    (e.getAttribute("aria-label") ?? e.textContent)
-      .toLowerCase()
-      .includes(name.toLowerCase()),
+    accessibleName(e).toLowerCase().includes(name.toLowerCase()),
   );
 await until("the fixture", () => window.__fixture);
 await window.__fixture.settled();
@@ -29,15 +45,9 @@ await press("[role=option]", job.picks ?? []);
 await press("button", job.clicks ?? []);
 await press("[role=option]", job.rows ?? []);
 // Fills as Playwright's `fill`: the box's own value setter (React tracks the value it last rendered), then one input
-// event. A text box is found by its label, as `getByRole("textbox", { name })`.
+// event. A text box is found by its accessible name, as `getByRole("textbox", { name })`.
 for (const f of job.fills ?? []) {
-  const box = await until(f.label, () =>
-    [...document.querySelectorAll("textarea, input")].find((e) =>
-      [...(e.labels ?? [])].some((l) =>
-        l.textContent.toLowerCase().includes(f.label.toLowerCase()),
-      ),
-    ),
-  );
+  const box = await until(f.label, () => named("textarea, input", f.label));
   const proto = Object.getPrototypeOf(box);
   Object.getOwnPropertyDescriptor(proto, "value").set.call(box, f.text);
   box.dispatchEvent(new Event("input", { bubbles: true }));
