@@ -38,6 +38,17 @@ function mount(draft: string, locked = false) {
   };
 }
 const task = () => act(() => new Promise((r) => setTimeout(r)));
+/** A key read from the DOM: `insert` at `at` (default: the cursor), the cursor after it. */
+const key = (el: HTMLElement, insert: string, at?: number) =>
+  act(() => {
+    const v = viewOf(el);
+    const from = at ?? v.state.selection.main.head;
+    v.dispatch({
+      changes: { from, insert },
+      selection: { anchor: from + insert.length },
+      userEvent: "input.type",
+    });
+  });
 
 test("the rider's change reaches the model; none is sent when the document equals the draft", () => {
   const t = mount("5m 50%");
@@ -191,4 +202,65 @@ test("the content is a multi-line text box with the attributes it was given", ()
   expect(t.content.getAttribute("aria-multiline")).toBe("true");
   expect(t.content.getAttribute("aria-label")).toBe("Text");
   expect(t.content.getAttribute("spellcheck")).toBe("false");
+});
+
+test("keys typed before the model's answer is shown are never undone by that older draft", () => {
+  // Two keys between renders: the model's render of "xa" (and its effects) arrive after the view already sent "xab".
+  const t = mount("x");
+  const v = viewOf(t.content);
+  key(t.content, "a", 1);
+  key(t.content, "b");
+  t.model("xa");
+  expect(textOf(t.content)).toBe("xab");
+  expect(v.state.selection.main.head).toBe(3);
+  t.model("xab");
+  expect(textOf(t.content)).toBe("xab");
+  // The next key lands where the cursor is, at the end.
+  key(t.content, "c");
+  expect(textOf(t.content)).toBe("xabc");
+  expect(t.onEdit.mock.calls).toEqual([["xa"], ["xab"], ["xabc"]]);
+  // A model change after the echoes is still followed.
+  t.model("Xabc");
+  expect(textOf(t.content)).toBe("Xabc");
+});
+
+test("a model change during a composition is applied after the composed text reached the model; neither is lost", async () => {
+  const t = mount('"Cte" 5m 50%\n10m 90%');
+  fireEvent.compositionStart(t.content);
+  key(t.content, "^", 2);
+  act(() =>
+    viewOf(t.content).dispatch({
+      changes: { from: 2, to: 3, insert: "ô" },
+      userEvent: "input.type.compose",
+    }),
+  );
+  // The model changes the second line meanwhile (an outline edit).
+  t.model('"Cte" 5m 50%\n12m 90%');
+  expect(textOf(t.content)).toBe('"Côte" 5m 50%\n10m 90%');
+  expect(t.onEdit).not.toHaveBeenCalled();
+  fireEvent.compositionEnd(t.content);
+  await task();
+  // First the composed text, then the model's change on top of it, both through the model.
+  expect(t.onEdit.mock.calls).toEqual([
+    ['"Côte" 5m 50%\n10m 90%'],
+    ['"Côte" 5m 50%\n12m 90%'],
+  ]);
+  expect(textOf(t.content)).toBe('"Côte" 5m 50%\n12m 90%');
+  // The model took both: its draft is the merged text, and the view stays.
+  t.model('"Côte" 5m 50%\n10m 90%');
+  t.model('"Côte" 5m 50%\n12m 90%');
+  expect(textOf(t.content)).toBe('"Côte" 5m 50%\n12m 90%');
+  expect(t.onEdit).toHaveBeenCalledTimes(2);
+});
+
+test("a model that refuses the composed text (the lock) is followed: its draft wins", async () => {
+  const t = mount("5m 50%");
+  fireEvent.compositionStart(t.content);
+  act(() => setText(t.content, "5m 50%é"));
+  t.model("6m 50%", true);
+  fireEvent.compositionEnd(t.content);
+  await task();
+  // The model kept "6m 50%" (it refused both edits): the next render shows it.
+  t.model("6m 50%", true);
+  expect(textOf(t.content)).toBe("6m 50%");
 });

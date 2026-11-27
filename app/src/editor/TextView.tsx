@@ -8,15 +8,21 @@
 //   `edit(text, at)`). A change that comes from the model (undo, redo, an outline edit, load, an AI rewrite) is
 //   dispatched in as one replacement of the changed region (`externalChange`: the common prefix and suffix are kept,
 //   so a cursor outside the change stays put), annotated `external`; the update listener never calls `onEdit` for it.
-// - Nothing is dispatched when the draft equals the document (the change came from here), and nothing in either
-//   direction while a composition (IME, dead key) is in progress: the composed text reaches the model when it ends,
-//   then the view follows the model's draft again, so a composition is never cut.
+// - Nothing is dispatched when the draft equals the document (the change came from here), nor for a draft the rider
+//   has typed past (keys faster than renders), and nothing in either direction while a composition (IME, dead key) is
+//   in progress: the composed text reaches the model when it ends, then a model change that arrived meanwhile is
+//   applied on top of it (`Follow`), so a composition is never cut and the model's change is never lost.
 // - The AI lock (#112) makes the view read-only (`EditorState.readOnly`, `EditorView.editable`, in a compartment).
 // - Tab is not bound, so Tab and Shift+Tab move focus as from any text box (§2.7, WCAG 2.1.2); the box is named by its
 //   heading (`aria-labelledby`: a `<label for>` cannot name a `div`) and described by the problem under it.
-import { Annotation, Compartment, EditorState } from "@codemirror/state";
+import {
+  Annotation,
+  ChangeSet,
+  Compartment,
+  EditorState,
+} from "@codemirror/state";
 import { EditorView, ViewPlugin, type ViewUpdate } from "@codemirror/view";
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef } from "react";
 
 /** Marks a transaction that follows the model: the view never reports it back as an edit. */
 const external = Annotation.define<boolean>();
@@ -71,14 +77,26 @@ interface Owner {
 }
 
 /**
- * Keeps the view and the model's draft in step (header comment). `follow` is called on every render with the draft;
- * the update listener reports the rider's changes.
+ * Keeps the view and the model's draft in step (header comment). `follow` runs after every render with the draft the
+ * model shows; the update listener reports the rider's changes.
+ *
+ * - The rider's texts the model has not shown yet are `unseen`, in order. A draft equal to one of them is the model
+ *   catching up (an older one arrives when keys come faster than renders): it is never dispatched, so it cannot undo
+ *   the keys typed after it. Any other draft is the model's own change and is shown.
+ * - A composition's changes are collected (`composed`, from the document it started on). A model change that arrives
+ *   meanwhile waits (`queued`); when the composition ends, the composed text is sent first, then the model's change,
+ *   mapped over the composed changes, is applied on top and sent too, so neither is lost and both go through the
+ *   model (ADR-0011 §2.2). A model that refuses them (the lock) keeps its draft, which the next render shows.
  */
 class Follow {
-  /** A rider's change held back while a composition is in progress. */
-  held = false;
   /** The text the model was last given or last showed: a document equal to it is not sent again. */
   known: string;
+  /** Texts sent to the model and not yet seen back as its draft, oldest first. */
+  unseen: string[] = [];
+  /** The composition in progress: the document it started on and its changes so far; null outside one. */
+  composing: { start: string; changes: ChangeSet } | null = null;
+  /** The model's latest draft that arrived during the composition, to apply when it ends. */
+  queued: string | null = null;
   constructor(
     readonly view: EditorView,
     readonly owner: Owner,
@@ -86,36 +104,65 @@ class Follow {
     this.known = view.state.doc.toString();
   }
   update(u: ViewUpdate) {
-    const mine = u.transactions.some(
+    const mine = u.transactions.filter(
       (tr) => tr.docChanged && !tr.annotation(external),
     );
-    if (!mine) return;
-    if (u.view.compositionStarted) this.held = true;
-    else this.send();
+    if (mine.length === 0) return;
+    if (!u.view.compositionStarted) return this.send();
+    for (const tr of mine)
+      this.composing = this.composing
+        ? {
+            start: this.composing.start,
+            changes: this.composing.changes.compose(tr.changes),
+          }
+        : { start: tr.startState.doc.toString(), changes: tr.changes };
   }
   /** Report the document to the model, unless the model has it already. */
   send() {
-    this.held = false;
     const text = this.view.state.doc.toString();
     if (text === this.known) return;
     this.known = text;
+    this.unseen.push(text);
     this.owner.current.onEdit(text);
   }
-  /** A composition ended: what it composed reaches the model, else the view follows the model again. */
+  /** A composition ended: the composed text reaches the model, then a model change that waited is applied on it. */
   settle() {
     if (this.view.compositionStarted) return;
-    if (this.held) this.send();
-    else this.follow();
+    const { composing, queued } = this;
+    this.composing = null;
+    this.queued = null;
+    if (!composing) return this.follow();
+    this.send();
+    if (queued === null) return;
+    const model = ChangeSet.of(
+      externalChange(composing.start, queued),
+      composing.start.length,
+    );
+    this.view.dispatch({
+      changes: model.map(composing.changes),
+      annotations: external.of(true),
+    });
+    this.send();
   }
-  /** Show the model's draft: one external replacement, never while composing, nothing if it is already shown. */
+  /** Show the model's draft: one external replacement, never while composing, never an older draft of the rider's. */
   follow() {
-    const { view } = this;
     const draft = this.owner.current.draft;
+    const at = this.unseen.indexOf(draft);
+    if (at >= 0) {
+      // The model caught up to the rider's text `at`: nothing to show, and the later ones are still on their way.
+      this.unseen.splice(0, at + 1);
+      return;
+    }
+    if (draft === this.known && this.unseen.length === 0) return;
+    if (this.view.compositionStarted) {
+      if (draft !== this.view.state.doc.toString()) this.queued = draft;
+      return;
+    }
+    this.unseen = [];
     this.known = draft;
-    if (view.compositionStarted) return;
-    const doc = view.state.doc.toString();
+    const doc = this.view.state.doc.toString();
     if (doc === draft) return;
-    view.dispatch({
+    this.view.dispatch({
       changes: externalChange(doc, draft),
       annotations: external.of(true),
     });
@@ -164,8 +211,11 @@ export function TextView(props: Props) {
   const view = useRef<{ view: EditorView; follow: Follow } | null>(null);
   const lock = useRef(new Compartment());
   const attrs = useRef(new Compartment());
-  useEffect(() => {
+  // Synchronously after each commit, before any later key can be read: the view never compares with a draft older
+  // than the one on screen. Every render, so a draft the model kept (it refused an edit) is shown again too.
+  useLayoutEffect(() => {
     owner.current = props;
+    view.current?.follow.follow();
   });
   useEffect(() => {
     const plugin = followPlugin(owner);
@@ -187,7 +237,7 @@ export function TextView(props: Props) {
       v.destroy();
     };
   }, []);
-  const { draft, locked, attributes } = props;
+  const { locked, attributes } = props;
   const attrKey = JSON.stringify(attributes);
   useEffect(() => {
     view.current?.view.dispatch({
@@ -197,9 +247,6 @@ export function TextView(props: Props) {
       ],
     });
   }, [locked, attrKey]);
-  useEffect(() => {
-    view.current?.follow.follow();
-  }, [draft]);
   return <div ref={host} className="editor-dsl" />;
 }
 

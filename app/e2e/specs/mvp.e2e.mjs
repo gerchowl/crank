@@ -222,6 +222,37 @@ describe("MVP walk (#256 critical path, sim)", () => {
         timeout: UI_MS,
         timeoutMsg: `${what}: the outline never had ${n} rows`,
       });
+    /**
+     * Waits until the text box holds exactly `text`. Read line by line (CodeMirror draws a `div` per line, and
+     * WKWebView's WebDriver text joins them without the newline), so a missing or extra newline still fails.
+     */
+    const dslIs = async (text, what) => {
+      let last = null;
+      await browser
+        .waitUntil(
+          async () =>
+            (last = await browser.execute((xpath) => {
+              const box = document.evaluate(
+                xpath,
+                document,
+                null,
+                XPathResult.FIRST_ORDERED_NODE_TYPE,
+                null,
+              ).singleNodeValue;
+              return box
+                ? [...box.querySelectorAll(".cm-line")]
+                    .map((l) => l.textContent)
+                    .join("\n")
+                : null;
+            }, sel.editorText)) === text,
+          { timeout: UI_MS },
+        )
+        .catch(() => {
+          throw new Error(
+            `${what}: the text box holds ${JSON.stringify(last)}, not ${JSON.stringify(text)}`,
+          );
+        });
+    };
     /** Sets a box of the selected node's form. */
     const set = async (label, value) => {
       await $(sel.blockField(label)).clearValue();
@@ -248,19 +279,19 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await $(sel.outlineTool("Delete")).click();
     await rows(3, "Delete");
     // The real core printed every step: the text view holds the canonical text.
-    await expect($(sel.editorText)).toHaveText(WORKOUT_DSL, { wait: UI_MS });
+    await dslIs(WORKOUT_DSL, "the outline-built text");
     // #759, ADR-0011 §2.2: typing in the text box (CodeMirror in WKWebView) is read by the real core, one burst is one
     // undo step, and Cmd+Z in the box undoes it in the text and the outline alike (the model's history, not the DOM's).
     await $(sel.editorText).click();
     await browser.keys([Key.Command, Key.ArrowDown]);
     await browser.keys([Key.Enter, ...TYPED_STEP]);
     await rows(4, "a step typed in the text");
-    await expect($(sel.editorText)).toHaveText(`${WORKOUT_DSL}\n${TYPED_STEP}`);
+    await dslIs(`${WORKOUT_DSL}\n${TYPED_STEP}`, "the typed step");
     await browser.keys([Key.Command, "z"]);
     await rows(3, "Cmd+Z after typing");
-    await expect($(sel.editorText)).toHaveText(WORKOUT_DSL);
+    await dslIs(WORKOUT_DSL, "Cmd+Z after typing");
     await $(sel.editorName).setValue(WORKOUT);
-    await expect($(sel.editorText)).toHaveText(WORKOUT_DSL);
+    await dslIs(WORKOUT_DSL, "after naming");
     await expect($(sel.editorName)).toHaveValue(WORKOUT);
     await expect($(sel.editorButton("Save"))).toBeEnabled({ wait: UI_MS });
     await $(sel.editorButton("Save")).click();

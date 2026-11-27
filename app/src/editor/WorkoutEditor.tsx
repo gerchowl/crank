@@ -544,6 +544,9 @@ export function WorkoutEditor({
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (!(e.metaKey || e.ctrlKey) || e.altKey || e.key.toLowerCase() !== "z")
         return;
+      // A key that belongs to an IME or dead-key composition is the input method's (ADR-0011 §2.2): an undo then
+      // would change the text under the composition.
+      if (e.isComposing) return;
       e.preventDefault();
       // From the outline (a row or the toolbar) focus follows the restored selection, only when there was a step to
       // undo or redo (nothing to undo, or the lock, changes nothing and must not move focus later).

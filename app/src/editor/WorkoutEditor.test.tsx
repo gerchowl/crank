@@ -298,3 +298,20 @@ test("Tab and Shift+Tab move focus out of the text box (no keyboard trap)", asyn
   expect(document.activeElement).not.toBe(box);
   expect(textOf(box)).toBe(text("sweet-spot"));
 });
+
+test("Cmd/Ctrl+Z during a composition is the input method's: nothing is undone", async () => {
+  const { box } = await open();
+  setText(box, text("sweet-spot-4x"));
+  await waitFor(() => expect(rows()[1]).toBe("4 ×"));
+  const e = new KeyboardEvent("keydown", {
+    key: "z",
+    metaKey: true,
+    isComposing: true,
+    bubbles: true,
+    cancelable: true,
+  });
+  act(() => void box.dispatchEvent(e));
+  expect(e.defaultPrevented).toBe(false);
+  expect(textOf(box)).toBe(text("sweet-spot-4x"));
+  expect(rows()[1]).toBe("4 ×");
+});
