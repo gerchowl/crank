@@ -44,13 +44,23 @@ const press = async (selector, names) => {
 await press("[role=option]", job.picks ?? []);
 await press("button", job.clicks ?? []);
 await press("[role=option]", job.rows ?? []);
-// Fills as Playwright's `fill`: the box's own value setter (React tracks the value it last rendered), then one input
-// event. A text box is found by its accessible name, as `getByRole("textbox", { name })`.
+// Fills as Playwright's `fill`. A text box is found by its accessible name, as `getByRole("textbox", { name })`. An
+// input gets its own value setter (React tracks the value it last rendered), then one input event; the DSL text
+// (CodeMirror's contenteditable, ADR-0011 §2.1) gets its content selected and replaced by `insertText`, the editing
+// command a paste or a keystroke runs, which CodeMirror reads back from the DOM as it reads typing.
 for (const f of job.fills ?? []) {
-  const box = await until(f.label, () => named("textarea, input", f.label));
-  const proto = Object.getPrototypeOf(box);
-  Object.getOwnPropertyDescriptor(proto, "value").set.call(box, f.text);
-  box.dispatchEvent(new Event("input", { bubbles: true }));
+  const box = await until(f.label, () =>
+    named("textarea, input, [contenteditable=true]", f.label),
+  );
+  if (box.isContentEditable) {
+    box.focus();
+    document.execCommand("selectAll");
+    document.execCommand("insertText", false, f.text);
+  } else {
+    const proto = Object.getPrototypeOf(box);
+    Object.getOwnPropertyDescriptor(proto, "value").set.call(box, f.text);
+    box.dispatchEvent(new Event("input", { bubbles: true }));
+  }
   await window.__fixture.settled();
 }
 await press("button", job.after ?? []);
