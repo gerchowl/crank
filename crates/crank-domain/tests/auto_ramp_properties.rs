@@ -192,7 +192,11 @@ fn any_nodes() -> impl Strategy<Value = Vec<WorkoutNode>> {
         (1u32..600).prop_map(|s| StepEnd::Time {
             s: f64::from(s).into()
         }),
-        (1u32..50).prop_map(|kj| StepEnd::Kj { kj: f64::from(kj) }),
+        // At most 1 kJ: at 1 W that is 1,000 s, so 24 steps × 27 reps stay under the
+        // 604,800 s trace bound.
+        (1u32..=10).prop_map(|kj| StepEnd::Kj {
+            kj: f64::from(kj) / 10.
+        }),
         Just(StepEnd::Lap),
         Just(StepEnd::HrRecovery {
             target_bpm: 118.,
