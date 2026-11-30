@@ -790,7 +790,7 @@
     "status": "ok",
     "value": 1.1145598833392374
   },
-  "version": 1,
+  "version": 2,
   "wbal": {
     "coverage": 0.995,
     "status": "ok",

@@ -26,7 +26,7 @@ fn snapshot() -> AthleteSnapshot {
         ..AthleteSnapshot::default()
     }
 }
-/// A riding second at `p` W and `hr` bpm, 90 rpm, 8 m/s.
+/// A riding second at `p` W and `hr` bpm, 90 rpm, 8 m/s, recorded without an ERG target.
 fn sec(p: Option<f64>, hr: Option<f64>) -> RecordSecond {
     RecordSecond {
         power: p,
@@ -34,6 +34,13 @@ fn sec(p: Option<f64>, hr: Option<f64>) -> RecordSecond {
         speed: Some(8.),
         hr,
         workout_s: Some(0.),
+        control: Some(RecordControl {
+            target_w: None,
+            compliance: ComplianceClass::NoTarget,
+            adj_rider_pct: 0.,
+            adj_coach_pct: 0.,
+            block_end: None,
+        }),
         ..RecordSecond::default()
     }
 }
@@ -288,6 +295,85 @@ fn load_trend_uses_the_exact_decay() {
     near(t[1].ctl, 100. * c * (1. - c));
     near(t[1].tsb, 100. * c - 100. * a);
     near(t[2].ctl, t[1].ctl + (50. - t[1].ctl) * c);
+}
+
+#[test]
+fn a_nan_tss_never_spreads_through_the_load_trend() {
+    let t = load_trend(&[100., f64::NAN, f64::INFINITY, 50.]);
+    let zero = load_trend(&[100., 0., 0., 50.]);
+    assert_eq!(t, zero);
+    assert!(
+        t.iter()
+            .all(|d| d.ctl.is_finite() && d.atl.is_finite() && d.tsb.is_finite())
+    );
+}
+
+// ---- Non-finite values are never Ok (#769 review) ----
+
+/// Every `Ok` number of an analysis is finite, so its JSON decodes back (JSON has no NaN).
+fn round_trips(a: &RideAnalysis) {
+    let json = serde_json::to_string(a).expect("an analysis serializes");
+    assert!(
+        !json.contains("null,\"coverage\"") && !json.contains("\"value\":null"),
+        "{json}"
+    );
+    let back: RideAnalysis = serde_json::from_str(&json).expect("a stored analysis decodes");
+    assert_eq!(&back, a);
+}
+
+#[test]
+fn an_all_zero_ride_has_no_nan_metric() {
+    // A minute and more of coasting: power 0 W, no pedalling, HR present.
+    let mut s = constant(2400, 0., 120.);
+    for x in &mut s {
+        x.cadence = Some(0.);
+    }
+    let a = analyse(&ride(s));
+    round_trips(&a);
+    near(v(&a.avg_power_w), 0.);
+    near(v(&a.np_w), 0.);
+    assert_eq!(reason(&a.variability_index), "average power is 0 W");
+    assert_eq!(
+        reason(&a.efficiency_factor),
+        "average power over the steady part is 0 W"
+    );
+    assert_eq!(
+        reason(&a.decoupling_pct),
+        "average power over the steady part is 0 W"
+    );
+    assert_eq!(reason(&a.cadence_avg_rpm), "no pedalling");
+    assert_eq!(a.moving_s, 0);
+    let d = a.durability.value().unwrap();
+    // 0 kJ never reaches a checkpoint.
+    assert!(d.iter().all(|p| matches!(p.pct, Metric::Invalid { .. })));
+}
+
+#[test]
+fn a_coasting_free_block_has_no_nan_metric() {
+    // Hard work, then 25 min of coasting in a free block: the self-paced best is 0 W, so the
+    // durability ratio would be x / 0.
+    let mut s: Vec<RecordSecond> = (0..1800).map(|_| erg(300., Some(300.))).collect();
+    s.extend(constant(1500, 0., 110.));
+    let mut input = ride(s);
+    input.athlete = Some(AthleteSnapshot {
+        weight: Some(measured(50.)),
+        ..snapshot()
+    });
+    let a = analyse(&input);
+    round_trips(&a);
+    let d = a.durability.value().unwrap();
+    assert_eq!(reason(&d[0].pct), "the ride's self-paced best 1:00 is 0 W");
+    assert!(a.mmp_self_paced.iter().all(|p| p.watts.abs() < 1e-9));
+}
+
+#[test]
+fn a_version_2_second_without_control_is_not_self_paced() {
+    let mut s = constant(120, 200., 140.);
+    for x in &mut s[60..] {
+        x.control = None;
+    }
+    let mask = self_paced(&ride(s));
+    assert!(mask[..60].iter().all(|m| *m) && mask[60..].iter().all(|m| !*m));
 }
 
 // ---- Gaps and pauses (§2.3.1.1) ----
@@ -707,4 +793,32 @@ fn intervals_per_block_with_pauses_on_target_and_end() {
     );
     assert_eq!(reason(&last.on_target), "no counted ERG seconds");
     near(v(&a.on_target), 0.75);
+}
+
+/// The cost of `analyse` on a 4 h ride (it runs in `finish` on the engine task, #769 review).
+/// Run with `cargo nextest run -p crank-domain --release --run-ignored only analyse_a_4_h_ride`.
+#[test]
+#[ignore = "a timing measurement, not a check: run it by hand"]
+fn analyse_a_4_h_ride() {
+    let s: Vec<RecordSecond> = (0..4 * 3600)
+        .map(|i| {
+            let p = f64::from(150 + (i * 37) % 200);
+            if i % 997 < 5 {
+                sec(None, Some(140.))
+            } else {
+                erg(p, (i % 1800 < 900).then_some(200.))
+            }
+        })
+        .collect();
+    let mut input = ride(s);
+    input.athlete = Some(AthleteSnapshot {
+        weight: Some(measured(40.)),
+        ..snapshot()
+    });
+    let start = std::time::Instant::now();
+    let runs = 10;
+    for _ in 0..runs {
+        std::hint::black_box(analyse(std::hint::black_box(&input)));
+    }
+    println!("analyse, 4 h ride: {:?} per call", start.elapsed() / runs);
 }

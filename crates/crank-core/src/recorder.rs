@@ -60,7 +60,7 @@ fn record_error(e: &StoreError) -> RecordError {
 impl RideRecorder for StoreRecorder {
     fn start(&mut self, metrics: &[&str]) -> Result<(), RecordError> {
         let m = &self.meta;
-        let compiled = with_version(&m.compiled).and_then(|v| CompiledJson::parse(&v));
+        let compiled = with_version(&m.compiled, 1).and_then(|v| CompiledJson::parse(&v));
         self.store
             .start_ride(NewRide {
                 id: m.id.clone(),
@@ -128,7 +128,7 @@ impl RideRecorder for StoreRecorder {
     }
     fn finish(&mut self, how: RideFinish) -> Result<(), RecordError> {
         let summary = summarize(&self.rows, &self.meta);
-        let json = with_version(&summary)
+        let json = with_version(&summary, SUMMARY_VERSION)
             .and_then(|v| RideSummaryJson::parse(&v))
             .map_err(|e| record_error(&e))?;
         self.store
@@ -146,13 +146,20 @@ fn end_cause(how: RideFinish) -> EndCause {
         RideFinish::Stopped => EndCause::RiderEnd,
     }
 }
-/// Serialize `value` as a JSON object with the `v` envelope of the store's columns.
-fn with_version<T: serde::Serialize>(value: &T) -> Result<String, StoreError> {
+/// The `v` of a stored `ride.summary_json` (#718). 2: the values of the domain analysis (NP run by
+/// run, paused seconds in the duration only, a metric below its coverage minimum `null`). 1: the
+/// summary before it, whose NP and averages joined power across gaps and pauses. Both decode to
+/// the same [`RideSummary`] and readers show them alike (`core.rs` `Core::rides_list`); the
+/// ride's `ride_analysis` (#719) is what tells them apart and replaces a v1 figure.
+const SUMMARY_VERSION: u32 = 2;
+
+/// Serialize `value` as a JSON object with the `v` envelope `version` of the store's columns.
+fn with_version<T: serde::Serialize>(value: &T, version: u32) -> Result<String, StoreError> {
     let invalid = |reason: String| StoreError::InvalidInput(reason);
     let mut v = serde_json::to_value(value).map_err(|e| invalid(e.to_string()))?;
     v.as_object_mut()
         .ok_or_else(|| invalid("not an object".into()))?
-        .insert("v".into(), 1.into());
+        .insert("v".into(), version.into());
     Ok(v.to_string())
 }
 
@@ -341,6 +348,18 @@ mod tests {
         let secs: Vec<f64> = s.blocks.iter().map(|b| b.actual_s).collect();
         assert_eq!(secs, [5.0, 0.0, 7.0]);
         assert!(s.blocks[1].actual_w.is_none());
+    }
+
+    #[test]
+    fn the_summary_envelope_is_version_2() {
+        let s = summarize(&[], &meta(vec![]));
+        let json = with_version(&s, SUMMARY_VERSION).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(v["v"], 2);
+        // A version-1 summary decodes to the same shape.
+        let mut old = v.clone();
+        old["v"] = 1.into();
+        assert_eq!(serde_json::from_value::<RideSummary>(old).unwrap(), s);
     }
 
     #[test]

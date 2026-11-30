@@ -136,7 +136,9 @@ pub const ATL_DAYS: f64 = 7.;
 /// first ride: `CTL_d = CTL_{d−1} + (TSS_d − CTL_{d−1})·(1 − e^(−1/42))` (ATL with 7), both 0
 /// before the first day, `TSB_d = CTL_{d−1} − ATL_{d−1}`; the exact decay, not `1/τ`. A
 /// descriptive trend with generic constants, never a prediction (13; \[busso2023\],
-/// \[vermeire2022\]). A day without rides (or a ride without TSS) is 0.
+/// \[vermeire2022\]). A day without rides is 0, and so is a TSS that is not finite: a ride
+/// without TSS "adds 0" (ADR-0009 §2.3.1.2 "Trends"; the caller counts such rides for the chart's
+/// "n rides without TSS"), so one bad value can never spread through every later day.
 #[must_use]
 pub fn load_trend(daily_tss: &[f64]) -> Vec<LoadDay> {
     let ctl_gain = 1. - libm::exp(-1. / CTL_DAYS);
@@ -145,6 +147,7 @@ pub fn load_trend(daily_tss: &[f64]) -> Vec<LoadDay> {
     daily_tss
         .iter()
         .map(|&tss| {
+            let tss = if tss.is_finite() { tss } else { 0. };
             let tsb = ctl - atl;
             ctl += (tss - ctl) * ctl_gain;
             atl += (tss - atl) * atl_gain;

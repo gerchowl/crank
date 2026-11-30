@@ -42,7 +42,10 @@ use std::collections::BTreeMap;
 /// The version of [`analyse`]'s whole output (ADR-0009 §2.2.2). Bump it with any change of an
 /// output (a formula, a validity rule, a bin width) and regenerate the golden fixture
 /// (`just analysis-fixture`); the `analysis_golden` test fails otherwise.
-pub const ANALYSIS_VERSION: u32 = 1;
+///
+/// 2 (#769 review): a value that is not finite is invalid, never `Ok`; a version-2 second
+/// without its control metrics is not self-paced.
+pub const ANALYSIS_VERSION: u32 = 2;
 
 /// The MMP durations, s (ADR-0009 §2.3.1.2): 1–30 s, then 1–240 min.
 pub const MMP_DURATIONS_S: [u32; 29] = [
@@ -111,19 +114,74 @@ impl<T> Metric<T> {
             Self::Invalid { .. } => None,
         }
     }
-    fn of(coverage: f64, r: Result<T, String>) -> Self {
+    /// The one constructor of a metric: a value or coverage that is not finite (a 0 / 0 on an
+    /// all-zero ride) is invalid, never `Ok`, so a stored analysis always decodes (JSON has no
+    /// NaN; ADR-0009 §2.2.7).
+    fn of(coverage: f64, r: Result<T, String>) -> Self
+    where
+        T: Finite,
+    {
         match r {
-            Ok(value) => Self::Ok { value, coverage },
+            Ok(value) if value.finite() && coverage.is_finite() => Self::Ok { value, coverage },
+            Ok(_) => Self::Invalid {
+                reason: "not a finite value".into(),
+            },
             Err(reason) => Self::Invalid { reason },
         }
     }
-    fn then<U>(&self, f: impl FnOnce(&T, f64) -> Result<U, String>) -> Metric<U> {
+    fn then<U: Finite>(&self, f: impl FnOnce(&T, f64) -> Result<U, String>) -> Metric<U> {
         match self {
             Self::Ok { value, coverage } => Metric::of(*coverage, f(value, *coverage)),
             Self::Invalid { reason } => Metric::Invalid {
                 reason: reason.clone(),
             },
         }
+    }
+}
+
+/// A value every number of which is finite: what [`Metric::of`] admits as `Ok`.
+trait Finite {
+    fn finite(&self) -> bool;
+}
+impl Finite for f64 {
+    fn finite(&self) -> bool {
+        self.is_finite()
+    }
+}
+impl Finite for [u32; 7] {
+    fn finite(&self) -> bool {
+        true
+    }
+}
+impl Finite for RideCategory {
+    fn finite(&self) -> bool {
+        true
+    }
+}
+impl Finite for HrZoneTime {
+    fn finite(&self) -> bool {
+        true
+    }
+}
+impl Finite for Distance {
+    fn finite(&self) -> bool {
+        self.metres.is_finite()
+    }
+}
+impl Finite for WbalMin {
+    fn finite(&self) -> bool {
+        self.min_j.is_finite()
+    }
+}
+impl Finite for Vec<Bin> {
+    fn finite(&self) -> bool {
+        self.iter().all(|b| b.lo.is_finite())
+    }
+}
+/// Each point is a [`Metric`] of its own, checked when built.
+impl Finite for Vec<DurabilityPoint> {
+    fn finite(&self) -> bool {
+        true
     }
 }
 
@@ -474,8 +532,9 @@ fn ride_ftp(input: &RideInput) -> Result<f64, String> {
 }
 
 /// The self-paced seconds of a ride (ADR-0009 §2.3.2): in a version ≥ 2 record, a riding second
-/// without an ERG target; in a version-1 record, every riding second of a free or route ride and
-/// none of any other ride.
+/// whose recorded target is NaN (no ERG target); a version ≥ 2 second without its control
+/// metrics recorded is not self-paced, since nothing says it had no target. In a version-1
+/// record, every riding second of a free or route ride and none of any other ride.
 #[must_use]
 pub fn self_paced(input: &RideInput) -> Vec<bool> {
     let whole = matches!(input.kind, RideKind::Free | RideKind::Route);
@@ -486,7 +545,7 @@ pub fn self_paced(input: &RideInput) -> Vec<bool> {
             s.riding()
                 && if input.record_version >= 2 {
                     s.control
-                        .is_none_or(|c| c.target_w.is_none_or(|t| !t.is_finite()))
+                        .is_some_and(|c| c.target_w.is_none_or(|t| !t.is_finite()))
                 } else {
                     whole
                 }
@@ -562,11 +621,10 @@ pub fn analyse(input: &RideInput) -> RideAnalysis {
         let (np, f) = (np_w.value().copied().unwrap_or(0.), ftp.clone()?);
         Ok(f64::from(power.valid) * np * i / (f * 3600.) * 100.)
     });
-    let variability_index = np_w.then(|np, _| {
-        avg_power_w
-            .value()
-            .map(|a| np / a)
-            .ok_or_else(|| "no power".into())
+    let variability_index = np_w.then(|np, _| match avg_power_w.value() {
+        Some(a) if *a > 0. => Ok(np / a),
+        Some(_) => Err("average power is 0 W".into()),
+        None => Err("no power".into()),
     });
     let kj_per_kg =
         work_kj.then(|w, _| snapshot_value(input, |a| a.weight, "weight").map(|kg| w / kg));
@@ -608,10 +666,7 @@ pub fn analyse(input: &RideInput) -> RideAnalysis {
             for p in power.values() {
                 z[power_zone(p, *f)] += 1;
             }
-            Metric::Ok {
-                value: z,
-                coverage: *cov,
-            }
+            Metric::of(*cov, Ok(z))
         }
     };
 
@@ -687,17 +742,11 @@ pub fn analyse(input: &RideInput) -> RideAnalysis {
     );
     let durability = match (&p_gate, &weight) {
         (Err(r), _) | (_, Err(r)) => Metric::Invalid { reason: r.clone() },
-        (Ok(cov), Ok(kg)) => Metric::Ok {
-            value: durability(&power, &paced, *kg, *cov),
-            coverage: *cov,
-        },
+        (Ok(cov), Ok(kg)) => Metric::of(*cov, Ok(durability(&power, &paced, *kg, *cov))),
     };
     let category = match (&p_gate, input.kind) {
         (Err(r), _) => Metric::Invalid { reason: r.clone() },
-        (Ok(cov), RideKind::Assessment) => Metric::Ok {
-            value: RideCategory::Test,
-            coverage: *cov,
-        },
+        (Ok(cov), RideKind::Assessment) => Metric::of(*cov, Ok(RideCategory::Test)),
         (Ok(cov), _) => Metric::of(*cov, ftp.clone().and_then(|f| category(input, &power, f))),
     };
 
@@ -759,10 +808,10 @@ fn on_target_of(
             reason: "no counted ERG seconds".into(),
         };
     }
-    Metric::Ok {
-        value: f64::from(within) / f64::from(counted),
-        coverage: f64::from(counted) / f64::from(counted + excluded),
-    }
+    Metric::of(
+        f64::from(counted) / f64::from(counted + excluded),
+        Ok(f64::from(within) / f64::from(counted)),
+    )
 }
 
 /// Skiba's balance over the riding seconds with power; held unchanged through gap and paused
@@ -892,8 +941,12 @@ fn ef_decoupling(
         }
         let np = np(&power.options(a..b))?;
         let avg = p.mean()?;
-        if np / avg > STEADY_MAX_VI {
-            return Err(format!("not steady: VI {:.2} above 1.05", np / avg));
+        if avg <= 0. {
+            return Err("average power over the steady part is 0 W".into());
+        }
+        let vi = np / avg;
+        if !vi.is_finite() || vi > STEADY_MAX_VI {
+            return Err(format!("not steady: VI {vi:.2} above 1.05"));
         }
         Ok((a, mid, b, cov.min(h_cov)))
     });
@@ -908,7 +961,13 @@ fn ef_decoupling(
             Metric::of(cov, ef(a..b)),
             Metric::of(
                 cov,
-                ef(a..mid).and_then(|e1| ef(mid..b).map(|e2| (e1 - e2) / e1 * 100.)),
+                ef(a..mid).and_then(|e1| {
+                    if e1 > 0. {
+                        ef(mid..b).map(|e2| (e1 - e2) / e1 * 100.)
+                    } else {
+                        Err("EF of the first half is 0".into())
+                    }
+                }),
             ),
         ),
     }
@@ -937,6 +996,13 @@ fn durability(power: &Channel, paced: &Windows, kg: f64, cov: f64) -> Vec<Durabi
                     .best(du, 0)
                     .ok_or_else(|| format!("no self-paced {}", clock(d)))
                     .and_then(|(_, fresh)| {
+                        if fresh > 0. {
+                            Ok(fresh)
+                        } else {
+                            Err(format!("the ride's self-paced best {} is 0 W", clock(d)))
+                        }
+                    })
+                    .and_then(|fresh| {
                         paced
                             .best(du, from)
                             .map(|(_, after)| after / fresh * 100.)

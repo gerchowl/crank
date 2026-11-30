@@ -213,7 +213,8 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 - Normalized power is computed run by run (ADR-0009 §2.3.1.1): the stored ride summary, the engine's live lap
   statistics and `interval_stats` no longer join power across a gap or a pause, and a lap or ride without a 30 s run
   of power has no NP. The stored summary takes its values from the analysis, so a ride with power on under half its
-  riding seconds or under 60 s has no average power or NP, and paused seconds count in its duration only
+  riding seconds or under 60 s has no average power or NP, and paused seconds count in its duration only. Such a
+  summary is stored with `v: 2`; a `v: 1` summary (joined NP) decodes to the same shape
   ([#718](https://github.com/gerchowl/crank/issues/718))
 - Live compliance: a second without an ERG target (a free or SIM block, a ride without blocks) no longer counts as
   excluded; `StreamCompliance.excludedS` now counts only classes 4–9 of ADR-0009 §2.3.2, as the ADR defines it. The
