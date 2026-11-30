@@ -967,6 +967,17 @@ hi: Num } |
 from: Num; 
 /**  Final percentage. */
 to: Num } | 
+/**
+ *  Linear ramp with at least one end pinned to the neighbouring block on the ridden
+ *  timeline (ADR-0008 §2.1–§2.2): `None` is an `auto` end, a number is % FTP. The parser
+ *  never builds one with both ends present; the compiler refuses such a tree with
+ *  `ValidationKind::AutoRampNotPinned`.
+ */
+{ kind: "auto_ramp"; 
+/**  Initial percentage, or `None` for the previous block's end power. */
+from: Num | null; 
+/**  Final percentage, or `None` for the next block's start power. */
+to: Num | null } | 
 /**  Heart-rate target. */
 { kind: "hr"; 
 /**  Beats per minute. */
@@ -1570,7 +1581,18 @@ export type ValidationKind =
 /**  No root nodes. */
 "empty_workout" | 
 /**  A ride longer than 20 minutes lacks 180 seconds of final cooldown. */
-"missing_cooldown";
+"missing_cooldown" | 
+/**  A ramp's `auto` end has no block before (start) or after (end) it (ADR-0008 §2.3). */
+"auto_ramp_no_neighbour" | 
+/**  A ramp's `auto` end meets a block without planned power: `free` or a heart-rate target. */
+"auto_ramp_unplanned_neighbour" | 
+/**
+ *  A ramp's `auto` end meets the `auto` start of the next ramp (possibly itself, in the
+ *  next iteration); reported on the ramp whose end is pinned.
+ */
+"auto_ramp_facing" | 
+/**  An auto ramp with no `auto` end, only reachable by building or deserialising a tree. */
+"auto_ramp_not_pinned";
 
 /**  One `$name = expr` declaration; its value is derived, never stored. */
 export type VarDecl = {

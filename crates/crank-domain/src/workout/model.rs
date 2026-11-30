@@ -30,6 +30,16 @@ pub enum PowerTarget {
         /// Final percentage.
         to: Num,
     },
+    /// Linear ramp with at least one end pinned to the neighbouring block on the ridden
+    /// timeline (ADR-0008 §2.1–§2.2): `None` is an `auto` end, a number is % FTP. The parser
+    /// never builds one with both ends present; the compiler refuses such a tree with
+    /// `ValidationKind::AutoRampNotPinned`.
+    AutoRamp {
+        /// Initial percentage, or `None` for the previous block's end power.
+        from: Option<Num>,
+        /// Final percentage, or `None` for the next block's start power.
+        to: Option<Num>,
+    },
     /// Heart-rate target.
     Hr {
         /// Beats per minute.
@@ -307,6 +317,8 @@ pub enum DslErrorKind {
     ExpectedOperator,
     /// An expression's `(` has no closing `)`.
     UnclosedParenthesis,
+    /// The keyword `auto` outside a ramp end (`5m auto`; ADR-0008 §2.1, §2.14).
+    AutoOutsideRamp,
 }
 
 /// Parse failure selecting a span in the original text using UTF-16 code units.

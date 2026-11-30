@@ -1202,6 +1202,15 @@ fn pct_var_targets(p: &[(String, u32)]) -> Vec<BoxedStrategy<PowerTarget>> {
             })
             .boxed(),
     );
+    // Auto ramps with a variable end (ADR-0008 §2.1): `ramp $a-auto`, `ramp auto-$b`.
+    out.push(
+        (pick(p), any::<bool>())
+            .prop_map(|((v, _), start)| PowerTarget::AutoRamp {
+                from: (!start).then(|| v.clone()),
+                to: start.then_some(v),
+            })
+            .boxed(),
+    );
     out
 }
 fn target(pool: &Pool) -> BoxedStrategy<PowerTarget> {
@@ -1233,6 +1242,13 @@ fn target(pool: &Pool) -> BoxedStrategy<PowerTarget> {
             })
             .boxed(),
         Just(PowerTarget::Free).boxed(),
+        // Auto ramps of all three forms (ADR-0008 §2.1): `auto-75%`, `45%-auto`, `auto-auto`.
+        (0..=150_000u32, 0..3u8)
+            .prop_map(move |(v, form)| PowerTarget::AutoRamp {
+                from: (form == 1).then(|| pct(v)),
+                to: (form == 0).then(|| pct(v)),
+            })
+            .boxed(),
     ];
     if !pool.pct.is_empty() {
         options.extend(pct_var_targets(&pool.pct));
@@ -1464,6 +1480,22 @@ proptest! {
         prop_assert_eq!(&back.vars, &doc.vars, "{}", text);
         prop_assert_eq!(without_ids(&back.nodes), without_ids(&doc.nodes), "{}", text);
         prop_assert_eq!(print(&back), text);
+    }
+
+    /// #69's tiling property with variables and auto ramps in the generator (ADR-0008 §5).
+    #[test]
+    fn blocks_tile_with_variables_and_auto_ramps(doc in document()) {
+        let compiled = match compile(&doc) {
+            // The documented safety bound on 604,800 trace seconds, not a timeline question.
+            Err(CompileError::TraceLimit) => return Ok(()),
+            c => c.map_err(|e| TestCaseError::fail(format!("{e}\n{}", print(&doc))))?,
+        };
+        let mut end = 0_f64;
+        for b in &compiled.blocks {
+            prop_assert_eq!(b.start_s.to_bits(), end.to_bits());
+            end = b.start_s + b.dur_s;
+        }
+        prop_assert_eq!(end.to_bits(), compiled.total_s.to_bits());
     }
 
     #[test]

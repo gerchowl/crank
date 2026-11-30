@@ -84,6 +84,15 @@ pub struct FlatBlock {
     /// Open-ended duration bounds, seconds; omitted for fixed-duration steps.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub dur_range_s: Option<[f64; 2]>,
+    /// The start is an `auto` end, pinned to the previous block's `power_to` (ADR-0008 §2.5);
+    /// omitted when false, so a compiled snapshot without auto ramps is unchanged. The engine
+    /// ignores it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned_from: bool,
+    /// The end is an `auto` end, pinned to the next block's `power_from` (ADR-0008 §2.5);
+    /// omitted when false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pinned_to: bool,
 }
 /// Validation severity.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -128,6 +137,15 @@ pub enum ValidationKind {
     EmptyWorkout,
     /// A ride longer than 20 minutes lacks 180 seconds of final cooldown.
     MissingCooldown,
+    /// A ramp's `auto` end has no block before (start) or after (end) it (ADR-0008 §2.3).
+    AutoRampNoNeighbour,
+    /// A ramp's `auto` end meets a block without planned power: `free` or a heart-rate target.
+    AutoRampUnplannedNeighbour,
+    /// A ramp's `auto` end meets the `auto` start of the next ramp (possibly itself, in the
+    /// next iteration); reported on the ramp whose end is pinned.
+    AutoRampFacing,
+    /// An auto ramp with no `auto` end, only reachable by building or deserialising a tree.
+    AutoRampNotPinned,
 }
 /// Prescription diagnostic with a typed kind and human-readable reference message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

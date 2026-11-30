@@ -10,6 +10,14 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- Workout DSL auto ramps (ADR-0008 §2.1–§2.5): `ramp auto-75%`, `ramp 45%-auto` and `ramp auto-auto` pin an end to
+  the block next to it on the ridden timeline, worked out for each occurrence with repeats, progression and `!last`
+  applied (a pinned start takes the previous block's end power, a pinned end the next block's start power). Pinning to
+  nothing, to a `free` or heart-rate block, or to another `auto` end (two ramps facing, or one ramp facing itself across
+  a repeat) is an error issue on the ramp (`AutoRampNoNeighbour`, `AutoRampUnplannedNeighbour`, `AutoRampFacing`,
+  `AutoRampNotPinned`), reported once per node. A pinned ramp is never progressed and its phase depends only on its
+  number ends. Compiled blocks carry `pinned_from` / `pinned_to`, omitted when false, so stored snapshots are unchanged;
+  `auto` outside a ramp is the parse error `AutoOutsideRamp` ([#743](https://github.com/gerchowl/crank/issues/743))
 - Record version 2 (ADR-0009 §2.3.2): every ride second now records `target_w` (the controlled target the rider was
   given, NaN outside ERG), `compliance` (the second's class: no target, within, below, above, settling, released until
   its re-engage settles, paused, suspect, not following, and the new class 9, no 3 s power), `adj_rider_pct` and

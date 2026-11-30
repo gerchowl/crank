@@ -5,9 +5,9 @@ variable declarations (`DslDoc.vars`) and its tree (`DslDoc.nodes`); `print_dsl(
 into canonical text. The two round-trip: `parse_dsl(print_dsl(v, t), ftp, &mut ids)` equals `(v, t)` structurally (ids
 aside), and `print_dsl` of that is byte-identical. Loosely inspired by intervals.icu.
 
-Variables (`$thr = 95%`, [ADR-0008](adr/0008-dsl-auto-ramps-variables.md) §2.6–§2.11, #742) are implemented; see
-[Variables](#variables). Accepted, not implemented: auto ramps pinned to the neighbouring block (`ramp auto-75%`,
-ADR-0008 §2.1–§2.5, #743); until it lands, `auto` is an unknown word as before.
+Variables (`$thr = 95%`, [ADR-0008](adr/0008-dsl-auto-ramps-variables.md) §2.6–§2.11, #742) and auto ramps pinned to
+the neighbouring block (`ramp auto-75%`, ADR-0008 §2.1–§2.5, #743) are implemented; see [Variables](#variables) and
+[Auto ramps](#auto-ramps).
 Accepted, not implemented: ranged repeats that end on a ride-time HR condition (`3..10x[hr>=170](…)`) and no
 script layer, [ADR-0010](adr/0010-workout-language-ranged-repeats.md) (#736, accepted 2026-11-27).
 
@@ -41,6 +41,7 @@ attr      = target | cadence | flag ;
 target    = NUMBER "%"                         (* pct_ftp *)
           | NUMBER "-" NUMBER "%"              (* range (lo ≤ hi), % FTP; ERG uses the midpoint *)
           | "ramp" NUMBER "-" NUMBER "%"       (* ramp from → to, may descend *)
+          | "ramp" rend "-" rend               (* auto ramp, at least one end "auto": see Auto ramps *)
           | INT "w"                            (* watts *)
           | INT "bpm"                          (* hr target: power is steered to hold this HR *)
           | "free" ;
@@ -129,6 +130,68 @@ gives a new meaning only to words holding `$` and to the standalone words `=`, `
 declaration, none of which a valid text held before. Every text that parsed before parses to the same tree and
 prints byte-identically.
 
+## Auto ramps
+
+A ramp end written `auto` takes its power from the block next to it on the ridden timeline (ADR-0008 §2.1–§2.5):
+
+```text
+"Warm-up" 10m ramp 45%-auto
+"Threshold" 3x[+5w](4m 100%, 30s ramp auto-auto, 2m 55%)
+"Cool-down" 5m ramp auto-40%
+```
+
+```ebnf
+rend      = NUMBER "%" | VAR | "auto" ;            (* every number carries its own %; VAR: % FTP *)
+```
+
+`auto` is a keyword (case-insensitive, printed lower case) valid only as a ramp end. In a ramp with `auto`, as in one
+with a variable, the `%` sits on the number (`ramp 45%-auto`); a ramp between two numbers keeps today's single
+spelling `ramp 45-75%`. The tree holds `PowerTarget::AutoRamp { from, to }` (`Option<Num>`, `None` for `auto`;
+JSON `{"kind": "auto_ramp", "from": null, "to": 75}`); the parser never builds one with two numbers.
+
+**Pinning** works on the compiled, flattened timeline, for each occurrence of the ramp: a pinned **start** takes the
+previous block's `power_to`, a pinned **end** the next block's `power_from`, with repeats, progression and `!last`
+applied. So the neighbour is a steady step's power (a range's midpoint), an explicit ramp's adjacent end, a repeat's
+last *played* block (progression included, the second-last child when `!last` skips the last) or its first child in
+iteration 0, inside a repeat the previous or next iteration's block, and an `hr<…` recovery's planned power. Watts and
+% FTP mix: `ramp auto-90%` after `5m 200w` starts at 200 W. `3x(1m ramp auto-120%, 2m 50%)` ramps from the block
+before the repeat in the first iteration and from 50 % in the others.
+
+**Progression and phase.** A pinned ramp is never progressed: its pinned end follows the progressed neighbour, its
+number end stays as written. Its phase and work classification use only its number ends: `ramp 90%-auto` is work,
+`ramp 40%-auto` is not, `ramp auto-auto` never is; a label with "warm"/"cool" still forces the phase. In the
+no-work fallback (every block within 95 % of the strongest is work) an auto ramp counts with its number end alone,
+and `ramp auto-auto` takes no part, like `free`. So a phase never depends on a pinned end.
+
+**Compiled blocks** carry `pinned_from` / `pinned_to` (`pinnedFrom` / `pinnedTo`), the ends written `auto`; both are
+omitted when false, so a compiled snapshot without auto ramps is unchanged. The engine ignores them.
+
+**Errors.** An end that cannot be pinned is a `ValidationIssue` of severity `Error` on the ramp's `node_id`, which
+disables Ride this; each is reported once per node and kind, not per occurrence. The block is still drawn: an
+unresolved end at the ramp's other end, an `auto-auto` with neither end resolved at 50 % FTP (display only).
+
+| case | kind | message |
+| --- | --- | --- |
+| pinned start, no block before it (`5m ramp auto-80%` first) | `AutoRampNoNeighbour` | Ramp start 'auto' has no block before it — give the start a number, e.g. ramp 40%-auto |
+| pinned end, no block after it | `AutoRampNoNeighbour` | Ramp end 'auto' has no block after it — give the end a number, e.g. ramp auto-40% |
+| next to `free` | `AutoRampUnplannedNeighbour` | Ramp 'auto' cannot follow or lead into a free ride block: it has no planned power |
+| next to a heart-rate target (`140bpm`) | `AutoRampUnplannedNeighbour` | Ramp 'auto' cannot follow or lead into a heart-rate block: its power is set during the ride |
+| a pinned end meeting the next ramp's pinned start (`ramp 40%-auto, ramp auto-auto`), on the first ramp | `AutoRampFacing` | This ramp's 'auto' end meets the 'auto' start of the next ramp ('<its label, or its text>') — give one of these ends a number |
+| the same ramp in consecutive iterations (`3x(1m ramp auto-auto)`) | `AutoRampFacing` | This ramp is pinned to itself across the repeat: its 'auto' end meets its own 'auto' start in the next iteration — give one of them a number |
+| an `auto_ramp` with two numbers (a tree built or deserialised directly) | `AutoRampNotPinned` | Ramp has no 'auto' end |
+
+Valid: `5m 50%, 30s ramp auto-auto, 10m 95%` (a bridge) and `ramp 40%-80%, ramp auto-60%, ramp auto-90%` (each `auto`
+start meets a number end). Every pinned end is one look-up: a neighbour's adjacent end is never `auto`, so there are
+no chains. A pin is worked out at compile time only; the coach's and the rider's ride-time changes apply to the
+compiled blocks (ADR-0008 §2.13), and re-pinning after the rider's `repeat_once` is #745. A pin across a ranged
+repeat's end (ADR-0010 `PinAcrossRangedRep`) comes with ranged repeats, #746.
+
+Parse errors of `auto` (with the variables' ones below): `ramp 45-auto` is `MissingPercent` ("Write the % on the
+number in a ramp with 'auto', e.g. ramp 45%-auto", the word selected), and `auto` anywhere but a ramp end
+(`5m auto`, `5m auto-80%`, `5m $a-auto`) is `AutoOutsideRamp` ("'auto' is only a ramp end, e.g. ramp auto-75%",
+the `auto` selected). For the editor's "did you mean" fixes (ADR-0011, #757) the vocabulary is: `auto` is a ramp end
+only; its fix is the ramp form the message names, and a bare number beside `auto` gets its `%`.
+
 ## Compilation semantics (owned by #69)
 
 - **Nested repeats** flatten depth-first; `FlatBlock.path` holds child indices into the tree and
@@ -147,7 +210,8 @@ prints byte-identically.
   work reaches the target.
 - **Phases**: work = ≥ 80 % FTP; easy blocks before the first work block are `warmup`, after the
   last one `cooldown`, in between `recovery`; `hr<` steps are `recovery`, `free` is `free`.
-  Labels containing "warm"/"cool" force warm-up/cool-down.
+  Labels containing "warm"/"cool" force warm-up/cool-down. An auto ramp is classified by its number
+  ends only (see [Auto ramps](#auto-ramps)).
 
 ## Canonical printing
 
@@ -180,8 +244,8 @@ recovery bounds and implausible intensities also carry numeric details. Examples
 | `5m 900%` | 900 % FTP is implausible (max 400 %) | `900%` |
 | `10 50%` | '10' needs a unit: 30s, 4m, 1h, 10kj — or '10x(...)' for a repeat | `10` |
 
-Variables (ADR-0008 §2.14; each with its typed kind, all tested with their UTF-16 spans in
-`crates/crank-domain/tests/dsl_vars.rs`). A fault of one variable inside a word (`$lo-$nope`, `$min..$max`) selects
+Variables and `auto` (ADR-0008 §2.14; each with its typed kind, all tested with their UTF-16 spans in
+`crates/crank-domain/tests/dsl_vars.rs` and `auto_ramps.rs`). A fault of one variable inside a word (`$lo-$nope`, `$min..$max`) selects
 that variable; a fault of the form selects the word:
 
 | text | kind | message | highlighted |
@@ -209,6 +273,9 @@ that variable; a fault of the form selects the word:
 | `$1x = 3` | `InvalidVariableName` | A variable name starts with a letter, e.g. $thr, $rest_2 | `$1x` |
 | `ramp $a-75` / `$lo-80` | `MissingPercent` | Write the % on the number next to a variable, e.g. ramp $a-75% | `$a-75` / `$lo-80` |
 | `ramp 45%-75%` | `RedundantPercent` | Write a ramp between two numbers as ramp 45-75% | `45%-75%` |
+| `ramp 45-auto` | `MissingPercent` | Write the % on the number in a ramp with 'auto', e.g. ramp 45%-auto | `45-auto` |
+| `5m auto` | `AutoOutsideRamp` | 'auto' is only a ramp end, e.g. ramp auto-75% | `auto` |
+| `$p = 250w` and `5m ramp $p-auto` | `VariableTypeMismatch` | '$p' is in watts; a ramp is in % FTP | `$p-auto` |
 | `5m 60%-80%` | `RedundantPercent` | Write a range between two numbers as 60-80% | `60%-80%` |
 | `$p = 5w` and `3x[-$p](…)` | `InvalidProgressionVariable` | Write a falling progression as a negative variable: $p = -5w, then [+$p] | `-$p` |
 | `$a = 5w 3w` | `ExpectedOperator` | Expected an operator (+, -, *, /) or the end of the declaration; got '3w' | `3w` |

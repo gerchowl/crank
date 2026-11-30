@@ -51,6 +51,8 @@ fn block(dur_s: f64) -> FlatBlock {
         power_to: 200.0,
         phase: Phase::Work,
         dur_range_s: None,
+        pinned_from: false,
+        pinned_to: false,
     }
 }
 #[derive(Clone, Copy, Debug)]
