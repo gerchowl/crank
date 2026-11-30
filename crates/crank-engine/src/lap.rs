@@ -20,7 +20,8 @@ use crate::erg::Compliance;
 use crate::record::SecondRow;
 use crate::stream::types::StreamCompliance;
 use crate::ticks::ticks_to_seconds;
-use crank_domain::workout::{FlatBlock, normalized_power};
+use crank_domain::analysis::run_wise_np;
+use crank_domain::workout::FlatBlock;
 use serde::{Deserialize, Serialize};
 
 /// The block a lap rides: its position and its source step.
@@ -133,8 +134,9 @@ struct OpenLap {
     block: Option<LapBlock>,
     session_start: u64,
     workout_start: u64,
-    /// Power of each record second that has one, in order (for NP).
-    power: Vec<f64>,
+    /// Power of each record second, in order, `None` for a gap or a paused second (for the
+    /// run-wise NP of ADR-0009 §2.3.1.1).
+    power: Vec<Option<f64>>,
     /// Their running sum: the live mean is read every tick.
     power_sum: Sum,
     cadence: Sum,
@@ -188,10 +190,8 @@ impl Laps {
             return;
         };
         // Record values are means of `u16`/`u8` samples, finite by construction, and a lap is
-        // far shorter than `u32::MAX` windows: `normalized_power` cannot fail on them.
-        let np = (!lap.power.is_empty())
-            .then(|| normalized_power(&lap.power).ok())
-            .flatten();
+        // far shorter than `u32::MAX` windows: `run_wise_np` cannot fail on them.
+        let np = run_wise_np(&lap.power).ok().flatten();
         self.closed.push(Lap {
             idx: wire(self.closed.len()),
             block: lap.block,
@@ -222,13 +222,12 @@ impl Laps {
         };
         if row.workout_s.is_none() {
             lap.paused_s += 1;
+            lap.power.push(None);
             return;
         }
+        lap.power.push(row.power.map(f64::from));
         match row.power {
-            Some(p) => {
-                lap.power.push(f64::from(p));
-                lap.power_sum.add(f64::from(p));
-            }
+            Some(p) => lap.power_sum.add(f64::from(p)),
             None => lap.gaps.power_s += 1,
         }
         match row.cadence {

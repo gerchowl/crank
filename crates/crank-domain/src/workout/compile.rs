@@ -728,6 +728,17 @@ fn pin(
     }
     written
 }
+/// The Coggan power zone (0 = Z1 … 6 = Z7) of `power` at `ftp`, both W: the upper bounds of
+/// Z1–Z6 are 55, 75, 90, 105, 120 and 150 % of FTP, each rounded to a whole watt, a bound
+/// belonging to the zone above (convention, Allen, Coggan & `McGregor`, *Training and Racing
+/// with a Power Meter*). Compiled `time_in_zone_s` and the ride analysis share it.
+#[must_use]
+pub fn power_zone(power: f64, ftp: f64) -> usize {
+    [0.55, 0.75, 0.9, 1.05, 1.2, 1.5, 8.]
+        .iter()
+        .position(|p| power < js_round(p * ftp))
+        .unwrap_or(6)
+}
 /// Normalized power, watts, from a 1 Hz trace (30 s rolling fourth-power mean).
 /// Short traces use their arithmetic mean.
 ///
@@ -926,10 +937,8 @@ pub fn compile_workout(
         0.
     };
     let mut tiz = [0u32; 7];
-    let bounds = [0.55, 0.75, 0.9, 1.05, 1.2, 1.5, 8.].map(|p| js_round(p * w.ftp));
     for p in &trace {
-        let zi = bounds.iter().position(|hi| p < hi).unwrap_or(6);
-        tiz[zi] += 1;
+        tiz[power_zone(*p, w.ftp)] += 1;
     }
     reserve_diagnostic(&trace, &owner, &blocks, w.ftp, &mut timeline.issues)?;
     if w.nodes.is_empty() {

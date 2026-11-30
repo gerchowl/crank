@@ -5,6 +5,7 @@
 /// Intentional divergences from the frozen TS reference (`DIVERGENCES.md`).
 #[doc = include_str!("../DIVERGENCES.md")]
 pub mod divergences {}
+pub mod analysis;
 pub mod athlete;
 pub mod distributions;
 pub mod filters;

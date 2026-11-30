@@ -18,6 +18,16 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   `AutoRampNotPinned`), reported once per node. A pinned ramp is never progressed and its phase depends only on its
   number ends. Compiled blocks carry `pinned_from` / `pinned_to`, omitted when false, so stored snapshots are unchanged;
   `auto` outside a ramp is the parse error `AutoOutsideRamp` ([#743](https://github.com/gerchowl/crank/issues/743))
+- Ride analysis in the domain (ADR-0009 §2.2.1, §2.3, issue 6): `crank_domain::analysis::analyse` computes every
+  metric of §2.3.1.2 from a ride's record, compiled blocks and athlete snapshot (work, kJ/kg, average power, NP, IF,
+  TSS, VI, distance, the MMP curve and a separate self-paced curve, W′bal minimum, kJ above CP, power and HR time in
+  zone, HR average and 5 s peak, fixed-bin histograms, EF, aerobic decoupling, cadence average and drift, on target,
+  durability, the ride category) and the per-block intervals. Gaps and pauses follow §2.3.1.1: no rolling window
+  spans a gap or a pause, each metric has its coverage minimum, and a metric that cannot be computed is `invalid` with
+  its reason while the rest are computed. The self-paced rule reads the record version. `cp_fit` (the CP/W′ least
+  squares of §2.2.4) and `load_trend` (CTL/ATL/TSB) are the set-level models. `ANALYSIS_VERSION` is pinned by a golden
+  fixture (`just analysis-fixture` regenerates it after a bump). HR recoveries follow in #768
+  ([#718](https://github.com/gerchowl/crank/issues/718))
 - Record version 2 (ADR-0009 §2.3.2): every ride second now records `target_w` (the controlled target the rider was
   given, NaN outside ERG), `compliance` (the second's class: no target, within, below, above, settling, released until
   its re-engage settles, paused, suspect, not following, and the new class 9, no 3 s power), `adj_rider_pct` and
@@ -200,6 +210,11 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Changed
 
+- Normalized power is computed run by run (ADR-0009 §2.3.1.1): the stored ride summary, the engine's live lap
+  statistics and `interval_stats` no longer join power across a gap or a pause, and a lap or ride without a 30 s run
+  of power has no NP. The stored summary takes its values from the analysis, so a ride with power on under half its
+  riding seconds or under 60 s has no average power or NP, and paused seconds count in its duration only
+  ([#718](https://github.com/gerchowl/crank/issues/718))
 - Live compliance: a second without an ERG target (a free or SIM block, a ride without blocks) no longer counts as
   excluded; `StreamCompliance.excludedS` now counts only classes 4–9 of ADR-0009 §2.3.2, as the ADR defines it. The
   counted and within seconds are unchanged ([#717](https://github.com/gerchowl/crank/issues/717))

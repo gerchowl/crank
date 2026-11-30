@@ -71,6 +71,11 @@ slew-model *ARGS:
 slew-mutants *ARGS:
     python3 docs/adr/models/erg_slew_mutants.py {{ARGS}}
 
+# Regenerate the analysis golden fixture (ADR-0009 §2.2.2, #718) after an ANALYSIS_VERSION bump;
+# refuses when the output changed at the same version.
+analysis-fixture:
+    CRANK_WRITE_ANALYSIS_FIXTURE=1 cargo nextest run -p crank-domain --test analysis_golden
+
 # Regenerate the fixture crank-engine's `refines_the_model` test reads (#218).
 model-fixture:
     python3 docs/adr/models/trainer_following.py --emit-fixture crates/crank-engine/tests/fixtures/following.json

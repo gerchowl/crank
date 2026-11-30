@@ -1,0 +1,808 @@
+{
+  "avgPowerW": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 210.73408710217757
+  },
+  "cadenceAvgRpm": {
+    "coverage": 1.0,
+    "status": "ok",
+    "value": 88.0
+  },
+  "cadenceDriftRpm": {
+    "coverage": 1.0,
+    "status": "ok",
+    "value": -0.022222222222211485
+  },
+  "category": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": "vo2"
+  },
+  "decouplingPct": {
+    "reason": "not steady: VI 1.08 above 1.05",
+    "status": "invalid"
+  },
+  "distance": {
+    "coverage": 0.9895833333333334,
+    "status": "ok",
+    "value": {
+      "excludedS": 25,
+      "metres": 22828.019999999968
+    }
+  },
+  "durability": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": [
+      {
+        "durationS": 60,
+        "kjPerKg": 10,
+        "pct": {
+          "reason": "the ride does not reach 10 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 300,
+        "kjPerKg": 10,
+        "pct": {
+          "reason": "the ride does not reach 10 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 1200,
+        "kjPerKg": 10,
+        "pct": {
+          "reason": "the ride does not reach 10 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 60,
+        "kjPerKg": 20,
+        "pct": {
+          "reason": "the ride does not reach 20 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 300,
+        "kjPerKg": 20,
+        "pct": {
+          "reason": "the ride does not reach 20 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 1200,
+        "kjPerKg": 20,
+        "pct": {
+          "reason": "the ride does not reach 20 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 60,
+        "kjPerKg": 30,
+        "pct": {
+          "reason": "the ride does not reach 30 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 300,
+        "kjPerKg": 30,
+        "pct": {
+          "reason": "the ride does not reach 30 kJ/kg",
+          "status": "invalid"
+        }
+      },
+      {
+        "durationS": 1200,
+        "kjPerKg": 30,
+        "pct": {
+          "reason": "the ride does not reach 30 kJ/kg",
+          "status": "invalid"
+        }
+      }
+    ]
+  },
+  "durationS": 2490,
+  "efficiencyFactor": {
+    "reason": "not steady: VI 1.08 above 1.05",
+    "status": "invalid"
+  },
+  "histograms": {
+    "cadence": {
+      "coverage": 1.0,
+      "status": "ok",
+      "value": [
+        {
+          "lo": 85.0,
+          "seconds": 2400
+        }
+      ]
+    },
+    "hr": {
+      "coverage": 0.925,
+      "status": "ok",
+      "value": [
+        {
+          "lo": 135.0,
+          "seconds": 19
+        },
+        {
+          "lo": 140.0,
+          "seconds": 524
+        },
+        {
+          "lo": 145.0,
+          "seconds": 276
+        },
+        {
+          "lo": 150.0,
+          "seconds": 141
+        },
+        {
+          "lo": 160.0,
+          "seconds": 85
+        },
+        {
+          "lo": 165.0,
+          "seconds": 240
+        },
+        {
+          "lo": 170.0,
+          "seconds": 182
+        },
+        {
+          "lo": 175.0,
+          "seconds": 432
+        },
+        {
+          "lo": 180.0,
+          "seconds": 321
+        }
+      ]
+    },
+    "power": {
+      "coverage": 0.995,
+      "status": "ok",
+      "value": [
+        {
+          "lo": 130.0,
+          "seconds": 173
+        },
+        {
+          "lo": 140.0,
+          "seconds": 467
+        },
+        {
+          "lo": 150.0,
+          "seconds": 320
+        },
+        {
+          "lo": 180.0,
+          "seconds": 146
+        },
+        {
+          "lo": 190.0,
+          "seconds": 126
+        },
+        {
+          "lo": 200.0,
+          "seconds": 100
+        },
+        {
+          "lo": 210.0,
+          "seconds": 100
+        },
+        {
+          "lo": 220.0,
+          "seconds": 113
+        },
+        {
+          "lo": 230.0,
+          "seconds": 135
+        },
+        {
+          "lo": 290.0,
+          "seconds": 340
+        },
+        {
+          "lo": 300.0,
+          "seconds": 368
+        }
+      ]
+    }
+  },
+  "hrAvgBpm": {
+    "coverage": 0.925,
+    "status": "ok",
+    "value": 161.65135135135134
+  },
+  "hrPeakBpm": {
+    "coverage": 0.925,
+    "status": "ok",
+    "value": 184.0
+  },
+  "hrZones": {
+    "coverage": 0.925,
+    "status": "ok",
+    "value": {
+      "model": "lthr",
+      "zones": [
+        {
+          "label": "Z2",
+          "seconds": 860
+        },
+        {
+          "label": "Z3",
+          "seconds": 100
+        },
+        {
+          "label": "Z4",
+          "seconds": 238
+        },
+        {
+          "label": "Z5a",
+          "seconds": 198
+        },
+        {
+          "label": "Z5b",
+          "seconds": 427
+        },
+        {
+          "label": "Z5c",
+          "seconds": 397
+        }
+      ]
+    }
+  },
+  "intensityFactor": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 0.8388419983435846
+  },
+  "intervals": [
+    {
+      "block": 0,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "warm",
+      "onTarget": {
+        "coverage": 0.8623188405797102,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        0
+      ],
+      "phase": "warmup",
+      "plannedS": 600.0,
+      "plannedW": 150.0,
+      "ridingS": 600,
+      "startS": 0,
+      "stats": {
+        "avgCadenceRpm": 88.0,
+        "avgHrBpm": 142.505,
+        "avgPowerW": 150.04,
+        "cadenceGapS": 0,
+        "countedS": 595,
+        "excludedS": 95,
+        "hrGapS": 0,
+        "npW": 150.00508991662366,
+        "pausedS": 90,
+        "powerGapS": 0,
+        "withinS": 595
+      }
+    },
+    {
+      "block": 1,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "on0",
+      "onTarget": {
+        "coverage": 0.9791666666666666,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        1
+      ],
+      "phase": "work",
+      "plannedS": 240.0,
+      "plannedW": 300.0,
+      "ridingS": 240,
+      "startS": 690,
+      "stats": {
+        "avgCadenceRpm": 87.95833333333333,
+        "avgHrBpm": 175.99166666666667,
+        "avgPowerW": 300.0125,
+        "cadenceGapS": 0,
+        "countedS": 235,
+        "excludedS": 5,
+        "hrGapS": 0,
+        "npW": 299.9580809878404,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 235
+      }
+    },
+    {
+      "block": 2,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "off0",
+      "onTarget": {
+        "coverage": 0.9583333333333334,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        2
+      ],
+      "phase": "recovery",
+      "plannedS": 120.0,
+      "plannedW": 140.0,
+      "ridingS": 120,
+      "startS": 930,
+      "stats": {
+        "avgCadenceRpm": 88.0,
+        "avgHrBpm": 145.5,
+        "avgPowerW": 140.00833333333333,
+        "cadenceGapS": 0,
+        "countedS": 115,
+        "excludedS": 5,
+        "hrGapS": 0,
+        "npW": 139.9954703195199,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 115
+      }
+    },
+    {
+      "block": 3,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "on1",
+      "onTarget": {
+        "coverage": 0.9291666666666667,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        3
+      ],
+      "phase": "work",
+      "plannedS": 240.0,
+      "plannedW": 300.0,
+      "ridingS": 240,
+      "startS": 1050,
+      "stats": {
+        "avgCadenceRpm": 88.04166666666667,
+        "avgHrBpm": 178.99166666666667,
+        "avgPowerW": 299.86842105263156,
+        "cadenceGapS": 0,
+        "countedS": 223,
+        "excludedS": 17,
+        "hrGapS": 0,
+        "npW": 300.04075074817024,
+        "pausedS": 0,
+        "powerGapS": 12,
+        "withinS": 223
+      }
+    },
+    {
+      "block": 4,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "off1",
+      "onTarget": {
+        "coverage": 0.9583333333333334,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        4
+      ],
+      "phase": "recovery",
+      "plannedS": 120.0,
+      "plannedW": 140.0,
+      "ridingS": 120,
+      "startS": 1290,
+      "stats": {
+        "avgCadenceRpm": 88.05,
+        "avgHrBpm": 148.50833333333333,
+        "avgPowerW": 139.98333333333332,
+        "cadenceGapS": 0,
+        "countedS": 115,
+        "excludedS": 5,
+        "hrGapS": 0,
+        "npW": 140.07579902342658,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 115
+      }
+    },
+    {
+      "block": 5,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "on2",
+      "onTarget": {
+        "coverage": 0.9791666666666666,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        5
+      ],
+      "phase": "work",
+      "plannedS": 240.0,
+      "plannedW": 300.0,
+      "ridingS": 240,
+      "startS": 1410,
+      "stats": {
+        "avgCadenceRpm": 88.01666666666667,
+        "avgHrBpm": 181.99583333333334,
+        "avgPowerW": 299.9291666666667,
+        "cadenceGapS": 0,
+        "countedS": 235,
+        "excludedS": 5,
+        "hrGapS": 0,
+        "npW": 300.00670916422274,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 235
+      }
+    },
+    {
+      "block": 6,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "off2",
+      "onTarget": {
+        "coverage": 0.9583333333333334,
+        "status": "ok",
+        "value": 1.0
+      },
+      "path": [
+        6
+      ],
+      "phase": "recovery",
+      "plannedS": 120.0,
+      "plannedW": 140.0,
+      "ridingS": 120,
+      "startS": 1650,
+      "stats": {
+        "avgCadenceRpm": 87.96666666666667,
+        "avgHrBpm": 151.48333333333332,
+        "avgPowerW": 139.975,
+        "cadenceGapS": 0,
+        "countedS": 115,
+        "excludedS": 5,
+        "hrGapS": 0,
+        "npW": 140.05423469566583,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 115
+      }
+    },
+    {
+      "block": 7,
+      "end": "completed",
+      "iteration": [],
+      "nodeId": "free",
+      "onTarget": {
+        "reason": "no counted ERG seconds",
+        "status": "invalid"
+      },
+      "path": [
+        7
+      ],
+      "phase": "free",
+      "plannedS": 720.0,
+      "plannedW": 0.0,
+      "ridingS": 720,
+      "startS": 1770,
+      "stats": {
+        "avgCadenceRpm": 87.99166666666666,
+        "avgHrBpm": 168.57222222222222,
+        "avgPowerW": 208.96805555555557,
+        "cadenceGapS": 0,
+        "countedS": 0,
+        "excludedS": 0,
+        "hrGapS": 180,
+        "npW": 210.5381566031178,
+        "pausedS": 0,
+        "powerGapS": 0,
+        "withinS": 0
+      }
+    }
+  ],
+  "kjAboveCp": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 7.036
+  },
+  "kjPerKg": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 6.989347222222222
+  },
+  "mmp": [
+    {
+      "durationS": 1,
+      "selfPaced": false,
+      "startS": 705,
+      "watts": 306.0
+    },
+    {
+      "durationS": 2,
+      "selfPaced": false,
+      "startS": 705,
+      "watts": 306.0
+    },
+    {
+      "durationS": 3,
+      "selfPaced": false,
+      "startS": 1146,
+      "watts": 306.0
+    },
+    {
+      "durationS": 5,
+      "selfPaced": false,
+      "startS": 1145,
+      "watts": 305.4
+    },
+    {
+      "durationS": 10,
+      "selfPaced": false,
+      "startS": 735,
+      "watts": 303.3
+    },
+    {
+      "durationS": 15,
+      "selfPaced": false,
+      "startS": 1140,
+      "watts": 300.8666666666667
+    },
+    {
+      "durationS": 20,
+      "selfPaced": false,
+      "startS": 1163,
+      "watts": 301.0
+    },
+    {
+      "durationS": 30,
+      "selfPaced": false,
+      "startS": 1141,
+      "watts": 300.8
+    },
+    {
+      "durationS": 60,
+      "selfPaced": false,
+      "startS": 1126,
+      "watts": 300.6
+    },
+    {
+      "durationS": 120,
+      "selfPaced": false,
+      "startS": 1113,
+      "watts": 300.0833333333333
+    },
+    {
+      "durationS": 180,
+      "selfPaced": false,
+      "startS": 1108,
+      "watts": 300.1722222222222
+    },
+    {
+      "durationS": 240,
+      "selfPaced": false,
+      "startS": 690,
+      "watts": 300.0125
+    },
+    {
+      "durationS": 300,
+      "selfPaced": false,
+      "startS": 1379,
+      "watts": 268.08666666666664
+    },
+    {
+      "durationS": 360,
+      "selfPaced": false,
+      "startS": 1112,
+      "watts": 246.73333333333332
+    },
+    {
+      "durationS": 480,
+      "selfPaced": false,
+      "startS": 1111,
+      "watts": 260.05833333333334
+    },
+    {
+      "durationS": 600,
+      "selfPaced": false,
+      "startS": 1102,
+      "watts": 254.09
+    },
+    {
+      "durationS": 720,
+      "selfPaced": false,
+      "startS": 1102,
+      "watts": 239.54305555555555
+    },
+    {
+      "durationS": 900,
+      "selfPaced": false,
+      "startS": 1102,
+      "watts": 233.60333333333332
+    },
+    {
+      "durationS": 1200,
+      "selfPaced": false,
+      "startS": 1102,
+      "watts": 228.145
+    }
+  ],
+  "mmpSelfPaced": [
+    {
+      "durationS": 1,
+      "selfPaced": true,
+      "startS": 1877,
+      "watts": 235.0
+    },
+    {
+      "durationS": 2,
+      "selfPaced": true,
+      "startS": 1877,
+      "watts": 235.0
+    },
+    {
+      "durationS": 3,
+      "selfPaced": true,
+      "startS": 1877,
+      "watts": 235.0
+    },
+    {
+      "durationS": 5,
+      "selfPaced": true,
+      "startS": 1877,
+      "watts": 235.0
+    },
+    {
+      "durationS": 10,
+      "selfPaced": true,
+      "startS": 1875,
+      "watts": 234.8
+    },
+    {
+      "durationS": 15,
+      "selfPaced": true,
+      "startS": 1873,
+      "watts": 234.46666666666667
+    },
+    {
+      "durationS": 20,
+      "selfPaced": true,
+      "startS": 1870,
+      "watts": 234.0
+    },
+    {
+      "durationS": 30,
+      "selfPaced": true,
+      "startS": 1866,
+      "watts": 232.76666666666668
+    },
+    {
+      "durationS": 60,
+      "selfPaced": true,
+      "startS": 1851,
+      "watts": 226.66666666666666
+    },
+    {
+      "durationS": 120,
+      "selfPaced": true,
+      "startS": 1820,
+      "watts": 211.20833333333334
+    },
+    {
+      "durationS": 180,
+      "selfPaced": true,
+      "startS": 1854,
+      "watts": 215.4388888888889
+    },
+    {
+      "durationS": 240,
+      "selfPaced": true,
+      "startS": 1823,
+      "watts": 211.1875
+    },
+    {
+      "durationS": 300,
+      "selfPaced": true,
+      "startS": 1982,
+      "watts": 213.13666666666666
+    },
+    {
+      "durationS": 360,
+      "selfPaced": true,
+      "startS": 1826,
+      "watts": 211.15
+    },
+    {
+      "durationS": 480,
+      "selfPaced": true,
+      "startS": 1829,
+      "watts": 211.12708333333333
+    },
+    {
+      "durationS": 600,
+      "selfPaced": true,
+      "startS": 1832,
+      "watts": 211.09333333333333
+    },
+    {
+      "durationS": 720,
+      "selfPaced": true,
+      "startS": 1770,
+      "watts": 208.96805555555557
+    }
+  ],
+  "movingS": 2400,
+  "npW": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 234.8757595362037
+  },
+  "onTarget": {
+    "coverage": 0.9225988700564972,
+    "status": "ok",
+    "value": 1.0
+  },
+  "powerZonesS": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": [
+      782,
+      550,
+      348,
+      0,
+      708,
+      0,
+      0
+    ]
+  },
+  "recordVersion": 2,
+  "ridingS": 2400,
+  "selfPacedS": 720,
+  "tss": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 46.67584124627554
+  },
+  "variabilityIndex": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 1.1145598833392374
+  },
+  "version": 1,
+  "wbal": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": {
+      "atS": 1649,
+      "gapsSpanned": 1,
+      "minJ": 14464.170603256178
+    }
+  },
+  "workKj": {
+    "coverage": 0.995,
+    "status": "ok",
+    "value": 503.233
+  }
+}

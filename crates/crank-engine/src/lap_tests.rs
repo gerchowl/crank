@@ -67,7 +67,8 @@ fn each_block_is_a_lap_with_its_record_statistics_and_compliance() {
         );
         let st = &lap.stats;
         assert_eq!(st.avg_power_w, Some(watts));
-        assert_eq!(st.np_w, Some(watts));
+        // A 10 s lap has no 30 s run of power: no NP (ADR-0009 §2.3.1.1).
+        assert_eq!(st.np_w, None);
         assert_eq!(st.avg_cadence_rpm, Some(90.0));
         assert_eq!(st.avg_hr_bpm, Some(140.0));
         assert_eq!((st.paused_s, st.gap_s.power_s, st.gap_s.hr_s), (0, 0, 0));
@@ -317,7 +318,7 @@ fn np_of_a_long_lap_is_the_rolling_fourth_power_mean_not_the_mean() {
 }
 
 #[test]
-fn np_of_a_lap_under_thirty_seconds_is_its_mean() {
+fn a_lap_under_thirty_seconds_has_no_np() {
     let mut r = rig();
     r.load(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
     r.start();
@@ -325,32 +326,38 @@ fn np_of_a_lap_under_thirty_seconds_is_its_mean() {
     r.engine.command(EngineCmd::Stop).unwrap();
     let st = &laps(&r)[0].stats;
     assert_eq!(st.avg_power_w, Some(200.0));
-    assert!(close(st.np_w, 200.0), "{:?}", st.np_w);
+    // Shorter runs add to the mean only (ADR-0009 §2.3.1.1).
+    assert_eq!(st.np_w, None);
 }
 
 #[test]
-fn np_joins_the_seconds_with_power_end_to_end_across_pauses_and_gaps() {
+fn np_is_run_wise_across_pauses_and_gaps() {
     let mut r = rig();
     r.load(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
     r.start();
-    // 20 s at 100 W, an 8 s rider pause, 5 s without power, 20 s at 300 W. No power arrives
+    // 40 s at 100 W, an 8 s rider pause, 5 s without power, 40 s at 300 W. No power arrives
     // in the pause either, so the 1.0 s hold of the last 100 W ends inside it (a sample without
     // power holds the last real power, #437).
-    seconds(&mut r, 0, 20, |_| Some(100));
+    seconds(&mut r, 0, 40, |_| Some(100));
     r.engine.command(EngineCmd::Pause).unwrap();
-    seconds(&mut r, 20, 28, |_| None);
+    seconds(&mut r, 40, 48, |_| None);
     r.engine.command(EngineCmd::Resume).unwrap();
-    seconds(&mut r, 28, 33, |_| None);
-    seconds(&mut r, 33, 53, |_| Some(300));
+    seconds(&mut r, 48, 53, |_| None);
+    seconds(&mut r, 53, 93, |_| Some(300));
     r.engine.command(EngineCmd::Stop).unwrap();
     let st = &laps(&r)[0].stats;
     assert_eq!(st.paused_s, 8);
     assert_eq!(st.gap_s.power_s, 5);
-    let joined: Vec<f64> = (0..40)
-        .map(|s| if s < 20 { 100.0 } else { 300.0 })
-        .collect();
     assert_eq!(st.avg_power_w, Some(200.0));
-    let np = np_by_windows(&joined);
-    assert!(np > 203.0, "not the plain mean: {np}");
-    assert!(close(st.np_w, np), "NP {:?}, expected {np}", st.np_w);
+    // Each run's 11 windows join one fourth-power mean; no window spans the pause or the gap.
+    let runwise = f64::midpoint(100f64.powi(4), 300f64.powi(4)).powf(0.25);
+    let joined: Vec<f64> = (0..80)
+        .map(|s| if s < 40 { 100.0 } else { 300.0 })
+        .collect();
+    assert!((np_by_windows(&joined) - runwise).abs() > 1.0);
+    assert!(
+        close(st.np_w, runwise),
+        "NP {:?}, expected {runwise}",
+        st.np_w
+    );
 }

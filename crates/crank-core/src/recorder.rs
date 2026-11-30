@@ -1,9 +1,10 @@
 //! The ride record on `crank-store`, and the summary written when a ride finishes
 //! (ADR-0001 §5–6). The engine calls the recorder synchronously on its task.
 use crate::dto::{BlockSummary, RideSummary};
+use crank_domain::analysis::{RideInput, RideKind, analyse};
 use crank_domain::athlete::AthleteSnapshot;
 use crank_domain::record::BlockEnd;
-use crank_domain::workout::{CompiledWorkout, FlatBlock, Workout, normalized_power};
+use crank_domain::workout::{CompiledWorkout, Workout};
 use crank_engine::{
     BLOCK_METRIC, METRICS, RECORD_VERSION, RecordError, RideFinish, RideRecorder, SecondRow,
 };
@@ -126,7 +127,7 @@ impl RideRecorder for StoreRecorder {
         Ok(())
     }
     fn finish(&mut self, how: RideFinish) -> Result<(), RecordError> {
-        let summary = summarize(&self.rows, &self.meta.compiled.blocks);
+        let summary = summarize(&self.rows, &self.meta);
         let json = with_version(&summary)
             .and_then(|v| RideSummaryJson::parse(&v))
             .map_err(|e| record_error(&e))?;
@@ -155,55 +156,51 @@ fn with_version<T: serde::Serialize>(value: &T) -> Result<String, StoreError> {
     Ok(v.to_string())
 }
 
-/// A second count as seconds; a ride never has 2^32 of them.
-fn count(n: usize) -> f64 {
-    f64::from(u32::try_from(n).unwrap_or(u32::MAX))
-}
-fn mean(values: impl Iterator<Item = f64>) -> Option<f64> {
-    let (sum, n) = values.fold((0.0, 0_u32), |(s, n), v| (s + v, n + 1));
-    (n > 0).then(|| sum / f64::from(n))
-}
-/// The summary of a ride's seconds against its planned blocks. Normalized power is
-/// `crank_domain::workout::normalized_power` (the one NP implementation, a dense 1 Hz
-/// trace) over the recorded power seconds; it defines no gap semantics, so seconds
-/// without power are left out of the trace rather than filled.
-pub(crate) fn summarize(rows: &[SecondRow], blocks: &[FlatBlock]) -> RideSummary {
-    let power: Vec<f64> = rows.iter().filter_map(|r| r.power.map(f64::from)).collect();
-    let blocks = blocks
-        .iter()
-        .enumerate()
-        .map(|(i, b)| {
-            // The engine reports the block of every second; seconds are never placed by
-            // comparing the workout position to the plan (a skip breaks that).
-            let inside: Vec<&SecondRow> = rows
-                .iter()
-                .filter(|r| r.block.is_some_and(|k| usize::try_from(k) == Ok(i)))
-                .collect();
-            BlockSummary {
-                index: u32::try_from(i).unwrap_or(u32::MAX),
-                planned_s: b.dur_s,
-                planned_w: f64::midpoint(b.power_from, b.power_to),
-                actual_s: count(inside.len()),
-                actual_w: mean(inside.iter().filter_map(|r| r.power.map(f64::from))),
-            }
-        })
-        .collect();
+/// The free ride's workout id (`core.rs` starts it; the store's kind rule reads the same id).
+const FREE_RIDE_ID: &str = "free-ride";
+
+/// The summary of a ride's seconds: the values of the domain analysis
+/// (`crank_domain::analysis::analyse`, ADR-0009 §2.3.1), so the stored summary and the analysis
+/// agree (§2.3.1.1: NP run by run, paused seconds in the duration only, a metric below its
+/// coverage minimum absent). Per block, the analysis interval of each compiled block.
+pub(crate) fn summarize(rows: &[SecondRow], meta: &RideMeta) -> RideSummary {
+    let a = analyse(&RideInput {
+        seconds: rows.iter().map(SecondRow::record_second).collect(),
+        record_version: RECORD_VERSION,
+        blocks: meta.compiled.blocks.clone(),
+        athlete: Some(meta.athlete),
+        workout_ftp_w: Some(meta.workout.ftp),
+        kind: if meta.workout.id == FREE_RIDE_ID {
+            RideKind::Free
+        } else {
+            RideKind::Workout
+        },
+    });
     RideSummary {
-        duration_s: count(rows.len()),
-        avg_power_w: mean(power.iter().copied()),
-        np_w: (!power.is_empty())
-            .then(|| normalized_power(&power).ok())
-            .flatten(),
-        avg_hr_bpm: mean(rows.iter().filter_map(|r| r.hr.map(f64::from))),
-        kj: power.iter().sum::<f64>() / 1000.0,
-        blocks,
+        duration_s: f64::from(a.duration_s),
+        avg_power_w: a.avg_power_w.value().copied(),
+        np_w: a.np_w.value().copied(),
+        avg_hr_bpm: a.hr_avg_bpm.value().copied(),
+        kj: a.work_kj.value().copied().unwrap_or(0.0),
+        blocks: a
+            .intervals
+            .iter()
+            .map(|i| BlockSummary {
+                index: i.block,
+                planned_s: i.planned_s,
+                planned_w: i.planned_w,
+                actual_s: f64::from(i.riding_s),
+                actual_w: i.stats.avg_power_w,
+            })
+            .collect(),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crank_domain::workout::Phase;
+    use crank_domain::analysis::run_wise_np;
+    use crank_domain::workout::{FlatBlock, Phase, normalized_power};
 
     fn block(start_s: f64, dur_s: f64, w: f64) -> FlatBlock {
         FlatBlock {
@@ -220,44 +217,113 @@ mod tests {
             pinned_to: false,
         }
     }
+    fn meta(blocks: Vec<FlatBlock>) -> RideMeta {
+        RideMeta {
+            id: "r".into(),
+            workout: Workout {
+                id: "w".into(),
+                name: "w".into(),
+                ftp: 250.0,
+                nodes: vec![],
+            },
+            compiled: CompiledWorkout {
+                blocks,
+                total_s: 0.0,
+                total_range_s: [0.0, 0.0],
+                tss: 0.0,
+                intensity_factor: 0.0,
+                time_in_zone_s: [0; 7],
+                issues: vec![],
+            },
+            athlete: AthleteSnapshot::default(),
+            trainer_device_id: None,
+            hr_device_id: None,
+            telemetry_source: "test",
+        }
+    }
+    /// A riding second (it has a workout position) in `block`.
     fn row(power: Option<f32>, hr: Option<f32>, block: Option<u32>) -> SecondRow {
         SecondRow {
             power,
             hr,
             block,
+            workout_s: Some(0.0),
+            ..SecondRow::default()
+        }
+    }
+    /// A paused second: no riding tick, so no block and no workout position.
+    fn paused(power: Option<f32>, hr: Option<f32>) -> SecondRow {
+        SecondRow {
+            power,
+            hr,
             ..SecondRow::default()
         }
     }
 
     #[test]
     fn summary_attributes_seconds_by_the_engines_block_and_skips_gaps() {
-        let rows = [
-            row(Some(100.0), Some(120.0), Some(0)),
-            row(Some(200.0), None, Some(0)),
-            row(None, Some(140.0), None), // paused second: no block
-            row(Some(300.0), Some(160.0), Some(1)),
-        ];
-        let s = summarize(&rows, &[block(0.0, 2.0, 150.0), block(2.0, 2.0, 250.0)]);
-        assert!((s.duration_s - 4.0).abs() < f64::EPSILON);
+        let mut rows = vec![row(Some(100.0), Some(120.0), Some(0)); 40];
+        rows.extend(vec![row(None, Some(140.0), Some(0)); 10]);
+        rows.extend(vec![paused(Some(900.0), Some(200.0)); 5]);
+        rows.extend(vec![row(Some(300.0), Some(160.0), Some(1)); 40]);
+        let s = summarize(
+            &rows,
+            &meta(vec![block(0.0, 50.0, 150.0), block(50.0, 40.0, 250.0)]),
+        );
+        // Paused seconds are in the duration only (ADR-0009 §2.3.1.1).
+        assert!((s.duration_s - 95.0).abs() < f64::EPSILON);
         assert!((s.avg_power_w.unwrap() - 200.0).abs() < 1e-9);
         assert!((s.avg_hr_bpm.unwrap() - 140.0).abs() < 1e-9);
-        assert!((s.kj - 0.6).abs() < 1e-9);
+        assert!((s.kj - 16.0).abs() < 1e-9);
         assert_eq!(s.blocks.len(), 2);
-        assert!((s.blocks[0].actual_s - 2.0).abs() < f64::EPSILON);
-        assert!((s.blocks[0].actual_w.unwrap() - 150.0).abs() < 1e-9);
-        assert!((s.blocks[1].actual_s - 1.0).abs() < f64::EPSILON);
+        // The pause belongs to the block whose lap was open (block 0), but is no riding second.
+        assert!((s.blocks[0].actual_s - 50.0).abs() < f64::EPSILON);
+        assert!((s.blocks[0].actual_w.unwrap() - 100.0).abs() < 1e-9);
+        assert!((s.blocks[1].actual_s - 40.0).abs() < f64::EPSILON);
         assert!((s.blocks[1].actual_w.unwrap() - 300.0).abs() < 1e-9);
         assert!((s.blocks[1].planned_w - 250.0).abs() < 1e-9);
     }
 
     #[test]
+    fn the_summary_np_never_spans_a_gap() {
+        // ADR-0009 §2.8 "Gaps and pauses": a 10 s dropout in the middle of a ride. The old summary
+        // joined the power across the gap, so 30 s windows mixed both sides.
+        let mut rows = vec![row(Some(100.0), None, None); 60];
+        rows.extend(vec![row(None, None, None); 10]);
+        rows.extend(vec![row(Some(300.0), None, None); 60]);
+        let s = summarize(&rows, &meta(vec![]));
+        let trace: Vec<Option<f64>> = rows.iter().map(|r| r.power.map(f64::from)).collect();
+        let runwise = run_wise_np(&trace).unwrap().unwrap();
+        let joined: Vec<f64> = trace.iter().flatten().copied().collect();
+        let joined = normalized_power(&joined).unwrap();
+        let np = s.np_w.unwrap();
+        assert!((np - runwise).abs() < 1e-9, "{np} vs {runwise}");
+        assert!(
+            (np - joined).abs() > 1.0,
+            "{np} equals the joined trace's {joined}"
+        );
+    }
+
+    #[test]
+    fn power_below_coverage_has_no_averages_but_its_work() {
+        // 59 s of power: below the 60 s minimum of a power metric (§2.3.1.1).
+        let rows = vec![row(Some(200.0), Some(130.0), None); 59];
+        let s = summarize(&rows, &meta(vec![]));
+        assert!(s.avg_power_w.is_none() && s.np_w.is_none());
+        assert!((s.kj - 11.8).abs() < 1e-9);
+        assert!((s.avg_hr_bpm.unwrap() - 130.0).abs() < 1e-9);
+    }
+
+    #[test]
     fn a_skip_does_not_misplace_seconds() {
         // 10 s in block 0, a skip, then 20 s in block 1 of a 30 s + 30 s plan. The
-        // workout position keeps counting through the skip (it ends at 30 s inside the
-        // first block's planned range), so only the engine's block index is right.
+        // workout position keeps counting through the skip, so only the engine's block index is right.
         let mut rows = vec![row(Some(100.0), None, Some(0)); 10];
         rows.extend(vec![row(Some(200.0), None, Some(1)); 20]);
-        let s = summarize(&rows, &[block(0.0, 30.0, 100.0), block(30.0, 30.0, 200.0)]);
+        let s = summarize(
+            &rows,
+            &meta(vec![block(0.0, 30.0, 100.0), block(30.0, 30.0, 200.0)]),
+        );
         assert!((s.blocks[0].actual_s - 10.0).abs() < f64::EPSILON);
         assert!((s.blocks[1].actual_s - 20.0).abs() < f64::EPSILON);
         assert!((s.blocks[0].actual_w.unwrap() - 100.0).abs() < 1e-9);
@@ -265,12 +331,12 @@ mod tests {
         // Skipping twice: a block that was skipped through has no seconds, no power.
         let mut rows = vec![row(Some(100.0), None, Some(0)); 5];
         rows.extend(vec![row(Some(300.0), None, Some(2)); 7]);
-        let plan = [
+        let plan = vec![
             block(0.0, 30.0, 100.0),
             block(30.0, 30.0, 200.0),
             block(60.0, 30.0, 300.0),
         ];
-        let s = summarize(&rows, &plan);
+        let s = summarize(&rows, &meta(plan));
         let secs: Vec<f64> = s.blocks.iter().map(|b| b.actual_s).collect();
         assert_eq!(secs, [5.0, 0.0, 7.0]);
         assert!(s.blocks[1].actual_w.is_none());
@@ -278,7 +344,7 @@ mod tests {
 
     #[test]
     fn an_empty_ride_has_no_averages() {
-        let s = summarize(&[], &[]);
+        let s = summarize(&[], &meta(vec![]));
         assert!(s.avg_power_w.is_none() && s.np_w.is_none() && s.avg_hr_bpm.is_none());
         assert!(s.kj.abs() < f64::EPSILON && s.blocks.is_empty());
     }
