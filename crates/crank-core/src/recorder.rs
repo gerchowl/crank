@@ -224,6 +224,7 @@ mod tests {
                 id: "w".into(),
                 name: "w".into(),
                 ftp: 250.0,
+                vars: Vec::new(),
                 nodes: vec![],
             },
             compiled: CompiledWorkout {

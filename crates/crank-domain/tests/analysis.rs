@@ -126,8 +126,10 @@ fn np_and_the_compiled_tss_agree_on_a_ride_that_rides_the_plan_exactly() {
         WorkoutNode::Step(StepNode {
             id: id.into(),
             label: None,
-            end: StepEnd::Time { s },
-            target: PowerTarget::PctFtp { value: pct },
+            end: StepEnd::Time { s: Num::from(s) },
+            target: PowerTarget::PctFtp {
+                value: Num::from(pct),
+            },
             cadence: None,
         })
     };
@@ -135,6 +137,7 @@ fn np_and_the_compiled_tss_agree_on_a_ride_that_rides_the_plan_exactly() {
         id: "w".into(),
         name: "w".into(),
         ftp: 280.,
+        vars: Vec::new(),
         nodes: vec![
             step("a", 600., 55.),
             step("b", 300., 105.),
