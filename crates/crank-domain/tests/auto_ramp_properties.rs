@@ -48,8 +48,8 @@ fn pct_target() -> BoxedStrategy<(PowerTarget, [f64; 2])> {
         }),
         (0u32..900, 0u32..600).prop_map(|(lo, d)| {
             let (lo, hi) = (f64::from(lo) / 10., f64::from(lo + d) / 10.);
-            // The midpoint ERG rides, computed as the compiler does.
-            let mid = (lo + hi) / 2.;
+            // The midpoint ERG rides (`(lo + hi) / 2` in this range, as the compiler computes it).
+            let mid = f64::midpoint(lo, hi);
             (
                 PowerTarget::Range {
                     lo: lo.into(),
