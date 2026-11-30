@@ -108,7 +108,11 @@ class Follow {
       (tr) => tr.docChanged && !tr.annotation(external),
     );
     if (mine.length === 0) return;
-    if (!u.view.compositionStarted) return this.send();
+    // WebKit can drop `compositionend`: CodeMirror then ends the composition itself at the next `beforeinput`, and
+    // that key's change is the first to arrive with the composition over. It belongs to the same edit, so it joins the
+    // composed changes, and the composition is settled here (its text sent, a queued model change applied on it).
+    if (!u.view.compositionStarted && this.composing === null)
+      return this.send();
     for (const tr of mine)
       this.composing = this.composing
         ? {
@@ -116,6 +120,8 @@ class Follow {
             changes: this.composing.changes.compose(tr.changes),
           }
         : { start: tr.startState.doc.toString(), changes: tr.changes };
+    // A view cannot be dispatched to during its own update: settle right after it.
+    if (!u.view.compositionStarted) queueMicrotask(() => this.settle());
   }
   /** Report the document to the model, unless the model has it already. */
   send() {

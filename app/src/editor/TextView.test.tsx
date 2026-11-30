@@ -264,3 +264,55 @@ test("a model that refuses the composed text (the lock) is followed: its draft w
   t.model("6m 50%", true);
   expect(textOf(t.content)).toBe("6m 50%");
 });
+
+/** WebKit can drop `compositionend`: CodeMirror then ends the composition itself at the next `beforeinput`. */
+const dropCompositionEnd = (el: HTMLElement) =>
+  act(
+    () =>
+      void el.dispatchEvent(
+        new InputEvent("beforeinput", {
+          inputType: "insertText",
+          data: " ",
+          isComposing: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+  );
+
+test("a composition whose compositionend never comes is settled by the next key; the next composition works", async () => {
+  const t = mount("5m 50%");
+  fireEvent.compositionStart(t.content);
+  key(t.content, "é", 6);
+  dropCompositionEnd(t.content);
+  expect(viewOf(t.content).compositionStarted).toBe(false);
+  key(t.content, " ");
+  await task();
+  expect(t.onEdit.mock.calls).toEqual([["5m 50%é "]]);
+  t.model("5m 50%é ");
+  // A second composition, with a different length: it composes from its own start, and reaches the model.
+  fireEvent.compositionStart(t.content);
+  key(t.content, "ô", 0);
+  fireEvent.compositionEnd(t.content);
+  await task();
+  expect(t.onEdit.mock.calls).toEqual([["5m 50%é "], ["ô5m 50%é "]]);
+  key(t.content, "x");
+  expect(t.onEdit).toHaveBeenLastCalledWith("ôx5m 50%é ");
+});
+
+test("a model change queued during a composition whose compositionend never comes is still applied", async () => {
+  const t = mount("5m 50%\n10m 90%");
+  fireEvent.compositionStart(t.content);
+  key(t.content, "é", 6);
+  t.model("5m 50%\n12m 90%");
+  dropCompositionEnd(t.content);
+  key(t.content, " ");
+  await task();
+  expect(t.onEdit.mock.calls).toEqual([
+    ["5m 50%é \n10m 90%"],
+    ["5m 50%é \n12m 90%"],
+  ]);
+  expect(textOf(t.content)).toBe("5m 50%é \n12m 90%");
+  t.model("5m 50%é \n12m 90%");
+  expect(textOf(t.content)).toBe("5m 50%é \n12m 90%");
+});

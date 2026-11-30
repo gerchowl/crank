@@ -282,34 +282,13 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await dslIs(WORKOUT_DSL, "the outline-built text");
     // #759, ADR-0011 §2.2: text typed in the box (CodeMirror in WKWebView) is read by the real core, one burst is one
     // undo step, and Cmd+Z in the box undoes it in the text and the outline alike (the model's history, not the DOM's).
-    // The embedded WebDriver (tauri-plugin-wdio-webdriver) types into a contenteditable with
-    // `execCommand("insertText")`, the editing command WebKit runs for a typed key, which CodeMirror reads back from
-    // the DOM; but its send-keys focuses the box first, which puts the cursor back at the start, and its key actions are
-    // script events that edit only inputs. So the walk runs that same command itself, with the cursor put at the end
-    // through the DOM selection, as a click there would put it.
-    await browser.execute(
-      (xpath, typed) => {
-        const box = document.evaluate(
-          xpath,
-          document,
-          null,
-          XPathResult.FIRST_ORDERED_NODE_TYPE,
-          null,
-        ).singleNodeValue;
-        box.focus();
-        const last = [...box.querySelectorAll(".cm-line")].at(-1);
-        getSelection().setBaseAndExtent(
-          last,
-          last.childNodes.length,
-          last,
-          last.childNodes.length,
-        );
-        document.execCommand("insertText", false, typed);
-      },
-      sel.editorText,
-      `\n${TYPED_STEP}`,
-    );
-    await dslIs(`${WORKOUT_DSL}\n${TYPED_STEP}`, "the typed step");
+    // The embedded WebDriver (tauri-plugin-wdio-webdriver 1.5.0, platform/executor.rs) makes no OS key events: its
+    // element send-keys on a contenteditable is `focus()` then `execCommand("insertText")` (the editing command WebKit
+    // runs for a typed key, which CodeMirror reads back from the DOM), and its key actions dispatch a script keydown
+    // that edits only inputs. So the step is typed with element send-keys, where the focus leaves the cursor (the
+    // start), and Cmd+Z is a key action: the editor's own keydown handler takes it. Real OS keys: #772.
+    await $(sel.editorText).addValue(`${TYPED_STEP}\n`);
+    await dslIs(`${TYPED_STEP}\n${WORKOUT_DSL}`, "the typed step");
     await rows(4, "a step typed in the text");
     await browser.keys([Key.Command, "z"]);
     await rows(3, "Cmd+Z after typing");
