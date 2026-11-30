@@ -32,9 +32,9 @@ pub struct CpFit {
 /// Why a CP fit was refused.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CpFitError {
-    /// Fewer than 3 points: two always fit exactly and give no error ([leo2021]).
+    /// Fewer than 3 points: two always fit exactly and give no error (\[leo2021\]).
     TooFewPoints,
-    /// The points do not span 2 to 10 min ([L22]).
+    /// The points do not span 2 to 10 min (\[L22\]).
     ShortSpan,
     /// A point is not finite and positive, or the system is singular.
     Invalid,
@@ -51,13 +51,13 @@ impl fmt::Display for CpFitError {
 }
 impl std::error::Error for CpFitError {}
 
-/// The shortest duration the fit's points must reach down to, s (ADR-0009 §2.2.4, [L22]).
+/// The shortest duration the fit's points must reach down to, s (ADR-0009 §2.2.4, \[L22\]).
 pub const CP_SPAN_SHORT_S: f64 = 120.;
 /// The longest duration the fit's points must reach up to, s.
 pub const CP_SPAN_LONG_S: f64 = 600.;
 
 /// Ordinary least squares of power on `1/t` (ADR-0009 §2.2.4; evidence for the model and the
-/// effort range, Leo et al. 2022, [L22]; closed form, linear in CP and W′, so no optimiser).
+/// effort range, Leo et al. 2022, \[L22\]; closed form, linear in CP and W′, so no optimiser).
 /// Standard errors: `s² = SSE / (n − 2)`, `se(W′) = √(s² / Sxx)`, `se(CP) = √(s² (1/n + x̄²/Sxx))`.
 ///
 /// # Errors
@@ -135,8 +135,8 @@ pub const ATL_DAYS: f64 = 7.;
 /// CTL, ATL and TSB per day from each day's summed TSS, the first day being the day of the
 /// first ride: `CTL_d = CTL_{d−1} + (TSS_d − CTL_{d−1})·(1 − e^(−1/42))` (ATL with 7), both 0
 /// before the first day, `TSB_d = CTL_{d−1} − ATL_{d−1}`; the exact decay, not `1/τ`. A
-/// descriptive trend with generic constants, never a prediction (13; [busso2023],
-/// [vermeire2022]). A day without rides (or a ride without TSS) is 0.
+/// descriptive trend with generic constants, never a prediction (13; \[busso2023\],
+/// \[vermeire2022\]). A day without rides (or a ride without TSS) is 0.
 #[must_use]
 pub fn load_trend(daily_tss: &[f64]) -> Vec<LoadDay> {
     let ctl_gain = 1. - libm::exp(-1. / CTL_DAYS);

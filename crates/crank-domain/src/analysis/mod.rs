@@ -300,13 +300,13 @@ pub struct RideAnalysis {
     pub kj_per_kg: Metric<f64>,
     /// Mean power over valid power seconds, W.
     pub avg_power_w: Metric<f64>,
-    /// Normalized power, run by run, W (convention, Allen & Coggan [AC]).
+    /// Normalized power, run by run, W (convention, Allen & Coggan \[AC\]).
     pub np_w: Metric<f64>,
-    /// NP / FTP (convention [AC]; FTP ≠ threshold, 03).
+    /// NP / FTP (convention \[AC\]; FTP ≠ threshold, 03).
     pub intensity_factor: Metric<f64>,
-    /// s × NP × IF / (FTP × 3600) × 100, s = valid power seconds (convention [AC]; [vanerp2019]).
+    /// s × NP × IF / (FTP × 3600) × 100, s = valid power seconds (convention \[AC\]; \[vanerp2019\]).
     pub tss: Metric<f64>,
-    /// NP / avg power (convention [AC]).
+    /// NP / avg power (convention \[AC\]).
     pub variability_index: Metric<f64>,
     /// Distance from speed, gaps excluded.
     pub distance: Metric<Distance>,
@@ -315,13 +315,13 @@ pub struct RideAnalysis {
     pub mmp: Vec<MmpPoint>,
     /// Best gap-free mean per duration over self-paced seconds only (§2.3.2): the curve the
     /// CP fit and durability read, so an ERG window that beats a self-paced effort does not
-    /// hide it (decision 10; for CP/W′, evidence [L22]). Every point is `self_paced`.
+    /// hide it (decision 10; for CP/W′, evidence \[L22\]). Every point is `self_paced`.
     pub mmp_self_paced: Vec<MmpPoint>,
-    /// W′ balance minimum, Skiba (evidence B, [skiba2012]); held through gaps (convention).
+    /// W′ balance minimum, Skiba (evidence B, \[skiba2012\]); held through gaps (convention).
     pub wbal: Metric<WbalMin>,
     /// Σ max(0, P − CP), kJ (01).
     pub kj_above_cp: Metric<f64>,
-    /// Seconds in Coggan's 7 power zones at the ride's FTP (convention [AC]).
+    /// Seconds in Coggan's 7 power zones at the ride's FTP (convention \[AC\]).
     pub power_zones_s: Metric<[u32; 7]>,
     /// Mean heart rate, bpm (definition).
     pub hr_avg_bpm: Metric<f64>,
@@ -331,7 +331,7 @@ pub struct RideAnalysis {
     pub hr_zones: Metric<HrZoneTime>,
     /// Histograms (definition).
     pub histograms: Histograms,
-    /// NP / avg HR over the steady part (convention [Fr]; a trend at matched workouts only).
+    /// NP / avg HR over the steady part (convention \[Fr\]; a trend at matched workouts only).
     pub efficiency_factor: Metric<f64>,
     /// (EF₁ − EF₂) / EF₁ × 100 over the steady part's halves, % (evidence B/C, 09); no verdict.
     pub decoupling_pct: Metric<f64>,
@@ -341,7 +341,7 @@ pub struct RideAnalysis {
     pub cadence_drift_rpm: Metric<f64>,
     /// Share of counted ERG seconds within ±5 % of the target (ADR-0002 §7.8).
     pub on_target: Metric<f64>,
-    /// MMP 1, 5, 20 min after 10/20/30 kJ/kg (evidence B, [mateomarch2025reliability]).
+    /// MMP 1, 5, 20 min after 10/20/30 kJ/kg (evidence B, \[mateomarch2025reliability\]).
     pub durability: Metric<Vec<DurabilityPoint>>,
     /// The ride's category (convention, this ADR).
     pub category: Metric<RideCategory>,
