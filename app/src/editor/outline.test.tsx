@@ -361,12 +361,14 @@ describe("drafts and the library", () => {
     await user.click(await screen.findByRole("button", { name: "Edit" }));
     const box = (await screen.findByRole("textbox", {
       name: "Text",
-    })) as HTMLTextAreaElement;
-    expect(box.value).toBe(text("with-vars"));
+    })) as HTMLElement;
+    expect(textOf(box)).toBe(text("with-vars"));
     await user.click(row(/Cool-down/));
     await user.click(tool("Delete"));
-    await waitFor(() => expect(box.value).toBe(text("with-vars-no-cool-down")));
-    expect(box.value).toMatch(/^\$spare = 5w\n/);
+    await waitFor(() =>
+      expect(textOf(box)).toBe(text("with-vars-no-cool-down")),
+    );
+    expect(textOf(box)).toMatch(/^\$spare = 5w\n/);
     await user.click(screen.getByRole("button", { name: "Save" }));
     await screen.findByText("Saved");
     const [saved] = calls(b, "workout_save");
