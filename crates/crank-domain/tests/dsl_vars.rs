@@ -1486,8 +1486,9 @@ proptest! {
     #[test]
     fn blocks_tile_with_variables_and_auto_ramps(doc in document()) {
         let compiled = match compile(&doc) {
-            // The documented safety bound on 604,800 trace seconds, not a timeline question.
-            Err(CompileError::TraceLimit) => return Ok(()),
+            // No timeline to tile: the documented bound on 604,800 trace seconds, or a
+            // declaration whose value its use refuses (e.g. an expression above 400 % FTP).
+            Err(CompileError::TraceLimit | CompileError::Resolve(_)) => return Ok(()),
             c => c.map_err(|e| TestCaseError::fail(format!("{e}\n{}", print(&doc))))?,
         };
         let mut end = 0_f64;
