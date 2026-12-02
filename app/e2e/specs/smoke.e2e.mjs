@@ -12,6 +12,13 @@ describe("crank shell", () => {
     await expect(browser).toHaveTitle("crank");
     await expect($("nav[aria-label='Places']")).toBeDisplayed();
     await expect($("h1")).toHaveText("Today");
+    // The first launch of a build string plays the spin-up (#552) and fades the start screen over the destination,
+    // which is already in the DOM underneath; later launches hand off at once. Both end with the start screen
+    // removed from the DOM (App.tsx `onGone`): wait for that, so every screenshot below shows the shell alone,
+    // whatever this host's WebKit storage says about the build (#677).
+    await $("section[aria-label='crank is starting']").waitForExist({
+      reverse: true,
+    });
   });
 
   // The app runs on the device simulator with a scratch data dir (`CRANK_SIM`, `CRANK_DATA_DIR`, set by
