@@ -533,7 +533,19 @@ fn a_transient_error_leaves_a_new_ride_pending() {
     let (_dir, store) = store();
     record(&store, "r", vec![block(200., 900.)], &steady(120), 250.);
     let write = analyse_ride(&store, "r");
-    let result = store_with(|_| Err(sql(rusqlite::ffi::SQLITE_FULL)), "r", &write);
+    // Only the first write fails; a fallback would reach the real store.
+    let first = std::cell::Cell::new(true);
+    let result = store_with(
+        |w| {
+            if first.replace(false) {
+                Err(sql(rusqlite::ffi::SQLITE_FULL))
+            } else {
+                store.put_analysis("r", w, 0)
+            }
+        },
+        "r",
+        &write,
+    );
     assert!(result.is_err());
     assert_eq!(store.analysis("r").unwrap(), None);
     assert_eq!(
