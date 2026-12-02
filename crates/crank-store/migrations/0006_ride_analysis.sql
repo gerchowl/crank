@@ -13,7 +13,7 @@ CREATE TABLE ride_analysis (
     status TEXT NOT NULL CHECK (status IN ('ok', 'failed')),
     error TEXT,
     computed_at INTEGER NOT NULL,
-    metrics_json TEXT,
+    metrics_json TEXT CHECK (metrics_json IS NULL OR json_valid(metrics_json)),
     CHECK (CASE status
         WHEN 'ok' THEN metrics_json IS NOT NULL AND error IS NULL
         ELSE metrics_json IS NULL AND error IS NOT NULL
@@ -66,7 +66,7 @@ CREATE TABLE ride_hist (
 CREATE TABLE athlete_baseline (
     kind TEXT NOT NULL CHECK (kind IN ('hr_at_power', 'usual_tau', 'typical_distribution')),
     key TEXT NOT NULL,
-    value_json TEXT NOT NULL,
+    value_json TEXT NOT NULL CHECK (json_valid(value_json)),
     version INTEGER NOT NULL,
     computed_at INTEGER NOT NULL,
     PRIMARY KEY (kind, key)

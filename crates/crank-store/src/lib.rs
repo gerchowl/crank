@@ -865,15 +865,20 @@ impl Store {
     pub fn analysis_backlog(&self, version: u32) -> Result<Vec<String>, StoreError> {
         self.read(|db| analysis::backlog(db, version))
     }
-    /// Closed rides started at or after `since` (UTC Unix seconds) whose record version is at
-    /// least `record_version`, newest first.
+    /// The baseline input set (ADR-0009 §2.2.5): closed rides started at or after `since` (UTC Unix
+    /// seconds) with an `ok` analysis of this build's version and a record version of at least
+    /// `record_version`, newest first.
     /// # Errors
     /// SQL or worker errors.
-    pub fn rides_since(&self, since: i64, record_version: u32) -> Result<Vec<String>, StoreError> {
-        self.read(|db| analysis::rides_since(db, since, record_version))
+    pub fn baseline_rides(
+        &self,
+        since: i64,
+        record_version: u32,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read(|db| analysis::baseline_rides(db, since, record_version))
     }
-    /// The `ride_hist` bins of `metric` summed over the rides started at or after `since` that
-    /// have an analysis of this build's version.
+    /// The `ride_hist` bins of `metric` summed over the baseline input set started at or after
+    /// `since` (any record version; see [`Store::baseline_rides`]).
     /// # Errors
     /// SQL or worker errors.
     pub fn typical_histogram(
@@ -883,7 +888,8 @@ impl Store {
     ) -> Result<Vec<crank_domain::analysis::Bin>, StoreError> {
         self.read(|db| analysis::typical(db, metric, since))
     }
-    /// The latest `limit` HR-recovery τ fits (`recovery.tau_s`), newest ride first.
+    /// The latest `limit` valid (finite, positive) HR-recovery τ fits (`recovery.tau_s`), newest
+    /// ride first.
     /// # Errors
     /// SQL or worker errors.
     pub fn recovery_taus(&self, limit: usize) -> Result<Vec<f64>, StoreError> {

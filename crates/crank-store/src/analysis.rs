@@ -309,30 +309,36 @@ pub(crate) fn backlog(db: &Connection, version: u32) -> Result<Vec<String>, Stor
         .collect::<Result<_, _>>()?)
 }
 
-/// Closed rides started at or after `since` whose record is at least `record_version`, newest
-/// first.
-pub(crate) fn rides_since(
+/// The baseline input set (ADR-0009 §2.2.5, amended #719): closed rides started at or after
+/// `since` with an `ok` analysis of this build's version and a record of at least
+/// `record_version`, newest first. Every baseline reads this one set.
+pub(crate) fn baseline_rides(
     db: &Connection,
     since: i64,
     record_version: u32,
 ) -> Result<Vec<String>, StoreError> {
     Ok(db
         .prepare(
-            "SELECT id FROM ride WHERE ended_at IS NOT NULL AND started_at >= ?1
-             AND record_version >= ?2 ORDER BY started_at DESC, id DESC",
+            "SELECT r.id FROM ride r JOIN ride_analysis a ON a.ride_id = r.id
+             WHERE r.ended_at IS NOT NULL AND r.started_at >= ?1 AND r.record_version >= ?2
+             AND a.status = 'ok' AND a.version = ?3
+             ORDER BY r.started_at DESC, r.id DESC",
         )?
-        .query_map(params![since, record_version], |r| r.get(0))?
+        .query_map(params![since, record_version, ANALYSIS_VERSION], |r| {
+            r.get(0)
+        })?
         .collect::<Result<_, _>>()?)
 }
 
-/// The summed `metric` histogram of the rides started at or after `since` with an analysis of
-/// this build's version.
+/// The summed `metric` histogram over the baseline input set of [`baseline_rides`] (any record
+/// version).
 pub(crate) fn typical(db: &Connection, metric: &str, since: i64) -> Result<Vec<Bin>, StoreError> {
     Ok(db
         .prepare(
             "SELECT h.bin_lo, SUM(h.seconds) FROM ride_hist h
              JOIN ride r ON r.id = h.ride_id JOIN ride_analysis a ON a.ride_id = h.ride_id
-             WHERE h.metric = ?1 AND r.started_at >= ?2 AND a.version = ?3
+             WHERE h.metric = ?1 AND r.started_at >= ?2 AND r.ended_at IS NOT NULL
+             AND a.status = 'ok' AND a.version = ?3
              GROUP BY h.bin_lo ORDER BY h.bin_lo",
         )?
         .query_map(params![metric, since, ANALYSIS_VERSION], |r| {
@@ -344,12 +350,15 @@ pub(crate) fn typical(db: &Connection, metric: &str, since: i64) -> Result<Vec<B
         .collect::<Result<_, _>>()?)
 }
 
-/// The latest `limit` HR-recovery τ fits (`recovery.tau_s`), newest ride first.
+/// The latest `limit` valid HR-recovery τ fits (`recovery.tau_s`), newest ride first: a τ that
+/// is not a finite, positive number is left out before the limit, so the limit counts valid fits.
 pub(crate) fn recovery_taus(db: &Connection, limit: usize) -> Result<Vec<f64>, StoreError> {
     Ok(db
         .prepare(
             "SELECT c.tau_s FROM recovery c JOIN ride r ON r.id = c.ride_id
-             WHERE c.tau_s IS NOT NULL
+             WHERE typeof(c.tau_s) IN ('real', 'integer') AND c.tau_s > 0
+             -- 9e999 reads as +Inf in SQLite: this leaves out an infinite tau (NaN is stored as NULL).
+             AND c.tau_s < 9e999
              ORDER BY r.started_at DESC, c.ride_id DESC, c.node_id DESC, c.iteration DESC
              LIMIT ?1",
         )?

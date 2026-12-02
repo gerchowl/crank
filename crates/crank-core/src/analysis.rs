@@ -12,8 +12,16 @@
 //! loaded and never delays (1). Each queued id is analysed once: a failed ride is retried only by
 //! a version bump or a rerun, never in a loop.
 //!
-//! After analyses, once nothing more is runnable, the derived baselines (§2.2.5) are recomputed
-//! from the stored rides and replaced in one transaction.
+//! After analyses, once nothing more is runnable, no ride is loaded and the backfill has drained,
+//! the derived baselines (§2.2.5) are recomputed from one input set (closed rides of the window with
+//! an `ok` analysis of this version) and replaced in one transaction.
+//!
+//! Known limits (ADR-0009 §2.2.7, amended #719): the pause for a loaded ride falls between rides,
+//! so an analysis already running when `ride_load` arrives finishes (a few ms). A ride whose record
+//! the core could not close in time (`Closed::Unknown` after `STORE_TIMEOUT`) is not queued; once
+//! closed (late, or by the next start's recovery) it has no analysis row, so the next start's
+//! backlog or recovery queues it (tests `the_backfill_waits_while_a_ride_is_loaded…` and
+//! `a_recovered_ride_is_analysed…`).
 use crank_domain::analysis::{
     ANALYSIS_VERSION, BASELINE_WINDOW_S, Interval, RideInput, USUAL_TAU_FITS, analyse, hr_at_power,
     steady_erg_seconds, usual_tau,
@@ -63,6 +71,18 @@ impl Queue {
             || [&self.ended, &self.rerun, &self.backfill]
                 .iter()
                 .any(|q| q.iter().any(|x| x == id))
+    }
+    /// Whether the baselines are owed and may be recomputed now; if so, they are no longer owed.
+    /// Not while a ride is loaded, and not while the backfill is unfinished: the baselines read only
+    /// rides analysed at this version, so a set built halfway through a version backfill would
+    /// replace the full set with one of a few rides (#782 review). They are recomputed once the
+    /// backfill drains.
+    fn take_baselines(&mut self, loaded: bool) -> bool {
+        let now = self.baselines_owed && !loaded && self.backfill.is_empty();
+        if now {
+            self.baselines_owed = false;
+        }
+        now
     }
     /// The next ride to analyse; the backfill only while no ride is loaded.
     fn next(&mut self, loaded: bool) -> Option<String> {
@@ -229,10 +249,12 @@ async fn worker(shared: Weak<Shared>, wake: Arc<Notify>, mut loaded: watch::Rece
         };
         let next = s.queue().next(*loaded.borrow());
         if let Some(ride_id) = next {
+            s.settled.send_replace(false);
             run(&s, ride_id).await;
             continue;
         }
-        if std::mem::take(&mut s.queue().baselines_owed) {
+        if s.queue().take_baselines(*loaded.borrow()) {
+            s.settled.send_replace(false);
             refresh_baselines(&s).await;
             continue;
         }
@@ -257,10 +279,7 @@ async fn run(s: &Shared, ride_id: String) {
         tracing::warn!(ride_id, %error, "ride analysis failed");
     }
     let (store, id) = (s.store.clone(), ride_id.clone());
-    let stored = tokio::task::spawn_blocking(move || {
-        store.put_analysis(&id, write, crate::recorder::unix_now())
-    })
-    .await;
+    let stored = tokio::task::spawn_blocking(move || store_outcome(&store, &id, &write)).await;
     let mut q = s.queue();
     q.running = None;
     match stored {
@@ -275,6 +294,27 @@ async fn run(s: &Shared, ride_id: String) {
         Ok(Err(error)) => tracing::warn!(ride_id, %error, "the ride analysis was not stored"),
         Err(error) => tracing::warn!(ride_id, %error, "storing the ride analysis panicked"),
     }
+}
+
+/// Store `write` for `ride_id`. An analysis the store refuses (a constraint, a value it cannot
+/// encode) is stored instead as `failed` with the refusal, so the ride is not re-analysed at every
+/// start; only when that write fails too (the store is unwritable, the ride gone or open) is
+/// nothing stored, and the ride stays `pending` until the next start's backfill (§2.2.7).
+fn store_outcome(store: &Store, ride_id: &str, write: &AnalysisWrite) -> Result<(), StoreError> {
+    let refused = match store.put_analysis(ride_id, write.clone(), crate::recorder::unix_now()) {
+        Ok(()) => return Ok(()),
+        Err(e @ (StoreError::WorkerStopped | StoreError::ReadOnly)) => return Err(e),
+        Err(e) => e,
+    };
+    if matches!(write, AnalysisWrite::Failed(_)) {
+        return Err(refused);
+    }
+    tracing::warn!(ride_id, error = %refused, "the store refused the ride analysis");
+    store.put_analysis(
+        ride_id,
+        AnalysisWrite::Failed(format!("the store refused the analysis: {refused}")),
+        crate::recorder::unix_now(),
+    )
 }
 
 /// One ride's analysis, or why its record cannot be read.
@@ -366,10 +406,10 @@ async fn refresh_baselines(s: &Shared) {
     let done = tokio::task::spawn_blocking(move || {
         let now = crate::recorder::unix_now();
         let since = now - BASELINE_WINDOW_S;
-        // Version-1 records add no steady ERG second (§2.3.2); an unreadable record (its analysis
-        // failed) adds none either.
+        // One input set for every baseline: rides with an `ok` analysis of this version
+        // (`Store::baseline_rides`); version-1 records add no steady ERG second (§2.3.2).
         let steady: Vec<_> = store
-            .rides_since(since, 2)?
+            .baseline_rides(since, 2)?
             .iter()
             .filter_map(|id| ride_input(&store, id).ok())
             .map(|input| steady_erg_seconds(&input))

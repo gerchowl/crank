@@ -434,8 +434,11 @@ with `ANALYSIS_VERSION`, shown read-only in Settings → Athlete model ("learned
 (Amended, #719: a steady ERG second is a riding second of a version-2 record with a finite target and a counted
 compliance class, in a block of constant planned target, from its 601st riding second on, banded by measured power;
 version-1 records add none. The usual τ's spread is its interquartile range. The baselines are recomputed once the
-executor has nothing runnable left, so a backfill of hundreds of rides recomputes them once, not per ride;
-`crank_domain::analysis` `baseline.rs` holds the rules.)
+executor has nothing runnable left, no ride is loaded and the backfill has drained (a set built halfway through a
+version backfill would read only the few re-analysed rides), so a backfill of hundreds of rides recomputes them once,
+not per ride. Every baseline reads one input set: the closed rides of the 90-day window with an `ok` analysis of the
+current `ANALYSIS_VERSION`; HR at power uses those of record version ≥ 2. The usual τ reads the latest 20 finite,
+positive fits. `crank_domain::analysis` `baseline.rs` holds the rules.)
 
 The rule for this split (owner decision 6): a value the rider would want to veto, because it rescales targets or zones,
 is a proposal; a value that only describes the rider's recent rides is a baseline.
@@ -463,6 +466,11 @@ is a proposal; a value that only describes the rider's recent rides is a baselin
 - No `unwrap`; a panic in an analysis is a bug that the blocking task contains (the `JoinError` becomes `failed`).
 - Crash during an analysis: the transaction never committed, so the ride has its old rows or none; the next start's
   backfill picks it up.
+- (Amended, #719.) An analysis the store refuses (a constraint, a value it cannot encode) is stored as `failed` with
+  the refusal, so it is not re-run at every start; only a store that cannot be written at all leaves the ride
+  `pending` until the next start's backfill. Known limits: the backfill's pause for a loaded ride falls between
+  rides (an analysis already running when `ride_load` arrives finishes, a few ms); a ride whose record the core
+  could not close in time is not queued at its end, and the next start's backlog (or recovery) picks it up.
 
 ### 2.3 Part 3: ride analysis on Review and History
 

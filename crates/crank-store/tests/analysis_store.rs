@@ -378,3 +378,56 @@ fn the_baselines_are_replaced_as_one_set() {
         .expect("test step");
     assert_eq!(store.baselines().expect("test step"), Baselines::default());
 }
+
+/// #782 review: the JSON columns of 0006 refuse text that is not JSON.
+#[test]
+fn the_json_columns_refuse_text_that_is_not_json() {
+    let dir = tempfile::tempdir().expect("test step");
+    let store = Store::open_owner(dir.path()).expect("test step");
+    ride(&store, "r", 1_000);
+    drop(store);
+    let db = raw(dir.path());
+    for sql in [
+        "INSERT INTO ride_analysis VALUES ('r', 2, 'ok', NULL, 1, 'not json')",
+        "INSERT INTO athlete_baseline VALUES ('usual_tau', 'hr_recovery', 'not json', 2, 1)",
+    ] {
+        assert!(db.execute(sql, []).is_err(), "{sql}");
+    }
+    db.execute(
+        "INSERT INTO ride_analysis VALUES ('r', 2, 'ok', NULL, 1, '{\"v\":1}')",
+        [],
+    )
+    .expect("valid JSON is taken");
+}
+
+/// #782 review: the usual τ reads up to 20 *valid* fits: invalid ones are left out before the limit.
+#[test]
+fn recovery_taus_leave_out_invalid_fits_before_the_limit() {
+    let dir = tempfile::tempdir().expect("test step");
+    let store = Store::open_owner(dir.path()).expect("test step");
+    ride(&store, "r", 1_000);
+    let db = raw(dir.path());
+    let insert = |iteration: i64, tau: rusqlite::types::Value| {
+        db.execute(
+            "INSERT INTO recovery VALUES ('r', 'n', ?1, '{}', ?2, X'')",
+            rusqlite::params![iteration, tau],
+        )
+        .expect("test step");
+    };
+    for i in 0..25 {
+        insert(
+            i,
+            rusqlite::types::Value::Real(10. + f64::from(u8::try_from(i).expect("small"))),
+        );
+    }
+    // The newest fits (highest iteration) are invalid.
+    insert(25, rusqlite::types::Value::Real(-1.));
+    insert(26, rusqlite::types::Value::Real(0.));
+    insert(27, rusqlite::types::Value::Real(f64::INFINITY));
+    insert(28, rusqlite::types::Value::Text("x".into()));
+    insert(29, rusqlite::types::Value::Null);
+    let taus = store.recovery_taus(20).expect("test step");
+    assert_eq!(taus.len(), 20);
+    assert!((taus[0] - 34.).abs() < 1e-12, "{taus:?}");
+    assert!(taus.iter().all(|t| t.is_finite() && *t > 0.));
+}

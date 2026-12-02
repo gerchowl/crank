@@ -8,7 +8,7 @@ use crank_domain::athlete::{AthleteSnapshot, Resolved, Source};
 use crank_domain::record::ComplianceClass;
 use crank_domain::workout::{FlatBlock, Phase, Workout};
 use crank_engine::{METRICS, RideFinish, RideRecorder, SecondControl};
-use crank_store::StoredOutcome;
+use crank_store::{Baselines, StoredOutcome};
 
 fn block(w: f64, dur_s: f64) -> FlatBlock {
     FlatBlock {
@@ -148,9 +148,20 @@ async fn the_backfill_waits_while_a_ride_is_loaded_and_a_ride_end_does_not() {
     ex.settled().await;
     assert_eq!(ex.runs("just-ended"), 1, "a ride end never waits");
     assert_eq!(ex.runs("old-1"), 0);
+    assert_eq!(
+        store.baselines().unwrap(),
+        Baselines::default(),
+        "no baselines while a ride is loaded and the backfill is unfinished"
+    );
     loaded.send_replace(false);
     runs(&ex, "old-1", 1).await;
     runs(&ex, "old-2", 1).await;
+    ex.settled().await;
+    assert_eq!(
+        store.baselines().unwrap().typical_power[0].seconds,
+        360,
+        "computed once the backfill drained, from all three rides"
+    );
     assert_eq!(ex.runs("just-ended"), 1, "not in the backfill again");
     let a = store.analysis("old-1").unwrap().unwrap();
     assert_eq!(a.version, ANALYSIS_VERSION);
@@ -361,4 +372,72 @@ async fn the_baselines_are_recomputed_after_analyses() {
     assert_eq!(b.typical_power.len(), 1);
     assert_eq!(b.typical_power[0].seconds, u32::try_from(n).unwrap());
     assert!(!b.typical_hr.is_empty());
+}
+
+/// #782 review: after a version bump, a ride analysed while a ride is loaded (the backfill paused)
+/// never replaces the baselines with a set of the few re-analysed rides; they are recomputed, from
+/// every ride, once the backfill drains.
+#[tokio::test]
+async fn the_baselines_wait_for_a_version_backfill_to_drain() {
+    let (dir, store) = store();
+    for id in ["r1", "r2", "r3"] {
+        record(&store, id, vec![block(200., 900.)], &steady(120), 250.);
+    }
+    let (_loaded, rx) = watch::channel(false);
+    let first = Owner::new(store.clone());
+    first.start(rx);
+    runs(&first, "r1", 1).await;
+    runs(&first, "r3", 1).await;
+    first.settled().await;
+    let full = store.baselines().unwrap();
+    assert_eq!(full.typical_power[0].seconds, 360);
+    drop(first);
+
+    raw(&dir)
+        .execute("UPDATE ride_analysis SET version = 1", [])
+        .unwrap();
+    let (loaded, rx) = watch::channel(true);
+    let ex = Owner::new(store.clone());
+    ex.start(rx);
+    ex.settled().await;
+    ex.ride_ended("r1");
+    runs(&ex, "r1", 1).await;
+    assert_eq!(ex.runs("r2"), 0, "the backfill waits");
+    assert_eq!(
+        store.baselines().unwrap(),
+        full,
+        "not rebuilt from r1 alone"
+    );
+    loaded.send_replace(false);
+    runs(&ex, "r2", 1).await;
+    runs(&ex, "r3", 1).await;
+    ex.settled().await;
+    assert_eq!(store.baselines().unwrap(), full, "rebuilt from every ride");
+}
+
+/// #782 review: an analysis the store refuses is stored as `failed` with the refusal, once, and
+/// is not re-run at the next start.
+#[tokio::test]
+async fn an_analysis_the_store_refuses_is_stored_as_failed_not_retried() {
+    let (dir, store) = store();
+    record(&store, "r", vec![block(200., 900.)], &steady(120), 250.);
+    raw(&dir)
+        .execute_batch(
+            "CREATE TRIGGER refuse BEFORE INSERT ON ride_metric
+             BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;",
+        )
+        .unwrap();
+    let (_loaded, rx) = watch::channel(false);
+    let ex = Owner::new(store.clone());
+    ex.start(rx.clone());
+    runs(&ex, "r", 1).await;
+    let Some(StoredOutcome::Failed(error)) = store.analysis("r").unwrap().map(|a| a.outcome) else {
+        panic!("not stored as failed")
+    };
+    assert!(error.contains("refused by the test"), "{error}");
+    drop(ex);
+    let restarted = Owner::new(store.clone());
+    restarted.start(rx);
+    restarted.settled().await;
+    assert_eq!(restarted.runs("r"), 0, "not re-run at every start");
 }
