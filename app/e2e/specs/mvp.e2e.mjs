@@ -32,6 +32,7 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { browser, $, $$, expect } from "@wdio/globals";
+import { Key } from "webdriverio";
 import * as sel from "./mvp-selectors.mjs";
 
 const outDir = process.env.CRANK_E2E_OUT ?? "e2e-out";
@@ -44,6 +45,8 @@ const WORKOUT_STEPS = [
 ];
 /** Its text as the core prints it (docs/DSL.md "Canonical printing": one top-level step per line). */
 const WORKOUT_DSL = '"Warm-up" 1m 50%\n"Work" 1m 80%\n"Cool-down" 1m 40%';
+/** A step step 0 types at the end of the text, then undoes (#759). */
+const TYPED_STEP = '"Spin" 1m 30%';
 /** The FTP step 0b types in, W: not the prior's 250 W, so the ride's targets show which one they were set from. */
 const FTP_W = 300;
 /** The plan's target per block, W (50 %, 80 %, 40 % of the FTP typed in). */
@@ -219,6 +222,37 @@ describe("MVP walk (#256 critical path, sim)", () => {
         timeout: UI_MS,
         timeoutMsg: `${what}: the outline never had ${n} rows`,
       });
+    /**
+     * Waits until the text box holds exactly `text`. Read line by line (CodeMirror draws a `div` per line, and
+     * WKWebView's WebDriver text joins them without the newline), so a missing or extra newline still fails.
+     */
+    const dslIs = async (text, what) => {
+      let last = null;
+      await browser
+        .waitUntil(
+          async () =>
+            (last = await browser.execute((xpath) => {
+              const box = document.evaluate(
+                xpath,
+                document,
+                null,
+                XPathResult.FIRST_ORDERED_NODE_TYPE,
+                null,
+              ).singleNodeValue;
+              return box
+                ? [...box.querySelectorAll(".cm-line")]
+                    .map((l) => l.textContent)
+                    .join("\n")
+                : null;
+            }, sel.editorText)) === text,
+          { timeout: UI_MS },
+        )
+        .catch(() => {
+          throw new Error(
+            `${what}: the text box holds ${JSON.stringify(last)}, not ${JSON.stringify(text)}`,
+          );
+        });
+    };
     /** Sets a box of the selected node's form. */
     const set = async (label, value) => {
       await $(sel.blockField(label)).clearValue();
@@ -245,9 +279,22 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await $(sel.outlineTool("Delete")).click();
     await rows(3, "Delete");
     // The real core printed every step: the text view holds the canonical text.
-    await expect($(sel.editorText)).toHaveValue(WORKOUT_DSL, { wait: UI_MS });
+    await dslIs(WORKOUT_DSL, "the outline-built text");
+    // #759, ADR-0011 §2.2: text typed in the box (CodeMirror in WKWebView) is read by the real core, one burst is one
+    // undo step, and Cmd+Z in the box undoes it in the text and the outline alike (the model's history, not the DOM's).
+    // The embedded WebDriver (tauri-plugin-wdio-webdriver 1.5.0, platform/executor.rs) makes no OS key events: its
+    // element send-keys on a contenteditable is `focus()` then `execCommand("insertText")` (the editing command WebKit
+    // runs for a typed key, which CodeMirror reads back from the DOM), and its key actions dispatch a script keydown
+    // that edits only inputs. So the step is typed with element send-keys, where the focus leaves the cursor (the
+    // start), and Cmd+Z is a key action: the editor's own keydown handler takes it. Real OS keys: #772.
+    await $(sel.editorText).addValue(`${TYPED_STEP}\n`);
+    await dslIs(`${TYPED_STEP}\n${WORKOUT_DSL}`, "the typed step");
+    await rows(4, "a step typed in the text");
+    await browser.keys([Key.Command, "z"]);
+    await rows(3, "Cmd+Z after typing");
+    await dslIs(WORKOUT_DSL, "Cmd+Z after typing");
     await $(sel.editorName).setValue(WORKOUT);
-    await expect($(sel.editorText)).toHaveValue(WORKOUT_DSL);
+    await dslIs(WORKOUT_DSL, "after naming");
     await expect($(sel.editorName)).toHaveValue(WORKOUT);
     await expect($(sel.editorButton("Save"))).toBeEnabled({ wait: UI_MS });
     await $(sel.editorButton("Save")).click();
