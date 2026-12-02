@@ -966,6 +966,83 @@ pub struct RideRecord {
     pub summary: Option<RideSummary>,
 }
 
+/// Where a ride's analysis stands (`ride_analysis`, ADR-0009 §2.2.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum AnalysisStatus {
+    /// Queued or being analysed, or not analysed by this build yet.
+    Pending,
+    /// Analysed.
+    Ok,
+    /// The record could not be read, or the analysis failed (§2.2.7).
+    Failed,
+}
+
+/// A ride's stored analysis (`ride_analysis`, ADR-0009 §2.2.6).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RideAnalysisView {
+    /// Ride id.
+    pub ride_id: String,
+    /// Where it stands.
+    pub status: AnalysisStatus,
+    /// The analysis version of the stored row, if any.
+    pub version: Option<u32>,
+    /// UTC Unix seconds the stored row was computed at, if any.
+    pub computed_at: Option<f64>,
+    /// Why it failed, for `failed`.
+    pub error: Option<String>,
+    /// The stored analysis of this build's version, also while a rerun is pending.
+    pub analysis: Option<crank_domain::analysis::RideAnalysis>,
+}
+impl RideAnalysisView {
+    /// The view of `stored`, `pending` while `queued`.
+    pub(crate) fn of(
+        ride_id: String,
+        queued: bool,
+        stored: Option<crank_store::StoredAnalysis>,
+    ) -> Self {
+        use crank_store::StoredOutcome;
+        let mut view = Self {
+            ride_id,
+            status: AnalysisStatus::Pending,
+            version: None,
+            computed_at: None,
+            error: None,
+            analysis: None,
+        };
+        let Some(stored) = stored else {
+            return view;
+        };
+        view.version = Some(stored.version);
+        #[expect(clippy::cast_precision_loss, reason = "UTC seconds are far below 2^53")]
+        {
+            view.computed_at = Some(stored.computed_at as f64);
+        }
+        view.status = match stored.outcome {
+            StoredOutcome::Ok(Some(a)) => {
+                view.analysis = Some(*a);
+                AnalysisStatus::Ok
+            }
+            // Another version's: an older one is owed a re-analysis by this build.
+            StoredOutcome::Ok(None)
+                if stored.version < crank_domain::analysis::ANALYSIS_VERSION =>
+            {
+                AnalysisStatus::Pending
+            }
+            StoredOutcome::Ok(None) => AnalysisStatus::Ok,
+            StoredOutcome::Failed(e) => {
+                view.error = Some(e);
+                AnalysisStatus::Failed
+            }
+        };
+        if queued {
+            view.status = AnalysisStatus::Pending;
+        }
+        view
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

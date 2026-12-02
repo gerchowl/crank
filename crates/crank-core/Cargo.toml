@@ -26,6 +26,8 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [dev-dependencies]
 proptest.workspace = true
+# The executor tests edit the database as an older build or a corrupt disk would have left it (already in the lock).
+rusqlite = { version = "0.41", features = ["bundled"] }
 tempfile = "3"
 tokio = { version = "1", features = ["macros", "test-util", "time", "rt-multi-thread"] }
 specta-typescript.workspace = true

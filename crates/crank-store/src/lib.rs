@@ -2,15 +2,18 @@
 //! Owners acquire `ride.lock` before migrating/recovering on one writer thread.
 //! Query processes use read-only WAL connections and never recover rides.
 //! Coordinates are session seconds; timestamps are UTC Unix seconds.
+mod analysis;
 mod athlete;
 mod json;
 mod route;
 mod workout;
 mod writer;
+pub use analysis::{AnalysisWrite, Baselines, LapRow, StoredAnalysis, StoredOutcome};
 pub use athlete::{
     EstimateOrigin, METHOD_LEGACY, METHOD_PROFILE, NewProposal, Proposal, ProposalClose,
     ProposalStatus, ProposedValue, StaleReason,
 };
+use crank_domain::analysis::RideKind;
 use crank_domain::athlete::{AthleteError, AthleteParam, AthleteSnapshot, Entry};
 pub use json::*;
 pub use route::{RouteListing, RouteOriginal, StoredRoute, decode_points, encode_points};
@@ -72,6 +75,9 @@ pub enum StoreError {
     /// A stored `ride.state` is not one of the known values.
     #[error("unknown ride state {0:?}")]
     UnknownRideState(String),
+    /// A stored `ride.kind` is not one of the known values, or NULL.
+    #[error("unknown ride kind {0:?}")]
+    UnknownRideKind(Option<String>),
     /// A stored `ride.end_cause` is not one of the known values.
     #[error("unknown ride end cause {0:?}")]
     UnknownEndCause(String),
@@ -255,6 +261,8 @@ pub struct Ride {
     /// Which metrics its record holds (ADR-0009 §2.3.2): 1 for every ride recorded before
     /// version 2.
     pub record_version: u32,
+    /// What kind of ride it is (`ride.kind`, written for every ride since migration 0005).
+    pub kind: RideKind,
 }
 /// One row of the ride list ([`Store::rides`]).
 #[derive(Debug)]
@@ -561,6 +569,19 @@ impl Store {
                 .transpose()
         })
     }
+    /// The lifecycle state of ride `id`, without reading its snapshots; `None` for an unknown id.
+    /// # Errors
+    /// `UnknownRideState`, SQL or worker errors.
+    pub fn ride_state(&self, id: &str) -> Result<Option<RideState>, StoreError> {
+        self.read(|db| {
+            db.query_row("SELECT state FROM ride WHERE id=?1", [id], |r| {
+                r.get::<_, Option<String>>(0)
+            })
+            .optional()?
+            .map(|s| RideState::from_column(s.as_deref()))
+            .transpose()
+        })
+    }
     /// Every ride, newest first, as a list projection: the workout's id and name and the
     /// summary, without parsing or returning the workout and compiled snapshots (use
     /// [`Store::ride`] for those). The id and name are read from `workout_json` by `SQLite`;
@@ -810,6 +831,93 @@ impl Store {
             Ok(())
         })
     }
+    /// Replace every derived row of the closed ride `ride_id` (`ride_analysis`, `ride_metric`,
+    /// `ride_mmp`, `ride_zone_time`, `ride_hist`, `lap`) with `write`, in one transaction, so a
+    /// reader never sees half an analysis (ADR-0009 §2.2.2). A failed analysis leaves no narrow
+    /// row: they are projections of an analysis it does not have.
+    /// # Errors
+    /// `NotFound` for an unknown ride; `Conflict` for an open one; read-only, SQL or worker errors.
+    pub fn put_analysis(
+        &self,
+        ride_id: &str,
+        write: AnalysisWrite,
+        computed_at: i64,
+    ) -> Result<(), StoreError> {
+        let id = ride_id.to_owned();
+        self.write(move |w| {
+            let tx = w.db.transaction()?;
+            analysis::put(&tx, &id, &write, computed_at)?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+    /// The stored analysis of `ride_id`; `None` when it has none.
+    /// # Errors
+    /// `InvalidJson` for an analysis of this build's version that does not decode; SQL or worker
+    /// errors.
+    pub fn analysis(&self, ride_id: &str) -> Result<Option<StoredAnalysis>, StoreError> {
+        self.read(|db| analysis::get(db, ride_id))
+    }
+    /// The backfill (ADR-0009 §2.2.1): every closed ride with no analysis or one older than
+    /// `version`, newest first.
+    /// # Errors
+    /// SQL or worker errors.
+    pub fn analysis_backlog(&self, version: u32) -> Result<Vec<String>, StoreError> {
+        self.read(|db| analysis::backlog(db, version))
+    }
+    /// The baseline input set (ADR-0009 §2.2.5): closed rides started at or after `since` (UTC Unix
+    /// seconds) with an `ok` analysis of this build's version and a record version of at least
+    /// `record_version`, newest first.
+    /// # Errors
+    /// SQL or worker errors.
+    pub fn baseline_rides(
+        &self,
+        since: i64,
+        record_version: u32,
+    ) -> Result<Vec<String>, StoreError> {
+        self.read(|db| analysis::baseline_rides(db, since, record_version))
+    }
+    /// The `ride_hist` bins of `metric` summed over the baseline input set started at or after
+    /// `since` (any record version; see [`Store::baseline_rides`]).
+    /// # Errors
+    /// SQL or worker errors.
+    pub fn typical_histogram(
+        &self,
+        metric: &str,
+        since: i64,
+    ) -> Result<Vec<crank_domain::analysis::Bin>, StoreError> {
+        self.read(|db| analysis::typical(db, metric, since))
+    }
+    /// The latest `limit` valid (finite, positive) HR-recovery τ fits (`recovery.tau_s`), newest
+    /// ride first.
+    /// # Errors
+    /// SQL or worker errors.
+    pub fn recovery_taus(&self, limit: usize) -> Result<Vec<f64>, StoreError> {
+        self.read(|db| analysis::recovery_taus(db, limit))
+    }
+    /// Replace every derived baseline (ADR-0009 §2.2.5) with `baselines`, in one transaction.
+    /// # Errors
+    /// Read-only, SQL or worker errors.
+    pub fn put_baselines(&self, baselines: Baselines, computed_at: i64) -> Result<(), StoreError> {
+        self.write(move |w| {
+            let tx = w.db.transaction()?;
+            analysis::put_baselines(&tx, &baselines, computed_at)?;
+            tx.commit()?;
+            Ok(())
+        })
+    }
+    /// The derived baselines of this build's analysis version.
+    /// # Errors
+    /// `InvalidJson` for a row that does not decode; SQL or worker errors.
+    pub fn baselines(&self) -> Result<Baselines, StoreError> {
+        self.read(analysis::baselines)
+    }
+    /// The rides this owner's open closed by crash recovery (`aborted`, end cause `recovered`),
+    /// in no order; empty for a read-only store.
+    #[must_use]
+    pub fn recovered(&self) -> &[String] {
+        self.writer.as_ref().map_or(&[], WriterHandle::recovered)
+    }
     /// The whole record of ride `id`: its version and every metric's values by session second;
     /// `None` without such a ride.
     /// # Errors
@@ -886,7 +994,7 @@ impl Store {
     }
 }
 
-const RIDE_SELECT: &str = "SELECT id,started_at,ended_at,state,workout_json,compiled_json,summary_json,athlete_json,end_cause,record_version FROM ride";
+const RIDE_SELECT: &str = "SELECT id,started_at,ended_at,state,workout_json,compiled_json,summary_json,athlete_json,end_cause,record_version,kind FROM ride";
 type RideRow = (
     String,
     i64,
@@ -898,6 +1006,7 @@ type RideRow = (
     Option<String>,
     Option<String>,
     u32,
+    Option<String>,
 );
 fn ride_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RideRow> {
     Ok((
@@ -911,6 +1020,7 @@ fn ride_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<RideRow> {
         r.get(7)?,
         r.get(8)?,
         r.get(9)?,
+        r.get(10)?,
     ))
 }
 impl Ride {
@@ -926,6 +1036,7 @@ impl Ride {
             athlete,
             end_cause,
             record_version,
+            kind,
         ): RideRow,
     ) -> Result<Self, StoreError> {
         Ok(Self {
@@ -939,6 +1050,17 @@ impl Ride {
             summary: summary.map(|s| RideSummaryJson::parse(&s)).transpose()?,
             end_cause: EndCause::from_column(end_cause.as_deref())?,
             record_version,
+            kind: ride_kind(kind)?,
         })
+    }
+}
+/// Decode `ride.kind` (its CHECK names the four kinds; NULL only on a hand-edited row).
+fn ride_kind(stored: Option<String>) -> Result<RideKind, StoreError> {
+    match stored.as_deref() {
+        Some("workout") => Ok(RideKind::Workout),
+        Some("free") => Ok(RideKind::Free),
+        Some("assessment") => Ok(RideKind::Assessment),
+        Some("route") => Ok(RideKind::Route),
+        _ => Err(StoreError::UnknownRideKind(stored)),
     }
 }

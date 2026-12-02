@@ -1,5 +1,6 @@
 //! The ride record on `crank-store`, and the summary written when a ride finishes
 //! (ADR-0001 §5–6). The engine calls the recorder synchronously on its task.
+use crate::analysis::Executor;
 use crate::dto::{BlockSummary, RideSummary};
 use crank_domain::analysis::{RideInput, RideKind, analyse};
 use crank_domain::athlete::AthleteSnapshot;
@@ -39,18 +40,21 @@ pub(crate) struct RideMeta {
     pub(crate) telemetry_source: &'static str,
 }
 
-/// [`RideRecorder`] over the store; keeps the seconds to summarize them at the end.
+/// [`RideRecorder`] over the store; keeps the seconds to summarize them at the end, and queues
+/// the ride's analysis once its record is closed (ADR-0009 §2.2.1, trigger 1).
 pub(crate) struct StoreRecorder {
     store: Arc<Store>,
     meta: RideMeta,
     rows: Vec<SecondRow>,
+    analysis: Executor,
 }
 impl StoreRecorder {
-    pub(crate) fn new(store: Arc<Store>, meta: RideMeta) -> Self {
+    pub(crate) fn new(store: Arc<Store>, meta: RideMeta, analysis: Executor) -> Self {
         Self {
             store,
             meta,
             rows: Vec::new(),
+            analysis,
         }
     }
 }
@@ -133,7 +137,9 @@ impl RideRecorder for StoreRecorder {
             .map_err(|e| record_error(&e))?;
         self.store
             .finish_ride(&self.meta.id, unix_now(), json, end_cause(how))
-            .map_err(|e| record_error(&e))
+            .map_err(|e| record_error(&e))?;
+        self.analysis.ride_ended(&self.meta.id);
+        Ok(())
     }
 }
 /// The ride's end cause for how the engine finished it (ADR-0009 §2.3.2): the engine's `Stop`

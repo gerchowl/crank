@@ -22,9 +22,14 @@
 //!
 //! Not here yet: HR recoveries (§2.3.1.2), which need #719's usual-τ baseline and the recovery
 //! steps' targets (#768).
+mod baseline;
 mod fit;
 mod gaps;
 
+pub use baseline::{
+    BASELINE_WINDOW_S, HR_AT_POWER_BAND_W, HrAtPowerBand, STEADY_BLOCK_SKIP_S, USUAL_TAU_FITS,
+    UsualTau, hr_at_power, steady_erg_seconds, usual_tau,
+};
 pub use fit::{
     ATL_DAYS, CP_SPAN_LONG_S, CP_SPAN_SHORT_S, CTL_DAYS, CpFit, CpFitError, CpPoint, LoadDay,
     cp_fit, load_trend,
@@ -321,10 +326,11 @@ pub struct Interval {
     pub block: u32,
     /// Source step identity.
     pub node_id: String,
-    /// Child indices from the root to the step.
-    pub path: Vec<usize>,
+    /// Child indices from the root to the step (`u32`: TypeScript cannot carry `usize`, #271;
+    /// the same reading as the engine's `LapBlock`).
+    pub path: Vec<u32>,
     /// Enclosing repeat iterations.
-    pub iteration: Vec<usize>,
+    pub iteration: Vec<u32>,
     /// The block's phase.
     pub phase: Phase,
     /// Planned duration, s.
@@ -1082,8 +1088,10 @@ fn intervals(input: &RideInput) -> Vec<Interval> {
             Interval {
                 block: n32(b),
                 node_id: block.node_id.clone(),
-                path: block.path.clone(),
-                iteration: block.iteration.clone(),
+                // A compiled workout is bounded far below u32 (its `MAX_SECONDS` of blocks), so
+                // `n32`'s saturation never applies.
+                path: block.path.iter().copied().map(n32).collect(),
+                iteration: block.iteration.iter().copied().map(n32).collect(),
                 phase: block.phase,
                 planned_s: block.dur_s,
                 planned_w: f64::midpoint(block.power_from, block.power_to),

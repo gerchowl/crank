@@ -10,13 +10,14 @@
 //! puts the trainer into its end mode and holds the gate until that was delivered, the
 //! link is lost, or a deadline passes (ADR-0002 §7.9, #269). Streams belong to the
 //! loaded ride's engine and to a window label; they end with the ride.
+use crate::analysis::{self, Executor};
 use crate::backend::{Backend, DeviceMode};
 use crate::dto::{
     AthleteModel, AthleteParamState, AthleteProposalView, AthleteSnapshotView, CompiledView,
     CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, EstimateView, HistoryEntry,
     KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, ReleaseReason, ResolvedView,
-    RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord, RideStatusView, RideSummary,
-    ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft, WorkoutSummary,
+    RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord, RideStatusView,
+    RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft, WorkoutSummary,
 };
 use crate::error::{ApiError, ErrorCode};
 use crate::keeper::channel::{Channels, LinkSink};
@@ -945,6 +946,8 @@ struct SignalOwner {
 }
 struct Inner {
     store: Arc<Store>,
+    /// The post-ride analysis executor (ADR-0009 §2.2.1); its worker ends with the core.
+    analysis: analysis::Owner,
     backend: Backend,
     clock: Arc<dyn Clock>,
     engine_host: EngineHost,
@@ -1231,7 +1234,8 @@ impl keeper::Devices for KeeperDevices {
 
 impl Core {
     /// Open the store as its owner and build the core. Must run inside a tokio runtime
-    /// when devices are used.
+    /// when devices are used; the post-ride analysis executor (ADR-0009 §2.2.1) runs on the
+    /// runtime it is opened in, and does not run for a core opened outside one.
     ///
     /// # Errors
     /// `Conflict` when another process holds `ride.lock`; `Storage` for any store failure.
@@ -1267,7 +1271,8 @@ impl Core {
         let keeper = keeper::Handle::new();
         let ui = Arc::new(Ui::new(keeper.view(), clock.clone(), REQUEST_TIMEOUT));
         ui.set_paired(paired_roles(store.devices()?));
-        Ok(Self(Arc::new(Inner {
+        let core = Self(Arc::new(Inner {
+            analysis: analysis::Owner::new(store.clone()),
             store,
             backend,
             clock,
@@ -1303,7 +1308,10 @@ impl Core {
             block_write: Arc::default(),
             #[cfg(test)]
             joining: AtomicBool::new(false),
-        })))
+        }));
+        // The backfill waits while a ride is loaded: the engine's ride-active signal.
+        core.0.analysis.start(core.0.active.subscribe());
+        Ok(core)
     }
 
     /// Where this core runs each ride's engine.
@@ -2635,6 +2643,7 @@ impl Core {
                 hr_device_id,
                 telemetry_source: self.0.backend.telemetry_source(),
             },
+            Executor::clone(&self.0.analysis),
         );
         #[cfg(test)]
         let recorder = BlockingRecorder {
@@ -2918,6 +2927,9 @@ impl Core {
         }
         self.reap(ride_id, true).await;
         let closed = self.close_record(ride_id).await;
+        if closed != Closed::Unknown {
+            self.0.analysis.ride_ended(ride_id);
+        }
         {
             let mut st = self.0.state.lock().await;
             // A late end of a replaced ride (#370) clears nothing of the newer ride's: neither
@@ -3308,8 +3320,60 @@ impl Core {
             .find(|r| r.id == id)
             .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no ride {id:?}")))
     }
+    /// The stored analysis of a ride (ADR-0009 §2.2.6): `pending` while it is queued or being
+    /// analysed, and for a ride this build has not analysed yet (an open ride, or one whose
+    /// analysis is of another version); `ok` with the analysis; `failed` with the error.
+    ///
+    /// # Errors
+    /// `NotFound` for an unknown ride; `Storage`.
+    pub async fn ride_analysis(&self, ride_id: String) -> Result<RideAnalysisView, ApiError> {
+        let store = self.0.store.clone();
+        let id = ride_id.clone();
+        let (state, stored) = tokio::task::spawn_blocking(move || {
+            Ok::<_, crank_store::StoreError>((store.ride_state(&id)?, store.analysis(&id)?))
+        })
+        .await
+        .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))??;
+        if state.is_none() {
+            return Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no ride {ride_id:?}"),
+            ));
+        }
+        let queued = self.0.analysis.queued(&ride_id);
+        Ok(RideAnalysisView::of(ride_id, queued, stored))
+    }
+    /// Analyse a closed ride again, before the backfill (ADR-0009 §2.2.6, Review's
+    /// "Recompute").
+    ///
+    /// # Errors
+    /// `NotFound` for an unknown ride; `Conflict` for a ride that is still open; `Storage`.
+    pub async fn analysis_rerun(&self, ride_id: String) -> Result<(), ApiError> {
+        let store = self.0.store.clone();
+        let id = ride_id.clone();
+        let state = tokio::task::spawn_blocking(move || store.ride_state(&id))
+            .await
+            .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))??;
+        match state {
+            None => Err(ApiError::new(
+                ErrorCode::NotFound,
+                format!("no ride {ride_id:?}"),
+            )),
+            Some(crank_store::RideState::Open) => Err(ApiError::new(
+                ErrorCode::Conflict,
+                format!("ride {ride_id:?} is still open"),
+            )),
+            Some(_) => {
+                self.0.analysis.rerun(&ride_id);
+                Ok(())
+            }
+        }
+    }
 }
 
+#[cfg(test)]
+#[path = "analysis_core_tests.rs"]
+mod analysis_core_tests;
 #[cfg(test)]
 #[path = "keeper/contract_tests.rs"]
 mod contract_tests;

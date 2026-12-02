@@ -4,9 +4,9 @@
 use crate::logging::Logging;
 use crank_core::{
     ApiError, AthleteModel, CompiledView, Core, CoreInfo, DeviceLinkInfo, DeviceRole, DslParse,
-    FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RidePlan, RideRecord,
-    RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink, VarDecl, Workout,
-    WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
+    FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView, RidePlan,
+    RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink, VarDecl,
+    Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
 };
 use crank_engine::{MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts};
 use tauri::{State, ipc::Channel};
@@ -553,4 +553,27 @@ pub async fn rides_list(core: State<'_, Core>) -> Result<Vec<RideRecord>, ApiErr
 #[specta::specta]
 pub async fn ride_summary(core: State<'_, Core>, id: String) -> Result<RideRecord, ApiError> {
     core.ride_summary(id).await
+}
+
+/// The stored analysis of a ride; `pending` while it is queued.
+///
+/// # Errors
+/// As [`Core::ride_analysis`].
+#[tauri::command]
+#[specta::specta]
+pub async fn ride_analysis(
+    core: State<'_, Core>,
+    ride_id: String,
+) -> Result<RideAnalysisView, ApiError> {
+    core.ride_analysis(ride_id).await
+}
+
+/// Analyse a closed ride again, before the backfill.
+///
+/// # Errors
+/// As [`Core::analysis_rerun`].
+#[tauri::command]
+#[specta::specta]
+pub async fn analysis_rerun(core: State<'_, Core>, ride_id: String) -> Result<(), ApiError> {
+    core.analysis_rerun(ride_id).await
 }

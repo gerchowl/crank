@@ -79,7 +79,7 @@ fn samples(second: u32) -> Vec<Sample> {
 fn migrate_empty_database() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open_owner(dir.path()).unwrap();
-    assert_eq!(store.schema_version().unwrap(), 5);
+    assert_eq!(store.schema_version().unwrap(), 6);
     let db = Connection::open(dir.path().join("crank.db")).unwrap();
     let tables: Vec<String> = db
         .prepare("SELECT name FROM sqlite_master WHERE type='table' ORDER BY name")
@@ -91,6 +91,7 @@ fn migrate_empty_database() {
     assert_eq!(
         tables,
         [
+            "athlete_baseline",
             "athlete_estimate",
             "athlete_estimate_skipped",
             "athlete_profile",
@@ -105,8 +106,13 @@ fn migrate_empty_database() {
             "plan_item",
             "recovery",
             "ride",
+            "ride_analysis",
             "ride_chunk",
+            "ride_hist",
+            "ride_metric",
+            "ride_mmp",
             "ride_rr",
+            "ride_zone_time",
             "route",
             "setting",
             "snippet",
@@ -128,12 +134,13 @@ fn migrate_every_released_fixture() {
         include_bytes!("fixtures/v2.db"),
         include_bytes!("fixtures/v3.db"),
         include_bytes!("fixtures/v4.db"),
+        include_bytes!("fixtures/v5.db"),
     ];
     for fixture in FIXTURES {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("crank.db"), fixture).unwrap();
         let store = Store::open_owner(dir.path()).unwrap();
-        assert_eq!(store.schema_version().unwrap(), 5);
+        assert_eq!(store.schema_version().unwrap(), 6);
         assert_eq!(
             store
                 .load_json::<SettingJson>(&["fixture"])
@@ -805,7 +812,7 @@ fn read_only_refuses_a_newer_schema() {
         Store::open_read_only(dir.path()),
         Err(StoreError::SchemaTooNew {
             found: 999,
-            supported: 5
+            supported: 6
         })
     ));
 }
