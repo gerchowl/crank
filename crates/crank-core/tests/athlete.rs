@@ -257,10 +257,14 @@ async fn the_commands_refuse_what_the_model_refuses() {
         refused(core.athlete_set("ftp".into(), 601., None).await),
         ErrorCode::InvalidInput
     );
-    assert_eq!(
-        refused(core.athlete_set("ftp".into(), f64::NAN, None).await),
-        ErrorCode::InvalidInput
-    );
+    // FTP must stay > 0 (#793): 0, negative and non-finite values are refused, never clamped.
+    for ftp in [0., -0., -250., f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        assert_eq!(
+            refused(core.athlete_set("ftp".into(), ftp, None).await),
+            ErrorCode::InvalidInput,
+            "{ftp}"
+        );
+    }
     assert_eq!(
         refused(
             core.athlete_set("ftp".into(), 250., Some(f64::INFINITY))

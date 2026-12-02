@@ -26,6 +26,7 @@ export const SUMMARIES: WorkoutSummary[] = [
     tss: 52.4,
     ftp: 250,
     builtin: true,
+    error: null,
   },
   {
     id: "w-easy",
@@ -34,8 +35,20 @@ export const SUMMARIES: WorkoutSummary[] = [
     tss: 20,
     ftp: 250,
     builtin: false,
+    error: null,
   },
 ];
+/** A stored workout that does not compile (#793): listed with the core's reason, its figures none. */
+export const BROKEN: WorkoutSummary = {
+  id: "workout-broken",
+  name: "Old intervals",
+  totalS: null,
+  tss: null,
+  ftp: 250,
+  builtin: false,
+  error:
+    "stored workout \"workout-broken\" does not compile: workout does not compile: Resolve: Unknown variable '$gone'",
+};
 export const compiled = (over: Partial<CompiledView> = {}): CompiledView => ({
   blocks: [],
   totalS: 3000,
@@ -126,12 +139,16 @@ export type ApiErr = { code: string; message: string };
 /**
  * The core's workout commands behind `mockIPC`, each refusing as the core does (crates/crank-core/src, symbols with
  * `~line` hints):
- * - `workouts_list` never fails (core.rs `Core::workouts_list` (~1480)); `fail` injects one (see `Backend.fail`).
- * - `workout_get`: unknown id, `not_found` (library.rs `Library::detail` (~93), library.rs `Library::get` (~75)). Its
+ * - `workouts_list` fails only when the store does (core.rs `Core::workouts_list`); `fail` injects one (see
+ *   `Backend.fail`). A stored workout that does not compile is a summary with `error` (library.rs
+ *   `Library::summaries`, #793), never a failure of the list.
+ * - `workout_get`: unknown id, `not_found` (library.rs `Library::detail` (~93), library.rs `Library::get` (~75)); a
+ *   listed workout with `error`, `storage` with that reason (library.rs `stored`). Its
  *   other refusal, `internal` from a block index that does not fit (dto.rs `WorkoutBlock` (~196)), is unreachable
  *   through the API and not modelled.
  * `ride_load` answers the ride's id (app/src-tauri commands.rs `ride_load`) and refuses, in the core's order (core.rs `Core::ride_load` (~1679)):
- * - unknown id: `not_found` (library.rs `Library::get` (~75), via core.rs `Core::resolve_workout` (~1633))
+ * - unknown id: `not_found` (library.rs `Library::get` (~75), via core.rs `Core::resolve_workout` (~1633)); a listed
+ *   workout with `error`: `storage` with that reason (library.rs `stored`)
  * - error-severity issue: `invalid_input` with the issue's message (`resolve_workout`)
  * - ride in progress: `conflict` (`ride_load`, "a ride is in progress")
  * - another load in flight, here or started by another window (`coreLoading`): `conflict`
@@ -204,10 +221,14 @@ export function install(over: Partial<Backend> = {}): Backend {
       };
     }
   ).__TAURI_INTERNALS__?.invoke;
-  /** The library's entry for `id`: `not_found` with the core's text (`{id:?}` quotes it) when it is not listed. */
+  /**
+   * The library's entry for `id`: `not_found` with the core's text (`{id:?}` quotes it) when it is not listed; `storage`
+   * with the listed reason for a stored workout that does not compile (library.rs `stored`, #793).
+   */
   const compiledOf = (id: string): CompiledView => {
-    if (!b.summaries.some((w) => w.id === id))
-      throw apiError("not_found", `no workout "${id}"`);
+    const listed = b.summaries.find((w) => w.id === id);
+    if (!listed) throw apiError("not_found", `no workout "${id}"`);
+    if (listed.error !== null) throw apiError("storage", listed.error);
     const c = b.compiled[id];
     if (!c)
       throw new Error(
@@ -260,6 +281,7 @@ export function install(over: Partial<Backend> = {}): Backend {
       tss: c.tss,
       ftp: draft.ftp,
       builtin: false,
+      error: null,
     };
     b.summaries = listed
       ? b.summaries.map((w) => (w.id === saved ? summary : w))
@@ -276,7 +298,8 @@ export function install(over: Partial<Backend> = {}): Backend {
       case "workout_get": {
         const id = args.id as string;
         const kept = b.stored[id];
-        if (kept && b.summaries.some((w) => w.id === id)) return kept;
+        const listed = b.summaries.find((w) => w.id === id);
+        if (kept && listed?.error === null) return kept;
         const d = detail(id, compiledOf(id), b.summaries);
         const tree =
           b.trees[id] === undefined ? undefined : DRAFTS[b.trees[id]];

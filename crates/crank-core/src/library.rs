@@ -66,10 +66,11 @@ impl Entry {
         WorkoutSummary {
             id: self.workout.id.clone(),
             name: self.workout.name.clone(),
-            total_s: self.compiled.total_s,
-            tss: self.compiled.tss,
+            total_s: Some(self.compiled.total_s),
+            tss: Some(self.compiled.tss),
             ftp: self.workout.ftp,
             builtin: self.builtin,
+            error: None,
         }
     }
 }
@@ -166,10 +167,12 @@ impl Library {
             .map_or_else(|| Err(not_found()), |s| stored(&s, ftp))
     }
     /// The built-ins in their order, then the rider's workouts in the order first saved, each
-    /// compiled at `ftp`.
+    /// compiled at `ftp`. A stored workout that does not compile is a row with its reason
+    /// (`WorkoutSummary::error`), never a failure of the whole list (#793).
     ///
     /// # Errors
-    /// As [`Library::get`].
+    /// `Storage` when the store fails or a row does not read (an error row for that too is
+    /// #795); `InvalidInput` for a built-in that does not compile at `ftp`.
     pub(crate) fn summaries(
         &self,
         store: &Store,
@@ -180,7 +183,21 @@ impl Library {
             out.push(Entry::at(w.clone(), ftp, true)?.summary());
         }
         for s in store.workouts()? {
-            out.push(stored(&s, ftp)?.summary());
+            out.push(match stored(&s, ftp) {
+                Ok(e) => e.summary(),
+                Err(e) => {
+                    let w = s.tree.workout();
+                    WorkoutSummary {
+                        id: w.id.clone(),
+                        name: w.name.clone(),
+                        total_s: None,
+                        tss: None,
+                        ftp,
+                        builtin: false,
+                        error: Some(e.message),
+                    }
+                }
+            });
         }
         Ok(out)
     }

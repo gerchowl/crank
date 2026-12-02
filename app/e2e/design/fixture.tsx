@@ -46,6 +46,7 @@ import {
 } from "../../src/views/historyBackend";
 import type { BlockSummary, RideRecord } from "../../src/bindings";
 import {
+  BROKEN,
   ERROR_ISSUE,
   SUMMARIES,
   WARNING,
@@ -275,6 +276,7 @@ const VARS = (() => {
         tss: d.compiled.tss,
         ftp: 250,
         builtin: false,
+        error: null,
       },
     ],
     compiled: {
@@ -545,6 +547,7 @@ const longLibrary = (
       tss: 251.6,
       ftp: 250,
       builtin: false,
+      error: null,
     },
   ],
   compiled: { "w-long": LONG },
@@ -692,6 +695,7 @@ const SETUPS: Record<ScenarioName, () => void> = {
         tss: 251.6,
         ftp: 250,
         builtin: false,
+        error: null,
       },
     ],
     compiled: { "w-ss": SWEET_SPOT, "w-long": LONG },
@@ -712,6 +716,7 @@ const SETUPS: Record<ScenarioName, () => void> = {
   "workouts-vars": workouts(VARS),
   "workouts-editor-vars": workouts(VARS),
   "workouts-editor-vars-refused": workouts(VARS),
+  "workouts-broken": workouts({ summaries: [...SUMMARIES, BROKEN] }),
   "devices-empty": devices({}),
   // The scan never answers: the button stays "Scanning…".
   "devices-scanning": devices({ gate: new Promise<void>(() => {}) }),
@@ -742,6 +747,7 @@ const SETUPS: Record<ScenarioName, () => void> = {
           tss: 10,
           ftp: 250,
           builtin: true,
+          error: null,
         },
       ],
       compiled: { w1: compiled({ blocks: BLOCKS, totalS: 600 }) },
@@ -765,6 +771,7 @@ const SETUPS: Record<ScenarioName, () => void> = {
           tss: 10,
           ftp: 250,
           builtin: true,
+          error: null,
         },
       ],
       compiled: { w1: compiled({ blocks: BLOCKS, totalS: 600 }) },

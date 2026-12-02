@@ -445,6 +445,9 @@ and an end pinned to its neighbour, ADR-0008 §2.5, with "(auto)" after it: "113
 where workouts come from. **New workout** (32 px default, beside the page title, disabled while a load is in flight)
 opens the editor on an empty workout (`workout_new`: "New workout", the reference FTP, no steps); starting from a template
 is Duplicate & edit. The list is the built-ins in their order, then the rider's workouts in the order first saved.
+A stored workout that does not compile (#793; only a tree written by another build can be one, since saving refuses
+it) is a row of its own, never a failure of the list: its name with "⚠ Doesn’t open" under it, Duration and TSS "—";
+picked, the panel holds its name, the core's reason as a notice and, as it is the rider's own, **Delete**.
 **Delete** asks in a dialog ("Delete <name>?", "It leaves the library for good. Your rides of it stay in History.",
 **Delete** · **Cancel**, Cancel focused): a ride keeps its own copy of its workout, so history never blocks it. Ride this leads to the Ready check (§5.4) as before. Desk screens bind no keys (§5.9), the
 editor's undo and redo excepted.

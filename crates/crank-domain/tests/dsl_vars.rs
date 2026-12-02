@@ -858,6 +858,60 @@ fn resolve_vars_checks_what_the_parser_checks() {
     );
 }
 
+/// #793: plausibility is the parser's input check and the compiler's `ExcessivePower` issue,
+/// never a refusal to compile. A workout saved at one FTP and compiled after the FTP fell
+/// (`$p = 700w`: 280 % at 250 W, 412 % at 170 W) compiles exactly as its literal twin does,
+/// with the same error-severity issue. (A % value is the same % at every FTP: only watts move.)
+#[test]
+fn a_variable_above_400_percent_at_a_lower_ftp_compiles_as_its_literal() {
+    for (var, lit_text) in [
+        ("$p = 700w\n\n5s $p, 10m 50%", "5s 700w, 10m 50%"),
+        (
+            "$p = 700w\n\n5s ramp 50-60%, 5s $p, 10m 50%",
+            "5s ramp 50-60%, 5s 700w, 10m 50%",
+        ),
+    ] {
+        let at = |text: &str, ftp: f64| {
+            let mut next = 0;
+            let doc = parse_dsl(text, 250.0, &mut || {
+                next += 1;
+                format!("n:{next}")
+            })
+            .expect("parses at 250 W");
+            let w = Workout {
+                ftp,
+                ..workout(&doc)
+            };
+            compile_workout(&w, &CompileOptions::default())
+        };
+        let with_var = at(var, 170.0).expect("a stored variable compiles at any FTP");
+        let with_lit = at(lit_text, 170.0).expect("its literal twin compiles");
+        assert_eq!(with_var.issues, with_lit.issues, "{var}");
+        assert_eq!(with_var.blocks, with_lit.blocks, "{var}");
+        assert!(
+            with_var.issues.iter().any(|i| i.kind
+                == crank_domain::workout::ValidationKind::ExcessivePower
+                && i.severity == crank_domain::workout::Severity::Error),
+            "{var}: {:?}",
+            with_var.issues
+        );
+    }
+    // The parser still refuses it as input at the lower FTP, as it does the literal.
+    let at_170 = |text: &str| {
+        let mut next = 0;
+        parse_dsl(text, 170.0, &mut || {
+            next += 1;
+            format!("n:{next}")
+        })
+        .expect_err(text)
+        .kind
+    };
+    assert_eq!(
+        at_170("$p = 700w\n\n5s $p, 10m 50%"),
+        at_170("5s 700w, 10m 50%")
+    );
+}
+
 #[test]
 fn resolve_vars_checks_declarations_as_the_parser_does() {
     let at = |vars: Vec<VarDecl>| {

@@ -73,7 +73,7 @@ async fn save_update_list_delete_and_survive_a_reopen() {
         (id.as_str(), "Openers")
     );
     assert!(!mine.builtin);
-    assert!((mine.total_s - 180.0).abs() < 1e-9);
+    assert_eq!((mine.total_s, mine.error.as_deref()), (Some(180.0), None));
     let d = core.workout_get(id.clone()).await.unwrap();
     assert!(!d.builtin);
     assert_eq!(d.workout.id, id);
@@ -377,5 +377,137 @@ async fn editing_or_deleting_the_workout_leaves_the_loaded_ride_alone() {
     assert_eq!(
         core.ride_plan("ride-other".into()).await.unwrap_err().code,
         ErrorCode::NotFound
+    );
+}
+
+/// #793: a workout saved with a variable at one FTP lists, opens and is refused by
+/// `ride_load` exactly as its literal twin is after the rider's FTP falls (`$p = 700w`:
+/// 280 % at 250 W, 412 % at 170 W). Plausibility is the parser's input check (ADR-0008 §2.8),
+/// never a refusal to compile a stored workout; the load refuses the real limit.
+#[tokio::test(start_paused = true)]
+async fn a_variable_workout_survives_an_ftp_drop_as_its_literal_twin_does() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    let found = core.devices_scan(None).await.unwrap();
+    let trainer = found.iter().find(|d| d.trainer).unwrap();
+    core.device_pair(trainer.id.clone(), DeviceRole::Trainer)
+        .await
+        .unwrap();
+    core.athlete_set("ftp".into(), 250., None).await.unwrap();
+    let with_var = core
+        .workout_save(
+            None,
+            draft(&core, "Var", "$p = 700w\n\n5s $p, 10m 50%").await,
+        )
+        .await
+        .unwrap();
+    let with_lit = core
+        .workout_save(None, draft(&core, "Lit", "5s 700w, 10m 50%").await)
+        .await
+        .unwrap();
+    core.athlete_set("ftp".into(), 170., None).await.unwrap();
+
+    let list = core.workouts_list().await.expect("the library lists");
+    let row = |id: &str| list.iter().find(|w| w.id == id).expect("listed").clone();
+    let (v, l) = (row(&with_var), row(&with_lit));
+    assert_eq!((v.error.as_deref(), l.error.as_deref()), (None, None));
+    assert_eq!((v.total_s, v.tss, v.ftp), (l.total_s, l.tss, l.ftp));
+
+    let v = core.workout_get(with_var.clone()).await.expect("opens");
+    let l = core.workout_get(with_lit.clone()).await.expect("opens");
+    // Node ids differ (each parse numbers its own); everything else is the same.
+    let without_ids = |d: &crank_core::WorkoutDetail| -> Vec<_> {
+        d.compiled
+            .issues
+            .iter()
+            .map(|i| (i.kind, i.severity, i.message.clone()))
+            .collect()
+    };
+    assert_eq!(without_ids(&v), without_ids(&l));
+    let blocking: Vec<_> = v
+        .compiled
+        .issues
+        .iter()
+        .filter(|i| i.severity == Severity::Error)
+        .map(|i| i.message.as_str())
+        .collect();
+    assert_eq!(blocking, ["Target 700 W exceeds max 680 W"]);
+
+    // What the rider sees on Ride this: the same refusal, the device limit at 4 × FTP.
+    let refusal = |id: String| async {
+        let e = core.ride_load(Some(id)).await.unwrap_err();
+        (e.code, e.message)
+    };
+    let expected = (
+        ErrorCode::InvalidInput,
+        "Target 700 W exceeds max 680 W".to_owned(),
+    );
+    assert_eq!(refusal(with_var).await, expected);
+    assert_eq!(refusal(with_lit).await, expected);
+}
+
+/// #793: a stored workout that does not compile (only a tree written by another build can be
+/// one: saving refuses it) is a row of its own with the reason, never a failure of the whole
+/// library; opening it answers the same reason and deleting it still works.
+#[tokio::test(start_paused = true)]
+async fn a_stored_workout_that_does_not_compile_is_an_error_row() {
+    use crank_domain::workout::{Num, PowerTarget, StepEnd, StepNode, Workout};
+    let dir = tempfile::tempdir().unwrap();
+    {
+        let store = crank_store::Store::open_owner(dir.path()).unwrap();
+        let broken = Workout {
+            id: "workout-broken".into(),
+            name: "Broken".into(),
+            ftp: 250.,
+            nodes: vec![WorkoutNode::Step(StepNode {
+                id: "s1".into(),
+                label: None,
+                end: StepEnd::Time { s: 60.0.into() },
+                target: PowerTarget::PctFtp {
+                    value: Num::var("gone"),
+                },
+                cadence: None,
+            })],
+            vars: Vec::new(),
+        };
+        store
+            .insert_workout(
+                crank_store::WorkoutTreeJson::new(&broken).unwrap(),
+                "1m $gone".into(),
+                1,
+            )
+            .unwrap();
+    }
+    let core = Core::open(config(dir.path())).unwrap();
+    let ok = core
+        .workout_save(None, draft(&core, "Fine", "1m 50%").await)
+        .await
+        .unwrap();
+
+    let list = core.workouts_list().await.expect("the library lists");
+    let broken = list
+        .iter()
+        .find(|w| w.id == "workout-broken")
+        .expect("listed");
+    assert_eq!((broken.name.as_str(), broken.builtin), ("Broken", false));
+    assert_eq!((broken.total_s, broken.tss), (None, None));
+    let reason = broken.error.clone().expect("its reason");
+    assert!(
+        reason.contains("$gone") || reason.contains("gone"),
+        "{reason}"
+    );
+    let fine = list.iter().find(|w| w.id == ok).expect("listed");
+    assert_eq!(fine.error, None);
+    assert!(list.iter().filter(|w| w.builtin).all(|w| w.error.is_none()));
+
+    let e = core.workout_get("workout-broken".into()).await.unwrap_err();
+    assert_eq!((e.code, e.message), (ErrorCode::Storage, reason));
+    core.workout_delete("workout-broken".into()).await.unwrap();
+    assert!(
+        core.workouts_list()
+            .await
+            .unwrap()
+            .iter()
+            .all(|w| w.id != "workout-broken")
     );
 }

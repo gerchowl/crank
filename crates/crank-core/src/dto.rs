@@ -400,14 +400,18 @@ pub struct WorkoutSummary {
     pub id: String,
     /// Display name.
     pub name: String,
-    /// Compiled duration, s.
-    pub total_s: f64,
-    /// Estimated training stress.
-    pub tss: f64,
+    /// Compiled duration, s; `None` for a workout that does not compile (`error`).
+    pub total_s: Option<f64>,
+    /// Estimated training stress; `None` for a workout that does not compile (`error`).
+    pub tss: Option<f64>,
     /// The FTP it is compiled at, W: the athlete model's current FTP (ADR-0009 §2.1.4).
     pub ftp: f64,
     /// One of crank's own workouts: read-only, so editing it means a copy (DESIGN §5.7, #110).
     pub builtin: bool,
+    /// Why a stored workout does not compile; `None` for one that does. One
+    /// such workout is a row of its own and never fails the list (#793): `workout_get` answers
+    /// the same reason, and `workout_delete` still removes it.
+    pub error: Option<String>,
 }
 
 /// A workout with its compiled form.

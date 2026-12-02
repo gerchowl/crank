@@ -254,6 +254,7 @@ async function openLoading(own: boolean) {
         tss: 10,
         ftp: 250,
         builtin: true,
+        error: null,
       },
     ],
     compiled: { w1: compiled({ blocks: BLOCKS, totalS: 600 }) },

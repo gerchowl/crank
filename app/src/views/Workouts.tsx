@@ -236,7 +236,9 @@ export function Workouts() {
   // with the workout it saved picked, else the one picked before.
   const [editing, setEditing] = useState<EditorStart | null>(null);
   // The workout Delete asks about, and a failed New or Delete.
-  const [deleting, setDeleting] = useState<WorkoutDetail | null>(null);
+  const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(
+    null,
+  );
   const [failure, setFailure] = useState<ApiError | null>(null);
   const { run: runList } = list;
   const { run: runGet } = get;
@@ -313,6 +315,9 @@ export function Workouts() {
   };
 
   const detail = picked !== null ? get.data : null;
+  // A stored workout that does not compile is a row with the core's reason (#793); picked, its panel says why it does
+  // not open (`workout_get` answers the same reason) and still offers Delete.
+  const broken = workouts.find((w) => w.id === picked && w.error !== null);
   // The core refuses a workout with an error-severity issue (`ride_load`: invalid input); say so up front.
   const blocking =
     detail?.compiled.issues.find((i) => i.severity === "error") ?? null;
@@ -434,14 +439,22 @@ export function Workouts() {
                       }
                     }}
                   >
-                    <span className="workouts-name">{w.name}</span>
+                    <span className="workouts-name">
+                      {w.name}
+                      {w.error !== null && (
+                        <span className="workouts-row-error" data-state="error">
+                          <span className="sr-only">, </span>
+                          <span data-state-label>⚠</span> Doesn’t open
+                        </span>
+                      )}
+                    </span>
                     <span className="num">
                       <span className="sr-only">, </span>
-                      {formatDuration(w.totalS)}
+                      {w.totalS === null ? "—" : formatDuration(w.totalS)}
                     </span>
                     <span className="num">
                       <span className="sr-only">, TSS </span>
-                      {number(w.tss, 0)}
+                      {w.tss === null ? "—" : number(w.tss, 0)}
                     </span>
                   </li>
                 ))}
@@ -465,7 +478,26 @@ export function Workouts() {
           {picked !== null && get.pending && (
             <p className="workouts-hint">Loading…</p>
           )}
+          {broken && !get.pending && (
+            <div className="workouts-detail-head">
+              <h2>{broken.name}</h2>
+            </div>
+          )}
           {picked !== null && get.error && <ErrorLine error={get.error} />}
+          {broken && !get.pending && !broken.builtin && (
+            <div className="workouts-buttons">
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() =>
+                  setDeleting({ id: broken.id, name: broken.name })
+                }
+              >
+                <Trash2 {...icon} />
+                Delete
+              </button>
+            </div>
+          )}
           {detail && !get.pending && (
             <>
               <div className="workouts-detail-head">
@@ -516,7 +548,12 @@ export function Workouts() {
                     <button
                       type="button"
                       disabled={loading}
-                      onClick={() => setDeleting(detail)}
+                      onClick={() =>
+                        setDeleting({
+                          id: detail.workout.id,
+                          name: detail.workout.name,
+                        })
+                      }
                     >
                       <Trash2 {...icon} />
                       Delete
@@ -540,11 +577,11 @@ export function Workouts() {
       </div>
       {deleting && (
         <Dialog
-          title={`Delete ${deleting.workout.name}?`}
+          title={`Delete ${deleting.name}?`}
           answers={[
             {
               label: "Delete",
-              onClick: () => void remove(deleting.workout.id),
+              onClick: () => void remove(deleting.id),
             },
             {
               label: "Cancel",

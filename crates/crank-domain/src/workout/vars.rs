@@ -225,7 +225,7 @@ pub enum ResolveError {
     },
     /// A variable's value cannot stand in the field that uses it (a negative power, a
     /// duration of a fraction of a second, a repeat count that is no whole number ≥ 1, a
-    /// reversed range, an implausible power).
+    /// reversed range). Plausibility (≤ 400 % FTP) is the parser's and the compiler's.
     InvalidValue {
         /// The variable, without `$`.
         name: String,
@@ -697,7 +697,6 @@ fn declare(decls: &[VarDecl]) -> Result<Env, ResolveError> {
 
 struct Resolver<'a> {
     env: &'a Env,
-    ftp: f64,
     /// Resolve only the uses of this name, keeping every other reference ([`inline_var`]).
     only: Option<&'a str>,
 }
@@ -778,22 +777,22 @@ impl Resolver<'_> {
         if !bound {
             return Ok(());
         }
-        let invalid = |message: String| ResolveError::InvalidValue {
-            name: names.first().cloned().unwrap_or_default(),
-            node_id: id.clone(),
-            message,
-        };
+        // Plausibility (≤ 400 % FTP) is not checked here: it depends on the FTP, which a stored
+        // workout's compile takes from the athlete model and which may fall after saving. The
+        // parser checks it as input (as for a literal) and the compiler's `ExcessivePower`
+        // issue at the FTP compiled at, so a value behaves exactly as its literal (ADR-0008
+        // §2.8 "Checks", #793).
         if let PowerTarget::Range {
             lo: Num::Lit(lo),
             hi: Num::Lit(hi),
         } = s.target
             && lo > hi
         {
-            return Err(invalid(reversed_range_message(lo, hi)));
-        }
-        let pct = max_pct(&s.target, self.ftp);
-        if pct > 400. {
-            return Err(invalid(implausible_message(pct)));
+            return Err(ResolveError::InvalidValue {
+                name: names.first().cloned().unwrap_or_default(),
+                node_id: id,
+                message: reversed_range_message(lo, hi),
+            });
         }
         Ok(())
     }
@@ -922,7 +921,6 @@ pub fn resolve_vars(w: &Workout) -> Result<Workout, ResolveError> {
     let mut out = w.clone();
     Resolver {
         env: &env,
-        ftp: w.ftp,
         only: None,
     }
     .nodes(&mut out.nodes, 0)?;
@@ -982,7 +980,6 @@ pub fn inline_var(w: &Workout, name: &str) -> Result<Workout, ResolveError> {
     let mut out = w.clone();
     Resolver {
         env: &env,
-        ftp: w.ftp,
         only: Some(name),
     }
     .nodes(&mut out.nodes, 0)?;
