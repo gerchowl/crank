@@ -1933,6 +1933,15 @@ policy below lives in `crank-engine::erg`, so it applies to every driver and is 
     same flaw at slopes up to 0.95·r↓ and hid it nearer the rate by chasing. Safe braking now bounds falls as it
     bounds rises (step 6, "below"), the meet from below never aims past the end of a fall, and P9 checks that no fall
     ends more than ε under the line's lower envelope. A pre-existing X3 floor miss (CAP31#3541) had the same cause.*
+  - *fix round 2, after the falsifier at `9c252603` (f712e) confirmed the undershoot fix and found its side effect:
+    the floor looked only as far as the probed stop lasts, so the lead's first state into a steep falling ramp (its
+    stop ends before the vertex) was refused against the flat line in force and braked to rest; the command then rode
+    above the ramp, closing at `r↓ − |ŝ|` (26 W above and 16.75 s off at the defaults, against 9.9 W and 3.5 s in round
+    18). The floor now runs along the fall the command is in or aims at, as far ahead as P9 judges, and a state above
+    the line or already under that floor is judged by P9's window (step 6); the rise's probe judges only the steps of
+    the stop that rise, its mirror (a reversal refused the same way, in round 18 too); the lead is timed from the true
+    corner, which lies up to a tick early where a ramp leaves a cap's clamp (round 18 too); and P10 bounds the time and
+    the height above a line that starts to fall. The leads are round 18's again (1000 → 240 W: 9.86 W, 3.5 s).*
 
 *The design's model: `docs/adr/models/erg_slew.py`, Python's standard library only.*
 
@@ -2155,7 +2164,11 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
    - **Where:** where the slope falls (a rising ramp's end, a falling ramp's start, ramp to falling ramp), or where a
      fall ends without a rise starting (a falling ramp's end into a flat or gentler fall).
    - **When:** from the tick where the time to the vertex is at most half the slope change between the two slopes
-     (`slope_change` from the current state) plus one tick.
+     (`slope_change` from the current state) plus one tick. The vertex is the corner itself, where the next line meets
+     the line in force (fix round 2): at a plan's vertex the next piece's first tick, but where a falling ramp leaves a
+     cap's clamp up to a tick before it (the first tick under `M`). Timed from that tick the lead started up to a tick
+     late, and near the rate closed the rest at `r↓ − |ŝ|` (12 W above 2.75 s on at (15, ×4, 1), rounds 1–19 alike;
+     P10 found it).
    - **How:** the frame becomes the next piece's line, extended back. The slope is capped at the current piece's: at
      most `ŝ` before a slope fall, at least `ŝ` before a fall's end (the landing's frame rate in that direction is
      the difference of the two slopes).
@@ -2195,15 +2208,37 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
    - "Will rise" means `v > 0`, or a braking fall whose curvature will carry it past rest: `a > 0` and
      `v + a²/(2·j_max) > 0` (round 5: checking `v > 0` alone let a braking fall's own curvature force a rise one tick
      later).
+   - Only the steps of the stop that rise are judged (fix round 2): those X2 would cut, ending higher than the tick
+     before or still rising. Once the stop falls or is at rest, a line falling past it is a lag (P10), not a rise above
+     the plan. Judging the stop at rest too refused a reversal's lead (a rising line into a fall) whose stop came to
+     rest after the vertex, above the falling line: the command braked to rest at the vertex and closed at `r↓ − |ŝ|`
+     (39.5 W above at (50, ×1, 2), rounds 1–19 alike; 7 W now, pinned).
    - The stop may pass the line by at most ε/2, strictly inside X2's ε, so an accepted braking path is never cut
      (seed 2, plan 19521, pinned), and `M` by at most `ROUND_SNAP` = 10⁻⁹ W, what step 8 snaps (seed 585, plan 7929,
      pinned: a ramp into the cap brakes to rest exactly at `M`).
    - **Safe braking below (fix round 1; the mirror).** A step after which the command's stop **falls** (a falling
      state, or a rising one whose curvature will carry its stop past rest into a fall) is taken only if every fall of
-     that stop ends at or above 0 W and at or above the line's **lower envelope** over the stop, the lowest value the
-     line known ahead takes from the step's tick until the stop is at rest, less ε/2 (strictly inside P9's ε, as the
-     rise's ε/2 is inside X2's). A command may lead below the line in force, into a fall or onto a lower piece, but
-     never below every level the line reaches before it could be at rest.
+     that stop ends at or above 0 W and at or above the **floor** less ε/2 (strictly inside P9's ε, as the rise's ε/2
+     is inside X2's). The floor (`floor_envelope`, fix round 2) is the lowest value the line known ahead takes from the
+     step's tick, **along the fall the command is in or aims at**, for at most `H` ticks: `H` is P9's window, the
+     longest stop (`a_max/j_max` to unwind, then `r↓/a_max + a_max/j_max` from the full falling rate) plus a tick.
+     - Along the fall aimed at: in a lead (step 3) from the next piece, the one the command aims at, else from the
+       piece in force, through the pieces that fall (past a jump down too). It ends with the first piece that does not
+       fall (the level the fall ends at), on its last tick before a jump (a held level is never left early for a jump:
+       no lead into a jump).
+     - That restriction is for a command on the line, which must not leave it early. A state more than ε above the line
+       in force (landing on it from above), or already under the aimed floor (the line jumped up past it), is judged as
+       P9 judges, against the lowest value the line takes within `H`: held to the aimed floor, a command 70 W under a
+       held level could not fall at all, and one 70 W above a fall ending in a short rise was braked by a stop 0.4 W
+       under that V's bottom; both then lagged above the fall that followed (P7, found by the sweeps).
+     - So a command may lead below the line in force into the fall it aims at, by what that fall reaches within one
+       stop, never below the level a short fall ends at, and never below a held level for a later fall (f712e b1: 11.8
+       W under a held 545 W line, 2 s before the next fall, at fix round 1; 0 W now, pinned).
+     - Fix round 1 looked only as far as the probed stop lasts. The lead's first state into a fall has a stop that ends
+       before the vertex, and a command below a falling line one that ends before the line comes down to it; both were
+       refused against the line in force (f712e: the defaults, 160 ticks at 1000 W, an 80-tick ramp to 240 W at
+       0.95·r↓: 26.08 W above, 16.75 s off, against 9.86 W and 3.5 s in round 18; a jump up onto a ramp at 0.99·r↓ at
+       (20, ×1, 2): 20.75 s against 2.25 s). Both are now exactly round 18's, pinned, and P10 checks them.
      - The f712d falsifier's short falls: at the defaults, 160 ticks at 550 W, a 1-tick ramp to 540.1 W (0.99·r↓), then
        540.1 W: the lead into the ramp's start lands on its falling line, and nothing told the command the line would
        stop falling one tick later; it fell to 476.6 W. At (50, ×3, 4) a 1-tick fall to 512.54 W fell to 11.65 W. Over
@@ -2211,7 +2246,7 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
        braking below, every case ends at or above its end level (below).
      - A stop's falls are from the state down to its lowest point, and from its peak down to its rest point (a rise
        braking into a lead with `a < 0`: the ramp pair 75 → −37 W/s at (50, ×1, 4) dipped 10 W under the level its fall
-       ended at). Both bottoms are bounded.
+       ended at). Both bottoms are bounded by the floor.
      - Where it rejects a step, the brake follows (below). By induction the state braked from was accepted by both
        probes on its own tick, so its stop keeps both bounds.
    - **Below a falling line, it meets the line at rest (rounds 16–17).** Where a rising step is rejected below a line
@@ -2276,7 +2311,7 @@ state that is not a number (a NaN or ±∞ origin, engagement, initial value or 
 every tick, judged on the **sent positions**' finite differences (slope, curvature, jerk), except where one of these
 cuts breaks them. Each cut is allowed only in its domain and within its bound, and the model fails otherwise:
 
-| | Domain (anywhere else the model fails) | Bound on the slope change | Worst seen (round 19 fix round 1, the suite: 21 772 plans) | Why it is safe |
+| | Domain (anywhere else the model fails) | Bound on the slope change | Worst seen (round 19 fix round 2, the suite: 21 786 plans) | Why it is safe |
 |---|---|---|---|---|
 | X2 | Only while an **unforeseeable event** (skip, ±, coach, cap, engagement) is pending, until the command is next on the line and moving with it | `r↑ + a_max·Δt` | 50.0 W/s | It only stops a rise; continuing would raise the load above a plan that was just lowered (P5) |
 | X3 | The same | a position step down to `M`; the slope changes by at most `max(r↑, r↓) + a_max·Δt` (step 1; after X3 the command never falls below the line it capped, `min(line, M)`, by more than ε, until it has landed on the line or an event; a lead into the line ahead excepted) | 12.6 W/s | The cap is a limit; it only lowers the load, and never below the line it caps |
@@ -2321,42 +2356,61 @@ after a jump onto a held line:
   - A ramp at the rider's rate (100 → 300 W over 10 s) is chased, and lags up to 20 W.
 
 **What simple easing gives up** (round 19, measured). Ruckig's landing was time-optimal from any state; the landing is
-time-optimal from rest and otherwise the slope change, the cruise and the stop. Measured against round 18's model (`4b958c87`, Ruckig 0.19.4 in the loop, no injected fault) on the same plans,
-as off-line time (the ticks the command is more than ε off the line, so the time to the target summed over a plan):
-round 18 first, then round 19 after fix round 1:
-- **the golden plans with valid inputs** (53, incl. f712d's): 30 identical; 6 longer by 0.5–1.25 s (a short fall now
-  braked onto its end level, and three landings near M or after a fall); 17 shorter by 0.75–22 s (the short falls
-  round 18 undershot, PR #693's finding 2, the lead from a moving state); in all, 2 602.25 s against 2 535.75 s;
-- **2 000 random plans** (round 7's generator, seed 585): 1 125 identical; 568 longer (median 1 s, 90th percentile
-  2.5 s, worst 7.5 s); 307 shorter (best 11.5 s); in all, 56 585.75 s against 56 929.75 s (+0.6 %). Before fix round 1
-  round 19 measured 56 557.5 s here (131 longer, worst 3.25 s): safe braking below costs about 370 s over these
-  plans, because a fall that would have undershot the level it ends at now brakes early and lands from above;
+time-optimal from rest and otherwise the slope change, the cruise and the stop. Measured against round 18's model
+(`4b958c87`, Ruckig 0.19.4 in the loop, no injected fault) on the same plans, as off-line time (the ticks the command is
+more than ε off the line, so the time to the target summed over a plan), round 18 first, then round 19 after fix
+round 2:
+- **the golden plans with valid inputs** (59, incl. f712d's and f712e's): 37 identical; 7 longer by 0.5–2.25 s (the
+  worst, f712d's 1-tick fall at (50, ×3, 4), now led into below the held line and never under its end level); 15
+  shorter by up to 20.5 s; in all, 2 630.5 s against 2 567 s (−2.4 %);
+- **2 000 random plans** (round 7's generator, seed 585): 1 107 identical; 459 longer (median 0.75 s, 90th percentile
+  2 s, worst 7 s); 434 shorter (best 12.75 s); in all, 56 585.75 s against 56 308.25 s (−0.5 %). Fix round 1 measured
+  56 929.75 s here (+0.6 %): its floor, looking only as far as the probed stop lasts, refused leads into falls;
+- **grid.py** (f712e: 214 tunings × rise and fall × 10 lengths × 8 slopes, 33 920 cases): 183 681.25 s against
+  164 098.25 s (−10.7 %; a2e60d27: 199 122 s). Round 19 is never more than 0.25 W under or over the line; round 18 is,
+  in 5 804 cases. It is slower than round 18 in 3 839 cases, **none by more than one stop** `H` (P9's window, the
+  longest stop plus a tick; worst 4.5 s, a 16-tick fall at the rate at (30–50, ×4, 4), where `H` is 12.25 s);
+- **land.py** (f712e: a jump up onto a ramp, 12 720 cases): 189 009 s against 182 345 s. Slower than round 18 in 449
+  cases, 440 of them within `H`. The other 9 (worst 6.75 s) are round 19's own cost, as slow before its fix rounds
+  (a2e60d27, to within 0.5 s): a landing onto a falling line from a moving state, below;
 - **f712d's short-fall grid** (204 tunings × 7 lengths × 8 slopes, 11 424 cases): round 19 never falls further under
-  the end level than round 18, which falls more than 1 W further under than round 19 in 5 256 cases; round 19's worst
-  is 0.25 W (ε/2) under; off-line time 71 901.5 s against 48 376 s.
+  the end level than round 18, which falls more than 1 W further under in 5 256 cases; round 19's worst is 0.25 W (ε/2)
+  under; off-line time 71 901.5 s against 52 115.25 s (fix round 1: 48 376 s; a lead into a short fall now eases
+  below the held line before the vertex, as into any fall, where fix round 1 held the line and fell after it).
+
+**Slower than round 18 by more than one stop, each case** (over the 48 640 plans above, 12 cases):
+- the 9 land.py cases (above): round 19's closed-form landing from a moving state, the cost stated since round 19;
+- 3 random plans, each identical at fix round 1 (`9c252603`), by at most 2.5 s past `H`: seed 585's plans 173
+  (7 s, `H` 6.75 s), 762 (5.75 s, `H` 5.5 s) and 1735 (5.5 s, `H` 3 s). In each the line rises past a falling command
+  (a jump down then a rise, or a fall crossing a rising ramp on the line). Safe braking below holds the stop's
+  ease-out to the line ahead, so the command brakes to rest before it turns up, where Ruckig reversed at once. P9
+  judges that ease-out against the line behind it as well (P1); the probe looks ahead only, which keeps it simple,
+  and this is what it costs. Never under the plan.
 
 Where the landing is longer, it starts from a moving state: an event mid-ease, a re-plan after a cut, a lead's
 handover. There it changes the slope to its peak, cruises and stops, where Ruckig found the single time-optimal
 profile. Every figure this section quotes is a landing from rest or a chase, and is unchanged. Where a fall would
-end under the level it falls to, the command now brakes early and lands on that level from above (step 6, below):
-slower, never under the plan. Every property of §7.10.6 holds, P7 holds on more lines (step 4), P9 is new, and nothing
-can fail to compute.
+end under the level it falls to, the command brakes early and lands on that level from above (step 6, below):
+slower, never under the plan. Every property of §7.10.6 holds, P7 holds on more lines (step 4), P9 and P10 are new,
+and nothing can fail to compute.
 
-**Measurements (round 19 after fix round 1, on the final model; every run sequential under the host lock, 0 check
-failures in all of them, P9 included).**
-- The suite, `erg_slew.py --report` (fix round 1): exit 0 in 141 s. 21 772 plans, 62 golden plans matching, 7 837
-  plans with every input valid and never held (P8), `erg_input_invalid` on 263 512 ticks, each with an input not a
-  number; P9 on every tick.
-- f712d's short-fall grid (11 424 cases, above): 0 check failures, P9 included.
+**Measurements (round 19 after fix round 2, on the final model; every run under the host lock, 0 check failures in
+all of them, P9 and P10 included).**
+- The suite, `erg_slew.py --report`: exit 0 in 133 s. 21 786 plans, 69 golden plans matching, 7 851 plans with every
+  input valid and never held (P8), `erg_input_invalid` on 263 512 ticks, each with an input not a number; P9 on every
+  tick, P10 on 749 vertices into a fall.
 - Round 7's generator, every input valid: seeds 1001–1020, 101–110, 301–304 and 3001–3004 at 5 000 plans each
-  (190 000 plans, 56.2 M ticks): never held, no failure.
+  (190 000 plans), and f712e's seeds 9001–9040 at 5 000 each (200 000 plans): never held, no failure.
 - The falsifiers' generators of PR #712, adapted (their refusals dropped, since nothing can refuse):
   - the band sweep (band.py, slopes at fix round 1's band edge, seeds 501–516, 24 000 plans), where round 18 at
     `047fe9f` had episodes of up to 54 ticks;
   - the edge sweep (f712c's edge.py, slopes at `landable`'s old edge, seeds 11–16 and 21–23, 36 000 plans);
   - f712c's lead grid (vertices between slopes 2·10⁻⁹ to 10⁻³ relative apart, over the defaults, the corners and a
     twelfth of the grid: 15 288 plans), the long near-rate ramps at M = 65 535 W (big.py: 72 plans) and 30 min block
-    alternations (gate.py: 18 plans).
+    alternations (gate.py: 18 plans);
+  - f712d's short-fall grid (11 424 cases); f712e's b1 (a dip before a later fall: 360 cases, none more than 1 W
+    under the held line), b2 (saw-tooth short falls and rises, 24 000 plans, half with caps), capgen (1–4 caps,
+    80 % on falling ticks, incl. ∞, −1 and ~0 W: 165 000 plans), grid.py (33 920) and land.py (12 720).
 - Inputs not a number (seeds 1–10, 50 000 plans): X5 on 2.29 M ticks, every one an invalid input's, D1–D5 held.
 
 #### 7.10.3 The soft start is the easer's engagement
@@ -2528,15 +2582,18 @@ Ruckig's output. Each holds by construction of the profiles and by crank's rules
   within `a_max`, `j_max` (self-tested on 20 000 random landings, and checked on the sent positions).
 - **P5, P6:** safe braking (step 6) vouches for every rising step with the stop, the profile the brake then runs; the
   meet (step 5) never rises while above the line; X2 where an unforeseeable reversal leaves no room.
-- **P9:** safe braking below (step 6) vouches for every step whose stop falls, against the line's lower envelope over
-  the stop less ε/2; the brake is that stop; the meet from below is taken only if its rest point keeps the same bound.
+- **P9:** safe braking below (step 6) vouches for every step whose stop falls, against the floor less ε/2, the line's
+  lower envelope within P9's own window ahead; the brake is that stop; the meet from below is taken only if its rest
+  point keeps the same bound.
+- **P10:** the lead starts the slope change half its duration plus a tick before the vertex (step 3), and neither probe
+  refuses it: the floor reaches into the fall the lead aims at, and the rise's probe judges only rising steps.
 - **P4, P7, D5:** `landing_bound` and `ramp_bound` allow easing the state out, then covering the gap at the closing
   rate, plus the ease and 0.75 s. From rest the landing is the time-optimal S-curve, inside the bound
   (`|d|/r + r/a_max + a_max/j_max ≤ Δ/r + T_e`, since `a_max/j_max = τ/2` and `r↓/a_max + τ/2 = τ(1 + f)/2`). From a
   moving state the landing changes the slope to the peak directly instead of easing out to rest and starting again,
   and its cruise covers the rest at the rate. That it stays inside the bounds from every moving state is not proven
   in general here: it is checked on every plan (P4/P7 on every flat piece, P7 on every downward step, D5 after every
-  X5 run; 10 080 downward steps and 11 022 landings after X5 in the suite alone, and every sweep), with no miss. The
+  X5 run; 10 075 downward steps and 11 024 landings after X5 in the suite alone, and every sweep), with no miss. The
   meet's descent is a landing in the absolute frame onto a point on the line it meets.
 - **P8:** there is no calculation to refuse, so the easer is never held while every input is valid.
 
@@ -2558,8 +2615,9 @@ The model's runs (`erg_slew.py --report`, every check on every tick of every pla
   28 plans), plain: no cut without an event, never held, P9.
 - Δ = rise·ease steps (1×, 2×, 3×, both directions) over every 35th of the 6 955 valid tunings: 1 068 plans.
 - Split ramps against the single block, tick for tick: 300 plans, difference 0 W.
-- Golden traces: Σ y, off-line ticks and settle ticks of 62 plans, pinned (`--golden`, regenerated in round 19 and its
-  fix round 1; f712d's short falls, its CAP31#3541 and the ramp pair added), incl.
+- Golden traces: Σ y, off-line ticks and settle ticks of 69 plans, pinned (`--golden`, regenerated in round 19 and its
+  fix rounds 1 and 2; f712d's short falls, its CAP31#3541 and the ramp pair, f712e's leads into a fall, its b1, a
+  reversal and a held level before a jump added), incl.
   X5 traces and every finding above. They pin what the properties leave free: the lead's timing and cap, the chase,
   the will-rise test, the landing's profile from a moving state, the meet.
 - Ramp-to-ramp vertices: 1 421 slope pairs at the defaults and the 8 bound corners.
@@ -2616,6 +2674,25 @@ The properties:
   command, as for X2's domain), on an engagement tick, during X5, or where an event, an engagement or the plan's end
   falls inside the window. Checked on every tick of every plan (`check_below`); safe braking below (step 6) keeps it
   with ε/2 to spare. P5 is its mirror above the line.
+- **P10 no lag above a line that starts to fall** (round 19, fix round 2; f712e; P7's counterpart where the line itself
+  falls away from the command). At a vertex where the line's slope falls (`s1 → s2 < s1`, `s2 < 0`, strictly within the
+  rates, joined), with the command on the line in force and moving with it before the lead can start (half the slope
+  change plus a tick before the vertex):
+  - **A fall that starts or steepens** (`s1 ≤ 0`): the lead centres the slope change `Δs = s1 − s2` (time-optimal,
+    `T = Δs/a_max + a_max/j_max` at most) on the vertex, so the command is never more than `Δs·T/8 + ε` above the line
+    (the area between the corner and the change, at its middle), and it is at or below the line (within ε) from `T`
+    after the vertex on (`T/2`, a tick of the lead's timing, and the landing's tail).
+  - **A reversal** (`s1 > 0`): the command may not rise above the line (X2), so it may have to come to rest under the
+    vertex before it can fall. From the state before the vertex it reaches slope `s2` within
+    `T' = |a0|/j_max + (|v0 − s2| + a0²/(2·j_max))/a_max + a_max/j_max`, so it is never more than `|s2|·T' + ε` above
+    the line, and it is at or below it within `ramp_bound` (P7's) from that state.
+  - Judged until the fall's end could start easing out (above the falling line, at most half a stop to rest plus a
+    tick before the piece ends, whatever follows it). Vertices where a falling ramp leaves a cap's clamp are judged too
+    (step 3's corner). Not judged
+    where the lead could not start on the line, or an event, an engagement, X5 or an unforeseeable effect falls in the
+    window. Checked on every vertex of every plan (`check_fall_lag`).
+  - At fix round 1 it fails all three of f712e's cases (the defaults' 1000 → 240 W ramp: 26.08 W above, bound 14.28 W;
+    (30, ×2, 3) at −30 W/s: 13.2 W, bound 11.75 W; (20, ×1, 2) 550 → 352 W: 4.55 W above 2.25 s after the vertex).
 
 **X5's own promises** (rounds 13–17's degraded mode, now the input layer's hold; §7.10.2, X5). While an input is not a
 number there is no promise to follow the plan, and these hold instead, for any pattern of invalid inputs from any tick
@@ -2734,6 +2811,15 @@ about the workout, not the rider.
      retargeted to `_floor_ok`. The run on the fixed model (`--random 400 --jobs 2`, 111 min): the model passes and
      all 96 runnable mutants are killed on the first run: the first two by P9 and the fix-round goldens, the meet's by
      a golden trace (a planned fall with its offset not a number).
+   - Fix round 2 adds 9 (106 in all, 105 runnable). Seven break its rules: the floor over the probed stop only (fix
+     round 1's), along the line in force instead of the fall aimed at, past a fall's end (b1), past a jump down after
+     a held level, the aimed floor also for a state above the line or under the floor, the rise's probe judging the
+     stop at rest, and the lead timed from the next piece's first tick instead of the corner. Two break P10's check: not
+     called, and the height bound a full slope change instead of `Δs·T/8`. The run on the final model (`--random 400
+     --jobs 4`, 60 min): the model passes, and 104 are killed on the first run, by P7, P9, P10, the fix-round goldens
+     and P10's self-test. One survived: the floor past a jump down after a held level, which no property can see (P9's
+     window holds the level past the jump). A golden now pins it (a held level 2 s before a jump to 0 W at (40, ×4,
+     4): 284 W under it with that floor), and it is killed.
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
      rate: the chase's own profile (it survived the full run).
@@ -2811,8 +2897,10 @@ are checked on hardware by a new check in #624 (§7.10.1).
      inputs, from rest the time-optimal S-curve, monotone in the peak, the meet at rest on the moving line); step 4 as
      "strictly within the rates is landed on, else chased"; the status `ergInputInvalid` on exactly the invalid ticks
      (P8 as round 19 states it: `check_status`); fix round 1's safe braking below (`_floor_ok`: every fall of the stop
-     bounded by the line's lower envelope over the stop less ε/2, called on every candidate, not only falling ones), the
-     meet from below's rest-point test, and P9 (`check_below`, with its two-sided window); X5's cuts against the last
+     bounded by the floor less ε/2, called on every candidate, not only falling ones), with fix round 2's floor
+     (`floor_envelope`: along the fall in force or aimed at, `stop_horizon` ticks ahead), the meet from below's
+     rest-point test, P9 (`check_below`, with its two-sided window); fix round 2's rise probe judging only the stop's
+     rising steps (`_brake_ok`), and P10 (`check_fall_lag`); X5's cuts against the last
      line known (X2 on the tick an unforeseeable
      drop meets an invalid offset); the invalid-input generator (`invalid_plan`) and the X5 windows that replace the
      refusal windows;
@@ -2820,9 +2908,9 @@ are checked on hardware by a new check in #624 (§7.10.1).
      raised); every test of a refusal becomes the same plan as a plain plan or with an invalid-input window
      (`nan_window`, as the model converts them); the finding tests (`finding_1_…`, `finding_2_…`) run their plans
      plain and assert no cut without an event and never held;
-   - **golden vectors:** regenerated from round 19's model (`erg_slew.py --golden`, 62 plans, incl. f712c's F1–F5,
-     f712d's short falls and every earlier finding as a plain plan), agreeing within 10⁻⁶;
-   - property tests P1–P9 and D1–D5 (under invalid inputs), the bounds of X2–X4, and the line's tick-independence, over
+   - **golden vectors:** regenerated from round 19's model (`erg_slew.py --golden`, 69 plans, incl. f712c's F1–F5,
+     f712d's short falls, f712e's leads into a fall and every earlier finding as a plain plan), agreeing within 10⁻⁶;
+   - property tests P1–P10 and D1–D5 (under invalid inputs), the bounds of X2–X4, and the line's tick-independence, over
      the model's cases and random plans.
 
    No wiring.
