@@ -253,7 +253,9 @@ export function TextView(props: Props) {
   }, []);
   const { locked, attributes } = props;
   const attrKey = JSON.stringify(attributes);
-  useEffect(() => {
+  // In the same commit as the render that changed them: the content's validity and lock are never a frame behind the
+  // problem shown beside it.
+  useLayoutEffect(() => {
     view.current?.view.dispatch({
       effects: [
         lock.current.reconfigure(lockOf(owner.current.locked)),
