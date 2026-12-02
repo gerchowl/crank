@@ -2426,8 +2426,9 @@ after ± and the coach. The commanded target moves towards the plan line:
 A ramp is followed on the line, with its start and end corners eased too. The easer is crank's own closed-form
 arithmetic (ADR-0002 §7.10.2, round 19: no trajectory library), so it always has an answer. Before a known lower
 level (a short block, the end of a fall) it eases out in time, so it never goes below the lowest level the plan
-reaches meanwhile (P9). Into a longer fall it eases down in time as well, so it never rides above a falling line for
-longer than one slope change (P10). If the plan or the cap is not a number (X5), the target comes to rest smoothly (the same
+reaches meanwhile (P9). Into a longer fall it eases down in time as well: it is never further above a falling line,
+nor for longer, than its own closed-form landing onto that line from where it starts it (P10; ADR-0002 §7.10.6), so a
+rise at full rate into a fall near the descent rate meets the fall instead of lagging above it. If the plan or the cap is not a number (X5), the target comes to rest smoothly (the same
 S-curve, eased out) and holds there, without following the plan, until the input is valid again; then it eases back
 onto the plan line as after any change. While held the target never rises while above the plan line, and stays
 between 0 W and the cap, and the ride shows a fault (§19.4). When the rider or the coach lowers the load, the target comes
@@ -2464,7 +2465,7 @@ One target line, the one the trainer is asked to hold:
   ease. The plan's raw step is not drawn as a second line: the strip shows the plan's blocks (§19.3).
 - **Ramps** draw on the plan line, with eased corners. At the defaults and ordinary slopes (±10 W/s) a corner cuts up to
   6.7 W below the line, and where a falling ramp turns into a rising one up to 19.2 W below it (ADR-0002 §7.10). A
-  corner from a rise into a fall can lag up to about 4 W above the falling line. A ramp at or
+  corner from a rise into a fall stays within 1.2 W above the falling line (rises and falls of 0.5–10 W/s). A ramp at or
   above the rider's rate draws the command behind it, as it will be ridden.
 
 ### 19.3 The strip (block timeline) and the road
