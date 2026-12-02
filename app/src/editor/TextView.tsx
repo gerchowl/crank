@@ -132,7 +132,7 @@ class Follow {
     this.owner.current.onEdit(text);
   }
   /** A composition ended: the composed text reaches the model, then a model change that waited is applied on it. */
-  settle() {
+  settle(): void {
     if (this.view.compositionStarted) return;
     const { composing, queued } = this;
     this.composing = null;
@@ -151,7 +151,7 @@ class Follow {
     this.send();
   }
   /** Show the model's draft: one external replacement, never while composing, never an older draft of the rider's. */
-  follow() {
+  follow(): void {
     const draft = this.owner.current.draft;
     const at = this.unseen.indexOf(draft);
     if (at >= 0) {
@@ -165,6 +165,14 @@ class Follow {
       return;
     }
     this.unseen = [];
+    if (this.composing !== null) {
+      // A composition CodeMirror ended without a `compositionend` (WebKit dropped it; a keydown such as Cmd+Z or an
+      // arrow said it was over) and no key has settled yet: settle it now, with this draft as the model change that
+      // waited (it supersedes any older one), so the composed text is never lost and its changes never meet a document
+      // they were not made on.
+      this.queued = draft;
+      return this.settle();
+    }
     this.known = draft;
     const doc = this.view.state.doc.toString();
     if (doc === draft) return;

@@ -316,3 +316,54 @@ test("a model change queued during a composition whose compositionend never come
   t.model("5m 50%é \n12m 90%");
   expect(textOf(t.content)).toBe("5m 50%é \n12m 90%");
 });
+
+/** A key whose keydown says the composition is over (Cmd+Z, an arrow): CodeMirror ends the composition on it. */
+const keydownEndingComposition = (el: HTMLElement, init: KeyboardEventInit) =>
+  act(
+    () =>
+      void el.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          ...init,
+          isComposing: false,
+          bubbles: true,
+          cancelable: true,
+        }),
+      ),
+  );
+
+test("a composition whose compositionend never comes, ended by Cmd+Z, reaches the model before its undo is shown; the next key works", async () => {
+  const t = mount("5m 50%\n10m 90%");
+  fireEvent.compositionStart(t.content);
+  key(t.content, "é", 6);
+  keydownEndingComposition(t.content, { key: "z", metaKey: true });
+  expect(viewOf(t.content).compositionStarted).toBe(false);
+  // The editor's root listener undid the model's last edit: its draft is shorter, and has no "é".
+  t.model("5m 50%\n1m 90%");
+  await task();
+  expect(t.onEdit.mock.calls).toEqual([
+    ["5m 50%é\n10m 90%"],
+    ["5m 50%é\n1m 90%"],
+  ]);
+  expect(textOf(t.content)).toBe("5m 50%é\n1m 90%");
+  key(t.content, "x");
+  expect(t.onEdit).toHaveBeenLastCalledWith("5m 50%éx\n1m 90%");
+  expect(textOf(t.content)).toBe("5m 50%éx\n1m 90%");
+});
+
+test("a composition whose compositionend never comes, ended by an arrow, reaches the model before an outline edit is shown; the next key works", async () => {
+  const t = mount("5m 50%\n10m 90%");
+  fireEvent.compositionStart(t.content);
+  key(t.content, "é", 6);
+  keydownEndingComposition(t.content, { key: "ArrowRight" });
+  expect(viewOf(t.content).compositionStarted).toBe(false);
+  // The rider clicks in the outline and changes the second step: the model's draft, without the "é".
+  t.model("5m 50%\n120m 90%");
+  await task();
+  expect(t.onEdit.mock.calls).toEqual([
+    ["5m 50%é\n10m 90%"],
+    ["5m 50%é\n120m 90%"],
+  ]);
+  key(t.content, "x", 7);
+  expect(t.onEdit).toHaveBeenLastCalledWith("5m 50%éx\n120m 90%");
+  expect(textOf(t.content)).toBe("5m 50%éx\n120m 90%");
+});
