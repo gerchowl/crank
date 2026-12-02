@@ -85,6 +85,9 @@ function targetText(t: PowerTarget): string {
       return `${num(t.lo)}–${num(t.hi)} %`;
     case "ramp":
       return `ramp ${num(t.from)}–${num(t.to)} %`;
+    case "auto_ramp":
+      // ADR-0008 §2.5: the target as written; a pinned end can differ per occurrence. The outline's own wording is #744.
+      return `ramp ${t.from === null ? "auto" : `${num(t.from)} %`} → ${t.to === null ? "auto" : `${num(t.to)} %`}`;
     case "hr":
       return `${num(t.bpm)} bpm`;
     case "free":

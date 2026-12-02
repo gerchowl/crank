@@ -944,6 +944,27 @@ struct Pool {
     prog_pct: Vec<String>,
 }
 
+impl Pool {
+    /// The pool of the usable declarations' values, by unit (% FTP, watts, seconds, number).
+    /// A chain of sums can pass 400 % FTP (1,120 W at 280 W), which a use refuses as
+    /// implausible: blocks use only plausible values (#774).
+    fn from_values(by_unit: &[Vec<(String, u32)>]) -> Self {
+        let plausible = |values: &[(String, u32)], max: u32| -> Vec<(String, u32)> {
+            values.iter().filter(|(_, v)| *v <= max).cloned().collect()
+        };
+        let names = |values: &[(String, u32)]| values.iter().map(|(n, _)| n.clone()).collect();
+        let pct = plausible(&by_unit[0], 400_000);
+        let watts = plausible(&by_unit[1], 1_120_000);
+        Self {
+            prog_watts: names(&watts),
+            prog_pct: names(&pct),
+            pct,
+            watts,
+            secs: by_unit[2].clone(),
+            counts: names(&by_unit[3]),
+        }
+    }
+}
 fn name(i: usize) -> impl Strategy<Value = String> {
     "[a-zA-Z0-9_]{0,24}".prop_map(move |tail| format!("v{i}{tail}"))
 }
@@ -1068,14 +1089,6 @@ fn declarations() -> impl Strategy<Value = (Vec<VarDecl>, Pool)> {
         })
         .prop_flat_map(|(usable, extra, signed, names, lits)| {
             let mut vars = Vec::new();
-            let mut pool = Pool {
-                pct: vec![],
-                watts: vec![],
-                secs: vec![],
-                counts: vec![],
-                prog_watts: vec![],
-                prog_pct: vec![],
-            };
             let mut by_unit: Vec<Vec<(String, u32)>> = vec![vec![]; 4];
             for (i, ((u, sum, pick), (lit_expr, lit_value))) in usable.iter().zip(lits).enumerate()
             {
@@ -1106,12 +1119,7 @@ fn declarations() -> impl Strategy<Value = (Vec<VarDecl>, Pool)> {
                 by_unit[*u].push((name.clone(), value));
                 vars.push(VarDecl { name, expr });
             }
-            pool.pct.clone_from(&by_unit[0]);
-            pool.watts.clone_from(&by_unit[1]);
-            pool.secs = by_unit[2].iter().map(|(n, v)| (n.clone(), *v)).collect();
-            pool.counts = by_unit[3].iter().map(|(n, _)| n.clone()).collect();
-            pool.prog_watts = pool.watts.iter().map(|(n, _)| n.clone()).collect();
-            pool.prog_pct = pool.pct.iter().map(|(n, _)| n.clone()).collect();
+            let mut pool = Pool::from_values(&by_unit);
             let mut i = usable.len();
             for (watts, v) in &signed {
                 // A falling progression: `$drop = -5w`, used only as `[+$drop]`.
@@ -1202,6 +1210,15 @@ fn pct_var_targets(p: &[(String, u32)]) -> Vec<BoxedStrategy<PowerTarget>> {
             })
             .boxed(),
     );
+    // Auto ramps with a variable end (ADR-0008 §2.1): `ramp $a-auto`, `ramp auto-$b`.
+    out.push(
+        (pick(p), any::<bool>())
+            .prop_map(|((v, _), start)| PowerTarget::AutoRamp {
+                from: (!start).then(|| v.clone()),
+                to: start.then_some(v),
+            })
+            .boxed(),
+    );
     out
 }
 fn target(pool: &Pool) -> BoxedStrategy<PowerTarget> {
@@ -1233,6 +1250,13 @@ fn target(pool: &Pool) -> BoxedStrategy<PowerTarget> {
             })
             .boxed(),
         Just(PowerTarget::Free).boxed(),
+        // Auto ramps of all three forms (ADR-0008 §2.1): `auto-75%`, `45%-auto`, `auto-auto`.
+        (0..=150_000u32, 0..3u8)
+            .prop_map(move |(v, form)| PowerTarget::AutoRamp {
+                from: (form == 1).then(|| pct(v)),
+                to: (form == 0).then(|| pct(v)),
+            })
+            .boxed(),
     ];
     if !pool.pct.is_empty() {
         options.extend(pct_var_targets(&pool.pct));
@@ -1275,15 +1299,26 @@ fn end(pool: &Pool) -> BoxedStrategy<StepEnd> {
     ];
     if !pool.secs.is_empty() {
         let s = pool.secs.clone();
-        options.push(pick(&s).prop_map(|(s, _)| StepEnd::Time { s }).boxed());
+        // A time step of 0 s parses through a variable but not as the literal Inline writes
+        // (`0s 50%`), so a time step uses only a positive duration (#774).
+        let positive: Vec<(String, u32)> = s.iter().filter(|(_, v)| *v > 0).cloned().collect();
+        if !positive.is_empty() {
+            options.push(
+                pick(&positive)
+                    .prop_map(|(s, _)| StepEnd::Time { s })
+                    .boxed(),
+            );
+        }
         // hr< bounds: var-var (ordered), var-lit, lit-var.
         options.push(
             (pick(&s), pick(&s), 90..=150u32, 0..3u8, policy)
                 .prop_map(|((a, av), (b, bv), bpm, form, on_unreachable)| {
                     let (lo, hi) = if av <= bv { (a, b) } else { (b, a) };
+                    // A chain of sums can exceed 2 h: the literal bound stays at or above it (#774).
+                    let top = f64::from(av.max(bv).max(7200));
                     let (min_s, max_s) = match form {
                         0 => (lo, hi),
-                        1 => (lo, Num::Lit(7200.0)),
+                        1 => (lo, Num::Lit(top)),
                         _ => (Num::Lit(0.0), hi),
                     };
                     StepEnd::HrRecovery {
@@ -1464,6 +1499,22 @@ proptest! {
         prop_assert_eq!(&back.vars, &doc.vars, "{}", text);
         prop_assert_eq!(without_ids(&back.nodes), without_ids(&doc.nodes), "{}", text);
         prop_assert_eq!(print(&back), text);
+    }
+
+    /// #69's tiling property with variables and auto ramps in the generator (ADR-0008 §5).
+    #[test]
+    fn blocks_tile_with_variables_and_auto_ramps(doc in document()) {
+        let compiled = match compile(&doc) {
+            // The documented safety bound on 604,800 trace seconds, not a timeline question.
+            Err(CompileError::TraceLimit) => return Ok(()),
+            c => c.map_err(|e| TestCaseError::fail(format!("{e}\n{}", print(&doc))))?,
+        };
+        let mut end = 0_f64;
+        for b in &compiled.blocks {
+            prop_assert_eq!(b.start_s.to_bits(), end.to_bits());
+            end = b.start_s + b.dur_s;
+        }
+        prop_assert_eq!(end.to_bits(), compiled.total_s.to_bits());
     }
 
     #[test]

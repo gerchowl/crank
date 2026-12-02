@@ -273,6 +273,7 @@ function powerFields(t: PowerTarget): Field[] | null {
         { key: "lo", label: "Range low", unit: "% FTP" },
         { key: "hi", label: "Range high", unit: "% FTP" },
       ];
+    case "auto_ramp": // its fields (a number or `auto` per end) are #744's; the text edits it until then
     case "hr":
     case "free":
       return null;

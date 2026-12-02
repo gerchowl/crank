@@ -74,6 +74,8 @@ fn block(dur_s: f64, from: f64, to: f64, phase: Phase) -> FlatBlock {
         power_to: to,
         phase,
         dur_range_s: None,
+        pinned_from: false,
+        pinned_to: false,
     }
 }
 fn secs(n: u64) -> Duration {

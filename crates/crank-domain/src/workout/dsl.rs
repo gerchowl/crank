@@ -275,6 +275,39 @@ fn arith_kind(e: ArithError) -> DslErrorKind {
     }
 }
 /// `NUMBER "%"` on its own (`60%`), as a % FTP value.
+/// The keyword of a pinned ramp end (ADR-0008 §2.1), printed lower case.
+const AUTO: &str = "auto";
+/// The bytes of an `auto` in a target word outside `ramp`: the whole word, or one side of
+/// its `-` (`auto-80%`), which a ramp alone may hold.
+fn auto_part(word: &str) -> Option<(usize, usize)> {
+    if word.eq_ignore_ascii_case(AUTO) {
+        return Some((0, word.len()));
+    }
+    let (l, r) = word.split_once('-')?;
+    if l.eq_ignore_ascii_case(AUTO) {
+        Some((0, l.len()))
+    } else if r.eq_ignore_ascii_case(AUTO) {
+        Some((l.len() + 1, word.len()))
+    } else {
+        None
+    }
+}
+/// The refusal of a word no step attribute reads: `auto` outside a ramp names the ramp end it
+/// belongs in (ADR-0008 §2.14), anything else is an unknown token.
+fn unknown_word(a: &Token) -> DslError {
+    if let Some((start, end)) = auto_part(&a.text) {
+        return a.error_at(
+            start,
+            end,
+            DslErrorKind::AutoOutsideRamp,
+            "'auto' is only a ramp end, e.g. ramp auto-75%",
+        );
+    }
+    a.error(
+        DslErrorKind::UnknownToken,
+        format!("Unknown token '{}'", a.text),
+    )
+}
 fn pct_literal(text: &str) -> Option<f64> {
     suffix(&text.to_ascii_lowercase(), "%", true)
 }
@@ -690,6 +723,9 @@ impl Parser<'_> {
     }
     /// A target word holding a `$`: a variable on its own, or a range with one.
     fn var_target(&self, a: &Token) -> Result<PowerTarget, DslError> {
+        if auto_part(&a.text).is_some() {
+            return Err(unknown_word(a));
+        }
         if let Some(pt) = self.pair(a, false)? {
             return Ok(pt);
         }
@@ -714,7 +750,12 @@ impl Parser<'_> {
         };
         let what = if ramp { "ramp " } else { "" };
         let (lvar, rvar) = (l.starts_with('$'), r.starts_with('$'));
-        if !lvar && !rvar {
+        // `auto` is a ramp end only (ADR-0008 §2.1); `step` refuses it anywhere else.
+        let (lauto, rauto) = (
+            ramp && l.eq_ignore_ascii_case(AUTO),
+            ramp && r.eq_ignore_ascii_case(AUTO),
+        );
+        if !lvar && !rvar && !lauto && !rauto {
             return match (pct_literal(l), pct_literal(r)) {
                 (Some(_), Some(_)) => Err(t.error(
                     DslErrorKind::RedundantPercent,
@@ -729,26 +770,45 @@ impl Parser<'_> {
             };
         }
         let slot = if ramp { Slot::RampEnd } else { Slot::RangeEnd };
-        let side = |part: &str, start: usize| -> Result<Option<Field>, DslError> {
+        // `Some(None)` is an `auto` end; `None` a word of neither form.
+        let side = |part: &str, start: usize| -> Result<Option<Option<Field>>, DslError> {
+            if ramp && part.eq_ignore_ascii_case(AUTO) {
+                return Ok(Some(None));
+            }
             if part.starts_with('$') {
-                return self.use_var(t, start, start + part.len(), slot).map(Some);
+                return self
+                    .use_var(t, start, start + part.len(), slot)
+                    .map(|f| Some(Some(f)));
             }
             if let Some(v) = pct_literal(part) {
-                return Ok(Some(Field {
+                return Ok(Some(Some(Field {
                     num: Num::Lit(v),
                     value: v,
                     unit: Unit::Pct,
-                }));
+                })));
             }
             if number(part, true).is_some() {
+                let shown = |p: &str| {
+                    if p.eq_ignore_ascii_case(AUTO) {
+                        AUTO.to_owned()
+                    } else {
+                        p.to_owned()
+                    }
+                };
+                let (l, r) = (shown(l), shown(r));
                 let fix = if start == 0 {
                     format!("{what}{l}%-{r}")
                 } else {
                     format!("{what}{l}-{r}%")
                 };
+                let next_to = if lauto || rauto {
+                    "in a ramp with 'auto'"
+                } else {
+                    "next to a variable"
+                };
                 return Err(t.error(
                     DslErrorKind::MissingPercent,
-                    format!("Write the % on the number next to a variable, e.g. {fix}"),
+                    format!("Write the % on the number {next_to}, e.g. {fix}"),
                 ));
             }
             Ok(None)
@@ -758,6 +818,15 @@ impl Parser<'_> {
         };
         let Some(hi) = side(r, l.len() + 1)? else {
             return Ok(None);
+        };
+        let (lo, hi) = match (lo, hi) {
+            (Some(lo), Some(hi)) => (lo, hi),
+            (lo, hi) => {
+                return Ok(Some(PowerTarget::AutoRamp {
+                    from: lo.map(|f| f.num),
+                    to: hi.map(|f| f.num),
+                }));
+            }
         };
         if ramp {
             return Ok(Some(PowerTarget::Ramp {
@@ -801,6 +870,10 @@ impl Parser<'_> {
             PowerTarget::Ramp { from, to } => PowerTarget::Ramp {
                 from: value(from, Slot::RampEnd),
                 to: value(to, Slot::RampEnd),
+            },
+            PowerTarget::AutoRamp { from, to } => PowerTarget::AutoRamp {
+                from: from.as_ref().map(|n| value(n, Slot::RampEnd)),
+                to: to.as_ref().map(|n| value(n, Slot::RampEnd)),
             },
             other => other.clone(),
         }
@@ -1114,10 +1187,7 @@ impl Parser<'_> {
                 // `60%-80%`: refused by `pair` with the spelling to use.
                 pt
             } else {
-                return Err(a.error(
-                    DslErrorKind::UnknownToken,
-                    format!("Unknown token '{}'", a.text),
-                ));
+                return Err(unknown_word(&a));
             };
             if target.is_some() {
                 return Err(if x == "ramp" { &target_tok } else { &a }
@@ -1248,7 +1318,7 @@ fn pct_pair(a: &Num, b: &Num) -> String {
         format!("{}-{}", end(a), end(b))
     }
 }
-fn print_node(node: &WorkoutNode) -> String {
+pub(crate) fn print_node(node: &WorkoutNode) -> String {
     let label = match node {
         WorkoutNode::Step(n) => &n.label,
         WorkoutNode::Repeat(n) => &n.label,
@@ -1323,6 +1393,15 @@ fn print_node(node: &WorkoutNode) -> String {
                 PowerTarget::Watts { value } => num_text(value, |v| format!("{}w", fmt_whole(v))),
                 PowerTarget::Range { lo, hi } => pct_pair(lo, hi),
                 PowerTarget::Ramp { from, to } => format!("ramp {}", pct_pair(from, to)),
+                PowerTarget::AutoRamp { from, to } => {
+                    let end = |n: &Option<Num>| {
+                        n.as_ref().map_or_else(
+                            || AUTO.to_owned(),
+                            |n| num_text(n, |v| format!("{}%", fmt_num(v))),
+                        )
+                    };
+                    format!("ramp {}-{}", end(from), end(to))
+                }
                 PowerTarget::Hr { bpm } => format!("{}bpm", fmt_whole(*bpm)),
                 PowerTarget::Free => "free".into(),
             };

@@ -216,6 +216,8 @@ mod tests {
             power_to: w,
             phase: Phase::Work,
             dur_range_s: None,
+            pinned_from: false,
+            pinned_to: false,
         }
     }
     fn row(power: Option<f32>, hr: Option<f32>, block: Option<u32>) -> SecondRow {

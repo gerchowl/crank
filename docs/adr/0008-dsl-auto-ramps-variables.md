@@ -1,6 +1,7 @@
 # ADR-0008: Workout DSL: auto ramps pinned to neighbouring blocks, and variables
 
-- **Status:** Accepted (owner, 2026-11-22: all 11 decisions below approved as written); not implemented yet
+- **Status:** Accepted (owner, 2026-11-22: all 11 decisions below approved as written); variables implemented (#742),
+  auto ramps in the compiler (#743); the editor (#744) and `repeat_once` re-pinning (#745) not yet
 - **Date:** 2026-11-22
 - **Issue:** #694
 - **Related:** `docs/DSL.md` (the production grammar, #68), the compiler (#69, `crates/crank-domain/src/workout/compile.rs`),

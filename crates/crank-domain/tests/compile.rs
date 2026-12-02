@@ -79,6 +79,11 @@ fn valid_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
         }),
         (90u32..180).prop_map(|v| PowerTarget::Hr { bpm: f64::from(v) }),
         Just(PowerTarget::Free),
+        // Auto ramps of all three forms (ADR-0008 §5: tiling holds with auto ramps).
+        (0u32..180, 0u8..3).prop_map(|(v, form)| PowerTarget::AutoRamp {
+            from: (form == 1).then(|| Num::from(f64::from(v))),
+            to: (form == 0).then(|| Num::from(f64::from(v))),
+        }),
     ];
     let end = prop_oneof![
         (1u32..30).prop_map(|s| StepEnd::Time {
@@ -129,7 +134,7 @@ fn adversarial_tree(finite_only: bool) -> impl Strategy<Value = Vec<WorkoutNode>
     } else {
         any::<f64>().boxed()
     };
-    let target = (0u8..6, number.clone(), number.clone()).prop_map(|(kind, a, b)| match kind {
+    let target = (0u8..9, number.clone(), number.clone()).prop_map(|(kind, a, b)| match kind {
         0 => PowerTarget::PctFtp {
             value: Num::from(a),
         },
@@ -145,7 +150,20 @@ fn adversarial_tree(finite_only: bool) -> impl Strategy<Value = Vec<WorkoutNode>
             to: Num::from(b),
         },
         4 => PowerTarget::Hr { bpm: a },
-        _ => PowerTarget::Free,
+        5 => PowerTarget::Free,
+        // Auto ramps (ADR-0008 §2.1): pinned start, pinned end, both.
+        6 => PowerTarget::AutoRamp {
+            from: None,
+            to: Some(Num::from(b)),
+        },
+        7 => PowerTarget::AutoRamp {
+            from: Some(Num::from(a)),
+            to: None,
+        },
+        _ => PowerTarget::AutoRamp {
+            from: None,
+            to: None,
+        },
     });
     let end =
         (0u8..4, number.clone(), number.clone(), number.clone()).prop_map(|(kind, a, b, c)| {
@@ -472,6 +490,9 @@ fn nodes_are_finite(nodes: &[WorkoutNode]) -> bool {
                 PowerTarget::PctFtp { value } | PowerTarget::Watts { value } => fin(value),
                 PowerTarget::Range { lo, hi } => fin(lo) && fin(hi),
                 PowerTarget::Ramp { from, to } => fin(from) && fin(to),
+                PowerTarget::AutoRamp { from, to } => {
+                    from.as_ref().is_none_or(fin) && to.as_ref().is_none_or(fin)
+                }
                 PowerTarget::Hr { bpm } => bpm.is_finite(),
                 PowerTarget::Free => true,
             };

@@ -972,6 +972,8 @@ mod tests {
             power_to: 100.0,
             phase: Phase::Work,
             dur_range_s: None,
+            pinned_from: false,
+            pinned_to: false,
         };
         assert_eq!(WorkoutBlock::try_from(&b).unwrap().path, [1, 2]);
         if let Ok(big) = usize::try_from(u64::from(u32::MAX) + 1) {

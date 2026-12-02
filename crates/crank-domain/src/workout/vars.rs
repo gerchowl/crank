@@ -761,6 +761,13 @@ impl Resolver<'_> {
                 let a = self.num(from, Slot::RampEnd, &id)?;
                 self.num(to, Slot::RampEnd, &id)? || a
             }
+            PowerTarget::AutoRamp { from, to } => {
+                let mut bound = false;
+                for end in [from, to].into_iter().flatten() {
+                    bound |= self.num(end, Slot::RampEnd, &id)?;
+                }
+                bound
+            }
             PowerTarget::Hr { .. } | PowerTarget::Free => false,
         };
         if !bound {
@@ -822,6 +829,7 @@ fn target_vars(t: &PowerTarget) -> Vec<String> {
         PowerTarget::PctFtp { value } | PowerTarget::Watts { value } => vec![value],
         PowerTarget::Range { lo, hi } => vec![lo, hi],
         PowerTarget::Ramp { from, to } => vec![from, to],
+        PowerTarget::AutoRamp { from, to } => [from, to].into_iter().flatten().collect(),
         PowerTarget::Hr { .. } | PowerTarget::Free => vec![],
     };
     nums.into_iter()
@@ -853,6 +861,12 @@ pub(crate) fn max_pct(target: &PowerTarget, ftp: f64) -> f64 {
         PowerTarget::Watts { value } if ftp > 0.0 => lit(value) / ftp * 100.0,
         PowerTarget::Range { hi, .. } => lit(hi),
         PowerTarget::Ramp { from, to } => lit(from).max(lit(to)),
+        // An `auto` end has no value of its own (ADR-0008 §2.4).
+        PowerTarget::AutoRamp { from, to } => [from, to]
+            .into_iter()
+            .flatten()
+            .map(lit)
+            .fold(0.0, f64::max),
         _ => 0.0,
     }
 }

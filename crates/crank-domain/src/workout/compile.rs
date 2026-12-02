@@ -85,6 +85,10 @@ fn target_finite(t: &PowerTarget) -> Result<(), CompileError> {
         PowerTarget::PctFtp { value } | PowerTarget::Watts { value } => [lit(value)?, 0.],
         PowerTarget::Range { lo, hi } => [lit(lo)?, lit(hi)?],
         PowerTarget::Ramp { from, to } => [lit(from)?, lit(to)?],
+        PowerTarget::AutoRamp { from, to } => [
+            from.as_ref().map_or(Ok(0.), lit)?,
+            to.as_ref().map_or(Ok(0.), lit)?,
+        ],
         PowerTarget::Hr { bpm } => [*bpm, 0.],
         PowerTarget::Free => [0., 0.],
     };
@@ -94,7 +98,8 @@ fn target_finite(t: &PowerTarget) -> Result<(), CompileError> {
     Ok(())
 }
 /// Representative intensity, % FTP; ramps use their maximum, ranges their midpoint.
-/// HR inversion uses the supplied athlete. NaN/Infinity results from finite inputs
+/// An auto ramp uses only its number ends, never a pinned one (ADR-0008 §2.4): its maximum,
+/// or 0 for `ramp auto-auto`, which has none. HR inversion uses the supplied athlete. NaN/Infinity results from finite inputs
 /// are retained for JavaScript-compatible intensity comparisons (e.g. zero FTP).
 ///
 /// # Errors
@@ -113,11 +118,20 @@ pub fn target_pct(t: &PowerTarget, ftp: f64, athlete: &Athlete) -> Result<f64, C
             sum / 2.
         }
         PowerTarget::Ramp { from, to } => lit(from)?.max(lit(to)?),
+        PowerTarget::AutoRamp { from, to } => numbered_ends(from.as_ref(), to.as_ref())?
+            .into_iter()
+            .flatten()
+            .fold(0., f64::max),
         PowerTarget::Hr { bpm } => power_for_hr(*bpm, ftp, athlete) / ftp * 100.,
         PowerTarget::Free => 50.,
     })
 }
 /// Start/end target watts with progression; HR and free targets ignore offsets.
+///
+/// An auto ramp ignores them too (it is never progressed, ADR-0008 §2.4). Its `auto` end has
+/// no value without the timeline, so this returns the value drawn for an end that cannot be
+/// pinned (§2.3): the other end, or 50 % FTP for `ramp auto-auto`. `compile_workout` replaces
+/// every pinnable end with its neighbour's power.
 ///
 /// # Errors
 /// Nonfinite inputs/results return a typed error (see issue #160); a variable reference
@@ -147,6 +161,17 @@ pub fn target_watts(
             [v, v]
         }
         PowerTarget::Ramp { from, to } => [w(lit(from)?)?, w(lit(to)?)?],
+        PowerTarget::AutoRamp { from, to } => {
+            // The same arithmetic as an explicit ramp's end with no progression.
+            let w = |p: f64| -> Result<f64, CompileError> {
+                Ok(finite(((p + 0.) / 100.) * ftp + 0.)?.max(0.))
+            };
+            match numbered_ends(from.as_ref(), to.as_ref())? {
+                [Some(a), Some(b)] => [w(a)?, w(b)?],
+                [Some(v), None] | [None, Some(v)] => [w(v)?, w(v)?],
+                [None, None] => [0.5 * ftp, 0.5 * ftp],
+            }
+        }
         PowerTarget::Hr { bpm } => {
             let v = finite(power_for_hr(*bpm, ftp, athlete))?;
             [v, v]
@@ -159,14 +184,31 @@ pub fn target_watts(
     Ok(pair)
 }
 /// Work classification with the reference default athlete and 80% FTP threshold.
-/// HR, free and HR-recovery steps never receive progression.
+/// HR, free and HR-recovery steps never receive progression. An auto ramp is classified by its
+/// number ends only, so `ramp auto-auto` is never work (ADR-0008 §2.4); it is never progressed
+/// either way.
 ///
 /// # Errors
 /// Nonfinite input parameters return a typed error; NaN intensity compares false.
 pub fn is_work_step(s: &StepNode, ftp: f64) -> Result<bool, CompileError> {
     Ok(!matches!(s.end, StepEnd::HrRecovery { .. })
         && !matches!(s.target, PowerTarget::Free | PowerTarget::Hr { .. })
+        && !is_bridge(&s.target)
         && target_pct(&s.target, ftp, &Athlete::default())? >= WORK_THRESHOLD_PCT)
+}
+/// The number ends of an auto ramp, `None` where it is `auto`.
+fn numbered_ends(from: Option<&Num>, to: Option<&Num>) -> Result<[Option<f64>; 2], CompileError> {
+    Ok([from.map(lit).transpose()?, to.map(lit).transpose()?])
+}
+/// `ramp auto-auto`: no number end, so it takes no part in phase classification (§2.4).
+const fn is_bridge(t: &PowerTarget) -> bool {
+    matches!(
+        t,
+        PowerTarget::AutoRamp {
+            from: None,
+            to: None
+        }
+    )
 }
 fn issue(
     issues: &mut Vec<ValidationIssue>,
@@ -211,7 +253,11 @@ impl<'a> Flatten<'a> {
                 step: s,
                 path,
                 iteration,
-                off: if is_work_step(s, self.ftp)? {
+                // A pinned ramp is never progressed: its pinned end follows the progressed
+                // neighbour, its number end stays as written (ADR-0008 §2.4).
+                off: if is_work_step(s, self.ftp)?
+                    && !matches!(s.target, PowerTarget::AutoRamp { .. })
+                {
                     off
                 } else {
                     Offset::default()
@@ -289,9 +335,17 @@ fn phases(raws: &[Raw<'_>], ftp: f64) -> Result<Vec<Phase>, CompileError> {
             .iter()
             .map(|r| target_pct(&r.step.target, ftp, &Athlete::default()))
             .collect::<Result<Vec<_>, _>>()?;
-        let max = pcts.iter().copied().fold(f64::NEG_INFINITY, js_max);
+        // `ramp auto-auto` neither sets the strongest value nor becomes work (ADR-0008 §2.4).
+        let max = pcts
+            .iter()
+            .zip(raws)
+            .filter(|(_, r)| !is_bridge(&r.step.target))
+            .map(|(p, _)| *p)
+            .fold(f64::NEG_INFINITY, js_max);
         for (i, p) in pcts.iter().enumerate() {
-            work[i] = *p >= max * 0.95 && !matches!(raws[i].step.target, PowerTarget::Free);
+            work[i] = *p >= max * 0.95
+                && !matches!(raws[i].step.target, PowerTarget::Free)
+                && !is_bridge(&raws[i].step.target);
         }
     }
     let first = work.iter().position(|w| *w);
@@ -431,9 +485,14 @@ impl Timeline<'_> {
         }
         Ok((dur, range))
     }
-    fn block(&mut self, r: Raw<'_>, phase: Phase) -> Result<FlatBlock, CompileError> {
+    fn block(
+        &mut self,
+        r: Raw<'_>,
+        phase: Phase,
+        [pf, pt]: [f64; 2],
+        [pinned_from, pinned_to]: [bool; 2],
+    ) -> Result<FlatBlock, CompileError> {
         let s = r.step;
-        let [pf, pt] = target_watts(&s.target, self.ftp, r.off, self.athlete)?;
         let avg = finite(pf + pt)? / 2.;
         let (dur, range) = self.duration(s, pf, pt)?;
         let max = TRAINER_MAX_W.min(4. * self.ftp);
@@ -483,8 +542,191 @@ impl Timeline<'_> {
             power_to: finite(pt * 10.).map(|p| js_round(p) / 10.)?,
             phase,
             dur_range_s: range,
+            pinned_from,
+            pinned_to,
         })
     }
+}
+/// Resolve every pinned end of a flat sequence with ADR-0008 §2.2's rule: a pinned start
+/// takes the previous block's end power, a pinned end the next block's start power.
+/// `pins[i]` says which ends of block `i` are pinned. An end is pinned only when its
+/// neighbour's adjacent end is not (§2.3, which the caller ensures; such an end is left as it
+/// is), so every end is one look-up, with no chain and no order dependence. This is the one
+/// rule the compiler uses; the ride overlay's re-pinning after `repeat_once` (§2.13.1, #745)
+/// is to use it too.
+pub(crate) fn repin(powers: &mut [[f64; 2]], pins: &[[bool; 2]]) {
+    for i in 0..powers.len().min(pins.len()) {
+        if pins[i][0] && i > 0 && !pins[i - 1][1] {
+            powers[i][0] = powers[i - 1][1];
+        }
+        if pins[i][1] && i + 1 < pins.len() && !pins[i + 1][0] {
+            powers[i][1] = powers[i + 1][0];
+        }
+    }
+}
+/// Why a pinned end of an auto ramp cannot take its neighbour's power (ADR-0008 §2.3).
+enum Unpinnable {
+    /// No block on that side.
+    Nothing,
+    /// The neighbour is `free`.
+    Free,
+    /// The neighbour has a heart-rate target.
+    Hr,
+    /// The neighbour's adjacent end is `auto` too; reported by the ramp whose end is pinned.
+    Facing,
+    /// The neighbour's power did not compute: its block returns the error.
+    Failed,
+}
+/// The written `auto` ends of an auto ramp (`[start, end]`); none for any other target, and
+/// none for an auto ramp without one (refused as [`ValidationKind::AutoRampNotPinned`]).
+const fn written_pins(t: &PowerTarget) -> [bool; 2] {
+    match t {
+        PowerTarget::AutoRamp { from, to } if from.is_none() || to.is_none() => {
+            [from.is_none(), to.is_none()]
+        }
+        _ => [false, false],
+    }
+}
+/// The text a facing issue names a ramp by: its label, or its step as compiled (a variable as
+/// its value, so inlining a variable never changes the issue).
+fn ramp_name(r: &Raw<'_>) -> String {
+    r.step.label.clone().unwrap_or_else(|| {
+        super::dsl::print_node(&WorkoutNode::Step(StepNode {
+            label: None,
+            ..r.step.clone()
+        }))
+    })
+}
+/// A block's `[start, end]` power, watts, or the error its block returns.
+type Power = Result<[f64; 2], CompileError>;
+/// Every block's `[start, end]` power with its pinned ends resolved, and its `pinned*` flags.
+/// A power that fails stays the error of its own block, so the first error in timeline order
+/// is the one returned, as without pins.
+fn pinned_powers(
+    raws: &[Raw<'_>],
+    ftp: f64,
+    athlete: &Athlete,
+    issues: &mut Vec<ValidationIssue>,
+) -> (Vec<Power>, Vec<[bool; 2]>) {
+    let mut powers: Vec<_> = raws
+        .iter()
+        .map(|r| target_watts(&r.step.target, ftp, r.off, athlete))
+        .collect();
+    let pinned = pin(raws, &mut powers, issues);
+    (powers, pinned)
+}
+/// Resolve the pinned ends of `raws` in place of the values [`target_watts`] drew for them and
+/// report each end that cannot be pinned (ADR-0008 §2.2–§2.3), once per node and kind.
+/// Returns the written `auto` ends of every block (`FlatBlock.pinned_from` / `pinned_to`).
+fn pin(
+    raws: &[Raw<'_>],
+    powers: &mut [Power],
+    issues: &mut Vec<ValidationIssue>,
+) -> Vec<[bool; 2]> {
+    let written: Vec<[bool; 2]> = raws.iter().map(|r| written_pins(&r.step.target)).collect();
+    let mut seen: Vec<(*const StepNode, ValidationKind)> = Vec::new();
+    let mut report = |r: &Raw<'_>, kind: ValidationKind, message: String| {
+        let key = (std::ptr::from_ref(r.step), kind);
+        if !seen.contains(&key) {
+            seen.push(key);
+            issue(issues, kind, Severity::Error, Some(&r.step.id), message);
+        }
+    };
+    // The neighbour `j` of an end of block `i` (`side` 0: start, 1: end), if it can be pinned.
+    let neighbour = |i: usize, j: Option<usize>, side: usize| -> Result<(), Unpinnable> {
+        let Some(j) = j.filter(|j| *j < raws.len()) else {
+            return Err(Unpinnable::Nothing);
+        };
+        // ADR-0010 §2.2's `PinAcrossRangedRep` refuses a pin across a ranged set's end here (#746).
+        match raws[j].step.target {
+            PowerTarget::Free => Err(Unpinnable::Free),
+            PowerTarget::Hr { .. } => Err(Unpinnable::Hr),
+            _ if written[j][1 - side] => Err(Unpinnable::Facing),
+            _ if powers[j].is_err() || powers[i].is_err() => Err(Unpinnable::Failed),
+            _ => Ok(()),
+        }
+    };
+    let mut ok = vec![[false, false]; raws.len()];
+    for (i, r) in raws.iter().enumerate() {
+        if let PowerTarget::AutoRamp {
+            from: Some(_),
+            to: Some(_),
+        } = r.step.target
+        {
+            report(
+                r,
+                ValidationKind::AutoRampNotPinned,
+                "Ramp has no 'auto' end".into(),
+            );
+        }
+        for side in 0..2 {
+            if !written[i][side] {
+                continue;
+            }
+            let j = if side == 0 {
+                i.checked_sub(1)
+            } else {
+                Some(i + 1)
+            };
+            let (kind, message) = match neighbour(i, j, side) {
+                Ok(()) => {
+                    ok[i][side] = true;
+                    continue;
+                }
+                Err(Unpinnable::Failed) => continue,
+                // The pair is reported once, by the ramp whose end is pinned.
+                Err(Unpinnable::Facing) if side == 0 => continue,
+                Err(Unpinnable::Facing) => {
+                    let next = &raws[i + 1];
+                    let message = if std::ptr::eq(next.step, r.step) {
+                        "This ramp is pinned to itself across the repeat: its 'auto' end meets its own 'auto' start in the next iteration — give one of them a number".to_owned()
+                    } else {
+                        format!(
+                            "This ramp's 'auto' end meets the 'auto' start of the next ramp ('{}') — give one of these ends a number",
+                            ramp_name(next)
+                        )
+                    };
+                    (ValidationKind::AutoRampFacing, message)
+                }
+                Err(Unpinnable::Nothing) if side == 0 => (
+                    ValidationKind::AutoRampNoNeighbour,
+                    "Ramp start 'auto' has no block before it — give the start a number, e.g. ramp 40%-auto".to_owned(),
+                ),
+                Err(Unpinnable::Nothing) => (
+                    ValidationKind::AutoRampNoNeighbour,
+                    "Ramp end 'auto' has no block after it — give the end a number, e.g. ramp auto-40%".to_owned(),
+                ),
+                Err(Unpinnable::Free) => (
+                    ValidationKind::AutoRampUnplannedNeighbour,
+                    "Ramp 'auto' cannot follow or lead into a free ride block: it has no planned power".to_owned(),
+                ),
+                Err(Unpinnable::Hr) => (
+                    ValidationKind::AutoRampUnplannedNeighbour,
+                    "Ramp 'auto' cannot follow or lead into a heart-rate block: its power is set during the ride".to_owned(),
+                ),
+            };
+            report(r, kind, message);
+        }
+    }
+    // A failed power stays an error at its own block; its value here is never used.
+    let mut values: Vec<[f64; 2]> = powers
+        .iter()
+        .map(|p| p.as_ref().map_or([f64::NAN; 2], |p| *p))
+        .collect();
+    repin(&mut values, &ok);
+    for (i, p) in powers.iter_mut().enumerate() {
+        let Ok(p) = p else { continue };
+        *p = values[i];
+        // An unpinnable end is drawn at the other end (§2.3); `target_watts` already did so
+        // for a ramp with a number end, and drew 50 % FTP for `auto-auto`, which follows a
+        // resolved other end.
+        match (written[i], ok[i]) {
+            ([true, true], [true, false]) => p[1] = p[0],
+            ([true, true], [false, true]) => p[0] = p[1],
+            _ => {}
+        }
+    }
+    written
 }
 /// Normalized power, watts, from a 1 Hz trace (30 s rolling fourth-power mean).
 /// Short traces use their arithmetic mean.
@@ -660,6 +902,7 @@ pub fn compile_workout(
         flat.visit(n, vec![i], vec![], Offset::default())?;
     }
     let phases = phases(&flat.raws, w.ftp)?;
+    let (powers, pinned) = pinned_powers(&flat.raws, w.ftp, &a, &mut flat.issues);
     let mut timeline = Timeline {
         ftp: w.ftp,
         athlete: &a,
@@ -670,8 +913,8 @@ pub fn compile_workout(
         issues: flat.issues,
     };
     let mut blocks = Vec::new();
-    for (r, p) in flat.raws.into_iter().zip(phases) {
-        blocks.push(timeline.block(r, p)?);
+    for (((r, p), power), pinned) in flat.raws.into_iter().zip(phases).zip(powers).zip(pinned) {
+        blocks.push(timeline.block(r, p, power?, pinned)?);
     }
     let (trace, owner) = power_trace(&blocks)?;
     let np = normalized_power(&trace)?;
