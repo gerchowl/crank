@@ -148,7 +148,8 @@ test("mvp selectors: variables, an auto ramp's block, Undo (#744)", async ({
     await one(page, sel.workoutOption("Threshold with variables"))
   ).click();
   await expect(page.locator(sel.libraryBlocks)).toHaveCount(8);
-  await expect(page.locator(sel.libraryBlocks).first()).toContainText(
+  await expect(page.locator(sel.libraryBlockWatts)).toHaveCount(8);
+  await expect(page.locator(sel.libraryBlockWatts).first()).toHaveText(
     "113 → 238 W (auto)",
   );
   await (await one(page, 'role=button[name="Edit"s]')).click();

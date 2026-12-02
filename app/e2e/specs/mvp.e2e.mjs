@@ -304,7 +304,7 @@ describe("MVP walk (#256 critical path, sim)", () => {
     // The embedded WebDriver (tauri-plugin-wdio-webdriver 1.5.0, platform/executor.rs) makes no OS key events: its
     // element send-keys on a contenteditable is `focus()` then `execCommand("insertText")` (the editing command WebKit
     // runs for a typed key, which CodeMirror reads back from the DOM), and its key actions dispatch a script keydown
-    // that edits only inputs. So the step is typed with element send-keys, where the focus leaves the cursor (the
+    // that edits only inputs. So the step is typed with element send-keys, where focusing the box leaves the cursor (the
     // start), and Cmd+Z is a key action: the editor's own keydown handler takes it. Real OS keys: #772.
     await $(sel.editorText).addValue(`${TYPED_STEP}\n`);
     await dslIs(`${TYPED_STEP}\n${WORKOUT_DSL}`, "the typed step");
@@ -313,9 +313,12 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await rows(3, "Cmd+Z after typing");
     await dslIs(WORKOUT_DSL, "Cmd+Z after typing");
     // #744, ADR-0008: a variable declared and used in two blocks, an auto ramp bridging the work and the cool-down,
-    // typed at the start (where Cmd+Z left the cursor); the real core reads it. Then the outline-built steps, now the
-    // last three rows, are deleted from the outline (Delete selects the next row).
+    // typed at the start (focus leaves the box for a row first: focusing it again puts the cursor at the start, while
+    // the undo above left it inside the text); the real core reads it. Then the outline-built steps, now the last
+    // three rows, are deleted from the outline (Delete selects the next row).
+    await $(sel.outlineRow("Warm-up · 1:00 · 50 %")).click();
     await $(sel.editorText).addValue(VARS_TYPED);
+    await dslIs(`${VARS_TYPED}${WORKOUT_DSL}`, "the variable typed in");
     await rows(7, "the workout with a variable typed in");
     await expect($(sel.varRow("$easy = 50 %"))).toBeDisplayed({ wait: UI_MS });
     await $(sel.outlineRow("Warm-up · 1:00 · 50 %")).click();
@@ -465,13 +468,9 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await expect($(sel.linkRetry)).toBeDisplayed();
     // #744, ADR-0008 §2.5: the library compiles the saved workout at the model's FTP; $easy is 50 % in both its
     // blocks, and the bridge's ends are pinned to the work before it and the cool-down after it, each said "(auto)".
-    // Each row is its index, phase, length and watts; the watts follow the length.
-    const watts = (await $$(sel.libraryBlocks).map((b) => b.getText())).map(
-      (t) =>
-        t
-          .replace(/\s+/g, " ")
-          .trim()
-          .split(/ \d+:\d\d /)[1],
+    // Each row's last cell is its watts, read as textContent: WebDriver's getText is empty for a row out of view.
+    const watts = await $$(sel.libraryBlockWatts).map((w) =>
+      w.getProperty("textContent"),
     );
     expect(watts).toEqual([
       `${PLAN_W[0]} W`,
@@ -540,10 +539,11 @@ describe("MVP walk (#256 critical path, sim)", () => {
   });
 
   it("4. in ERG the target is the plan's; the tiles and the chart update", async () => {
-    // #256: "ride it in ERG": TARGET is the plan's target for the block, in block 1 of 3.
+    // #256: "ride it in ERG": TARGET is the plan's target for the block, in block 1 of 4 (the warm-up, the work, the
+    // bridge, the cool-down).
     await expect($(sel.slot("plan"))).toHaveText(`Plan ${PLAN_W[0]} W`);
     await expect($(sel.slot("target"))).toHaveText(String(PLAN_W[0]));
-    await expect($(sel.slot("block"))).toHaveText(/· block 1 of 3$/);
+    await expect($(sel.slot("block"))).toHaveText(/· block 1 of 4$/);
 
     // #256: "live tiles": power, cadence and HR each show a number and change.
     const from = (await recorded()).length;
@@ -626,11 +626,11 @@ describe("MVP walk (#256 critical path, sim)", () => {
   it("6. Skip moves to the next block", async () => {
     // #256: "skip". The ride is still in its first block (well under its minute), so Skip moves to block 2, whose
     // plan target is 240 W (80 % of the FTP typed in), and the engine commands it.
-    await expect($(sel.slot("block"))).toHaveText(/· block 1 of 3$/);
+    await expect($(sel.slot("block"))).toHaveText(/· block 1 of 4$/);
     await $(sel.key("Skip block")).click();
     await textUntil(
       sel.slot("block"),
-      (t) => /· block 2 of 3$/.test(t),
+      (t) => /· block 2 of 4$/.test(t),
       "Skip did not move to block 2",
     );
     await expect($(sel.slot("plan"))).toHaveText(`Plan ${PLAN_W[1]} W`);

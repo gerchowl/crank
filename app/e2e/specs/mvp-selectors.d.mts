@@ -37,6 +37,7 @@ export function varButton(
 ): string;
 export const editorUndo: string;
 export const libraryBlocks: string;
+export const libraryBlockWatts: string;
 export function blockField(label: string): string;
 export const blockApply: string;
 export const readySheet: (state: string) => string;

@@ -101,6 +101,8 @@ export const varButton = (word, name) =>
 export const editorUndo = `//div[@class="editor-head"]//button[normalize-space(.)="Undo"]`;
 /** The library panel's block list (src/views/Workouts.tsx `Blocks`): one row per compiled block. */
 export const libraryBlocks = `//ol[@class="workouts-blocks"]/li`;
+/** Each library block row's watts, its last cell. */
+export const libraryBlockWatts = `${libraryBlocks}/span[last()]`;
 /** The outline's selected row. */
 export const outlineSelected = `//ul[@id="editor-outline"]/li[@role="option" and @aria-selected="true"]`;
 /** A box of the selected node's form, by its label ("Label", "Minutes", "Seconds", "Power", "Count", …). */
