@@ -200,6 +200,9 @@ pub(crate) fn summarize(rows: &[SecondRow], meta: &RideMeta) -> RideSummary {
                 actual_w: i.stats.avg_power_w,
             })
             .collect(),
+        avg_power_why: a.avg_power_w.reason(),
+        np_why: a.np_w.reason(),
+        avg_hr_why: a.hr_avg_bpm.reason(),
     }
 }
 
@@ -323,6 +326,34 @@ mod tests {
     }
 
     #[test]
+    fn the_sim_walks_short_ride_has_no_average_power_and_says_why() {
+        // The shape of the e2e MVP walk's ride (mvp.e2e.mjs, #256): 30 s recorded, 18 s riding,
+        // a 3 s pause, 9 s riding, the strap lost for the last 3 s. Every riding second has power,
+        // but 27 s is under a power metric's 60 s minimum (ADR-0009 §2.3.1.1), so average power
+        // and NP are missing with the reason, while HR (24 of 27 s, ≥ 60 %) and work are shown.
+        let mut rows = vec![row(Some(155.0), Some(75.0), Some(0)); 18];
+        rows.extend(vec![paused(None, None); 3]);
+        rows.extend(vec![row(Some(200.0), Some(94.0), Some(1)); 6]);
+        rows.extend(vec![row(Some(230.0), None, Some(1)); 3]);
+        let s = summarize(
+            &rows,
+            &meta(vec![block(0.0, 60.0, 150.0), block(60.0, 60.0, 240.0)]),
+        );
+        assert!((s.duration_s - 30.0).abs() < f64::EPSILON);
+        assert_eq!(s.avg_power_w, None);
+        assert_eq!(s.avg_power_why.as_deref(), Some("power for 0:27 of 0:27"));
+        assert_eq!(s.np_w, None);
+        assert_eq!(s.np_why.as_deref(), Some("power for 0:27 of 0:27"));
+        assert!(s.avg_hr_bpm.is_some() && s.avg_hr_why.is_none());
+        assert!((s.kj - 4.68).abs() < 1e-9);
+        // A minute of the same riding gives the number, and no reason.
+        let rows = vec![row(Some(155.0), Some(75.0), Some(0)); 60];
+        let s = summarize(&rows, &meta(vec![block(0.0, 60.0, 150.0)]));
+        assert!((s.avg_power_w.unwrap() - 155.0).abs() < 1e-9);
+        assert_eq!(s.avg_power_why, None);
+    }
+
+    #[test]
     fn a_skip_does_not_misplace_seconds() {
         // 10 s in block 0, a skip, then 20 s in block 1 of a 30 s + 30 s plan. The
         // workout position keeps counting through the skip, so only the engine's block index is right.
@@ -356,9 +387,18 @@ mod tests {
         let json = with_version(&s, SUMMARY_VERSION).unwrap();
         let v: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(v["v"], 2);
-        // A version-1 summary decodes to the same shape.
+        // A version-1 summary, which has no reasons, decodes to the same shape without them.
         let mut old = v.clone();
         old["v"] = 1.into();
+        for k in ["avgPowerWhy", "npWhy", "avgHrWhy"] {
+            old.as_object_mut().unwrap().remove(k);
+        }
+        let s = RideSummary {
+            avg_power_why: None,
+            np_why: None,
+            avg_hr_why: None,
+            ..s
+        };
         assert_eq!(serde_json::from_value::<RideSummary>(old).unwrap(), s);
     }
 

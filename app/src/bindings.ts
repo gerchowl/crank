@@ -1128,6 +1128,16 @@ export type RideSummary = {
 	kj: number | null,
 	/**  Planned vs actual per block. */
 	blocks: BlockSummary[],
+	/**
+	 *  Why average power is missing, in words ("power for 0:27 of 0:27"): a metric below its
+	 *  coverage is shown as missing with the reason (ADR-0009 decision 19, §2.3.1.1). `null` when
+	 *  it has a value, and in a version-1 summary.
+	 */
+	avgPowerWhy?: string | null,
+	/**  Why normalized power is missing; as for average power. */
+	npWhy?: string | null,
+	/**  Why average heart rate is missing; as for average power. */
+	avgHrWhy?: string | null,
 };
 
 /**  The loaded ride, or the last ended one (ADR-0001 §4.3.2). */

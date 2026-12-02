@@ -114,6 +114,14 @@ impl<T> Metric<T> {
             Self::Invalid { .. } => None,
         }
     }
+    /// Why it has no value, `None` when it has one.
+    #[must_use]
+    pub fn reason(&self) -> Option<String> {
+        match self {
+            Self::Ok { .. } => None,
+            Self::Invalid { reason } => Some(reason.clone()),
+        }
+    }
     /// The one constructor of a metric: a value or coverage that is not finite (a 0 / 0 on an
     /// all-zero ride) is invalid, never `Ok`, so a stored analysis always decodes (JSON has no
     /// NaN; ADR-0009 §2.2.7).

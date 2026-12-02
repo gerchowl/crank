@@ -44,5 +44,6 @@ export const confirmEnd: string;
 export const summary: string;
 export const outcome: string;
 export const stat: (term: string) => string;
+export const statWhy: (term: string) => string;
 export const historyRows: string;
 export const reviewButton: (workoutName: string) => string;

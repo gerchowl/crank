@@ -240,6 +240,15 @@ test("mvp selectors: the summary", async ({ page }) => {
   );
 });
 
+test("mvp selectors: a summary figure below its coverage", async ({ page }) => {
+  await open(page, "review-under-a-minute");
+  await expect(await one(page, sel.stat("Average power"))).toHaveText("—");
+  await expect(await one(page, sel.statWhy("Average power"))).toHaveText(
+    /^power for \d+:\d\d of \d+:\d\d$/,
+  );
+  await expect(page.locator(sel.statWhy("Average heart rate"))).toHaveCount(0);
+});
+
 test("mvp selectors: History's rides", async ({ page }) => {
   await open(page, "history");
   await expect(await one(page, sel.heading)).toHaveText("History");

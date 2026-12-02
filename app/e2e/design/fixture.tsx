@@ -349,6 +349,34 @@ const SHORT_RIDE: RideRecord = {
 };
 
 /**
+ * The e2e MVP walk's ride (#256): 30 s recorded, 27 s ridden, power on every one of them but under a power metric's
+ * 60 s minimum, so average power and NP are missing with the reason (ADR-0009 §2.3.1.1).
+ */
+const UNDER_A_MINUTE: RideRecord = {
+  id: "ride-under-a-minute",
+  startedAt: 1_761_200_000,
+  endedAt: 1_761_200_030,
+  outcome: "finished",
+  workoutId: "w-check",
+  workoutName: "My sensor check",
+  summary: {
+    durationS: 30,
+    avgPowerW: null,
+    npW: null,
+    avgHrBpm: 79.3,
+    kj: 4.5,
+    blocks: [
+      { index: 0, plannedS: 60, plannedW: 150, actualS: 17, actualW: 154 },
+      { index: 1, plannedS: 60, plannedW: 240, actualS: 10, actualW: 191 },
+      { index: 2, plannedS: 60, plannedW: 120, actualS: 0, actualW: null },
+    ],
+    avgPowerWhy: "power for 0:27 of 0:27",
+    npWhy: "power for 0:27 of 0:27",
+    avgHrWhy: null,
+  },
+};
+
+/**
  * The snapshot channel holding the ended ride `rideId` with `seconds` of its series, from fixed formulas (no
  * randomness): power at 4 Hz around a 6-minute pattern, heart rate and cadence at 2 Hz (ADR-0001 §4.3.3); the channel
  * backfills them, 256 points per series per frame. `ended` is how it ended.
@@ -820,6 +848,10 @@ const SETUPS: Record<ScenarioName, () => void> = {
     rodeIt("ride-short", 300);
     history("ride-short", { rides: [SHORT_RIDE, ...RIDES] })();
   },
+  // A stored ride under a minute: the power figures are "—" with why.
+  "review-under-a-minute": history("ride-under-a-minute", {
+    rides: [UNDER_A_MINUTE, ...RIDES],
+  }),
   "review-long": () => {
     rodeIt("ride-long", 10_800);
     history("ride-long", { rides: [LONG_RIDE, ...RIDES] })();

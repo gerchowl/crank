@@ -933,6 +933,17 @@ pub struct RideSummary {
     pub kj: f64,
     /// Planned vs actual per block.
     pub blocks: Vec<BlockSummary>,
+    /// Why average power is missing, in words ("power for 0:27 of 0:27"): a metric below its
+    /// coverage is shown as missing with the reason (ADR-0009 decision 19, §2.3.1.1). `null` when
+    /// it has a value, and in a version-1 summary.
+    #[serde(default)]
+    pub avg_power_why: Option<String>,
+    /// Why normalized power is missing; as for average power.
+    #[serde(default)]
+    pub np_why: Option<String>,
+    /// Why average heart rate is missing; as for average power.
+    #[serde(default)]
+    pub avg_hr_why: Option<String>,
 }
 
 /// A stored ride (`rides_list`, `ride_summary`).

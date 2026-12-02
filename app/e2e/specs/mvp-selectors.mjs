@@ -138,7 +138,10 @@ export const summary = `section[aria-label="Ride summary"]`;
 export const outcome = `${summary} .review-outcome`;
 /** A figure of the summary, by its term ("Duration", "Average power", …). */
 export const stat = (term) =>
-  `//dl[@class="review-stats"]/div[dt[normalize-space(.)=${lit(term)}]]/dd`;
+  `//dl[@class="review-stats"]/div[dt[normalize-space(.)=${lit(term)}]]/dd[1]`;
+/** Why a figure of the summary is missing, under its dash (History.tsx `Why`, ADR-0009 §2.3.1.1). */
+export const statWhy = (term) =>
+  `//dl[@class="review-stats"]/div[dt[normalize-space(.)=${lit(term)}]]/dd[@class="review-why"]`;
 /** The rows of the Rides table. */
 export const historyRows = `//div[@role="table" and @aria-label="Rides"]//div[@role="row" and contains(concat(" ", @class, " "), " history-row ")]`;
 /** A row's Review button: its accessible name tells the ride apart (name, start, outcome, duration). */

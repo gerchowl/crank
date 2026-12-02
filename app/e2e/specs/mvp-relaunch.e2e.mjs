@@ -42,7 +42,13 @@ describe("MVP walk, after a relaunch (#256 critical path, sim)", () => {
     await expect($(sel.heading)).toHaveText(rode.workout);
     await expect($(sel.outcome)).toHaveAttribute("data-outcome", "finished");
     await expect($(sel.stat("Duration"))).toHaveText(rode.duration);
-    await expect($(sel.stat("Average power"))).toHaveText(/^\d+ W$/);
+    // Average power as the first process showed it: a number, or "—" with why (ADR-0009 §2.3.1.1, mvp.e2e.mjs step 8).
+    await expect($(sel.stat("Average power"))).toHaveText(rode.power.value);
+    if (rode.power.why === null) {
+      await expect($(sel.statWhy("Average power"))).not.toExist();
+    } else {
+      await expect($(sel.statWhy("Average power"))).toHaveText(rode.power.why);
+    }
     await expect($(sel.stat("Average heart rate"))).toHaveText(/^\d+ bpm$/);
 
     // #110: the workout step 0 wrote and saved is still in the library, beside the built-in it copied.

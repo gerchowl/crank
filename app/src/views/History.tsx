@@ -36,6 +36,14 @@ const fixed = (n: number, digits: number) => {
 const number = (n: number | null, unit: string, digits = 0) =>
   n === null || !Number.isFinite(n) ? "—" : `${fixed(n, digits)} ${unit}`;
 /**
+ * Why a figure is missing, under its dash: a metric below its coverage is shown as missing with the reason
+ * (ADR-0009 decision 19, §2.3.1.1), e.g. "power for 0:27 of 0:27" for a ride under a power metric's 60 s minimum.
+ * Nothing when the figure has a value, or the summary has no reason (a version-1 summary).
+ */
+function Why({ value, why }: { value: number | null; why?: string | null }) {
+  return value === null && why ? <dd className="review-why">{why}</dd> : null;
+}
+/**
  * Work, one decimal while the value rounded to one decimal is below 10 kJ so a short ride is not rounded to 0 or 1,
  * whole kJ from there: the format follows the rounded value, so 9.95 reads "10 kJ", never "10.0 kJ".
  */
@@ -154,14 +162,17 @@ function SummaryBody({ ride }: { ride: RideRecord }) {
               <div>
                 <dt>Average power</dt>
                 <dd className="num">{number(s.avgPowerW, "W")}</dd>
+                <Why value={s.avgPowerW} why={s.avgPowerWhy} />
               </div>
               <div>
                 <dt>Normalized power</dt>
                 <dd className="num">{number(s.npW, "W")}</dd>
+                <Why value={s.npW} why={s.npWhy} />
               </div>
               <div>
                 <dt>Average heart rate</dt>
                 <dd className="num">{number(s.avgHrBpm, "bpm")}</dd>
+                <Why value={s.avgHrBpm} why={s.avgHrWhy} />
               </div>
             </dl>
           )}
