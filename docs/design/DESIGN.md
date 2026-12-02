@@ -440,7 +440,8 @@ flight; Ride this: disabled with the reason
 under it for an error-severity issue; while its load is in flight it reads "Loading ride…", and with nothing picked the
 panel says "Loading ride…" while a load started elsewhere runs), then the compiled summary (Duration, a
 range for open-ended steps; TSS; IF; the issues, each with ⚠ and its word; time in zone, one bar per zone) and every
-block (phase, length, watts). Ride this sits above the summary, so a long block list never pushes it down. A refused load is a notice with ⚠ under Ride this, or at the top naming the workout (#333); "no workouts yet" says
+block (phase, length, watts, one rule for every block, in whole watts: a steady block "225 W", a ramp "110 → 175 W",
+and an end pinned to its neighbour, ADR-0008 §2.5, with "(auto)" after it: "113 → 238 W (auto)"). Ride this sits above the summary, so a long block list never pushes it down. A refused load is a notice with ⚠ under Ride this, or at the top naming the workout (#333); "no workouts yet" says
 where workouts come from. **New workout** (32 px default, beside the page title, disabled while a load is in flight)
 opens the editor on an empty workout (`workout_new`: "New workout", the reference FTP, no steps); starting from a template
 is Duplicate & edit. The list is the built-ins in their order, then the rider's workouts in the order first saved.
@@ -516,6 +517,44 @@ focus stays there. Cmd/Ctrl+Z in a box is the editor's undo of the whole workout
 values typed and not yet applied are dropped, and the form shows the restored node's values. The form follows an outline as long as its workout, so it may sit below the window, where the
 page scrolls and Tab reaches it (the toolbar stays in the window). A built-in is never edited: Edit is offered only for the rider's own workouts, and Duplicate & edit
 makes the copy the outline edits. Reordering by drag and drop is not offered.
+
+**Variables and auto ramps (ADR-0008 §2.5, §2.12, #744; `editor/labels.ts`, `editor/model.ts`).** A workout's
+declarations are the outline's first rows, under a **Variables** heading: one single-select listbox like the outline
+(selection follows focus, ↑ / ↓ / Home / End; a row as tall as its words), each row "$thr = 95 %", and an expression
+with its value too: "$rest = $on / 2 · 2:00". The values are the core's (`compile_workout`'s `vars`: each
+declaration's value to three decimals and its printed expression); the app never evaluates an expression, and while the
+core has given no value for the tree shown (its compile is pending or refused) a row shows none ("$rest = …", a block
+row "$thr" without its value), never 0 and never the value of the tree before; a value too large for any literal,
+which an unused declaration may hold (ADR-0008 §2.8), shows as "—". A block row shows
+a variable by its name with its value: "On · $on (4:00) · $thr (95 %)"; a repeat "$sets (3) ×". An auto ramp's row
+reads its target as written: "Warm-up · 8:00 · ramp auto → 75 %" (a pinned end can differ per occurrence, so no value
+is shown for it); the profile draws it resolved, with no mark, and the library's block list says "(auto)" (above).
+Picking a variable opens its form under the list ("Variable $thr"): **Value** (its expression as the core prints it,
+described by its type: % FTP, W, duration, number), **Apply** (Enter in the box is the same), **Inline** and
+**Delete** (32 px default, each named with the variable, "Delete $on", since the toolbar and the step's form have their
+own). **Apply** edits the variable everywhere: the core prints the workout, the declaration's line is written with the
+new value and the core reads that text back; read, it is committed as **one undo step** and every use follows; not read
+(a slip such as "90 %" written the way the row shows it, or a type change that breaks a use, "'$thr' is a duration
+(4m); a power target is expected here…") it is refused under the form's buttons with the core's message and "Nothing
+was changed.", what was typed left in the box to correct: the text, the outline and the history stay as they were, so a
+slip in the form never becomes a draft error that holds the outline, and never a half-applied tree. **Delete** of a variable
+something uses is refused with its uses ("$on is used by 2 blocks and 1 declaration ($rest). Nothing was changed."); an
+unused one is deleted as one undo step. **Inline** has the core replace each use (a block's by the literal its use
+resolves to there, a declaration's by the expression), deletes the variable and commits as one undo step. Each is
+refused, as an outline edit is, while the text does not parse or has not been read, or when the workout or the text
+changed meanwhile. **A bound box in the step's form** shows the name (`$thr`), a ramp's pinned end `auto`, and a note
+under the form says the value and that a number there changes this step only ("$thr is 95 %: a number in its place
+changes this step only; edit $thr under Variables to change every use."); only a box that can hold a variable gets
+the note (a label that starts with "$" is words). A bound duration shows the name in Minutes and Seconds empty; a
+number in either unbinds it, the name left in Minutes then counting as empty (Seconds 30 alone is 0:30). A number written over it writes a literal into
+that block alone and unbinds it, never the declaration, and Apply then says "This step no longer uses $thr." where a
+refusal would be said. A ramp's ends take a number or `auto` ("Ramp to: enter a number or auto"); a ramp with an
+`auto` end is an auto ramp and one with two numbers a plain one, so the form never builds a tree the text could not
+write. Duplicate and Add step keep references; deleting a block keeps the declarations. **An AI rewrite** (#112) on a
+selection is read by the core with the workout's declarations before it (`editor/model.ts` `proposal`): a reference to a
+declared variable of the right type is kept, an undeclared or wrongly typed one makes the proposal invalid and it is
+not offered, and a proposal that adds, removes or changes a declaration is refused; its diff shows the reference as
+written and its change summary the value ("$thr (95 %)").
 
 **Saving (#110).** The saving row holds **Name** (a text box, at most 120 characters), **Save** (32 px primary),
 **Save as new** (once the workout has been saved) and **Ride this**. Save stores the workout in the library

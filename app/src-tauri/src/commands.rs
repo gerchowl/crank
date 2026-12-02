@@ -4,9 +4,9 @@
 use crate::logging::Logging;
 use crank_core::{
     ApiError, AthleteModel, CompiledView, Core, CoreInfo, DeviceLinkInfo, DeviceRole, DslParse,
-    FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView, RidePlan,
-    RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink, VarDecl,
-    Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
+    DslTree, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView,
+    RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink,
+    VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
 };
 use crank_engine::{MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts};
 use tauri::{State, ipc::Channel};
@@ -244,6 +244,22 @@ pub async fn print_dsl(
     nodes: Vec<WorkoutNode>,
 ) -> Result<String, ApiError> {
     core.print_dsl(vars, nodes).await
+}
+
+/// The editor's Inline: the tree and declarations with one variable inlined.
+///
+/// # Errors
+/// As [`Core::inline_var`].
+#[tauri::command]
+#[specta::specta]
+pub async fn inline_var(
+    core: State<'_, Core>,
+    vars: Vec<VarDecl>,
+    nodes: Vec<WorkoutNode>,
+    name: String,
+    ftp: f64,
+) -> Result<DslTree, ApiError> {
+    core.inline_var(vars, nodes, name, ftp).await
 }
 
 /// Compile a workout draft to its timeline and summary.

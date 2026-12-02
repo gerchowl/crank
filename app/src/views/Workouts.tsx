@@ -27,7 +27,8 @@ import {
 import { api } from "../api";
 import { WorkoutEditor, type EditorStart } from "../editor/WorkoutEditor";
 import { Dialog } from "../shell/Dialog";
-import { PHASE_NAME, watts } from "../ride/Timeline";
+import { PHASE_NAME } from "../ride/Timeline";
+import { blockWatts } from "../editor/labels";
 import { LinkChips } from "../links/chips";
 import { useCommand } from "../stream";
 import { useUi } from "../stream/uiHooks";
@@ -157,7 +158,7 @@ export function Profile({
   );
 }
 
-/** Every compiled block in order: its phase, its length and its watts. */
+/** Every compiled block in order: its phase, its length and its watts ("(auto)" after a pinned end, ADR-0008 §2.5). */
 function Blocks({ blocks }: { blocks: readonly WorkoutBlock[] }) {
   if (blocks.length === 0) return null;
   return (
@@ -173,7 +174,7 @@ function Blocks({ blocks }: { blocks: readonly WorkoutBlock[] }) {
                 ? `${formatDuration(b.durRangeS[0])}–${formatDuration(b.durRangeS[1])}`
                 : formatDuration(b.durS)}
             </span>
-            <span className="num">{watts(b) || "—"}</span>
+            <span className="num">{blockWatts(b) || "—"}</span>
           </li>
         ))}
       </ol>

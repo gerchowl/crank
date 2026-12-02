@@ -5,6 +5,8 @@
 // redo span all three views, by button or Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z while focus is inside the editor (§5.9's one
 // exception). Save stores the workout in the library (`workout_save`), Save as new stores a second one; Ride this rides
 // the stored workout by its id (#643: no draft riding), so unsaved changes are asked about first, as leaving is.
+// Variables (ADR-0008 §2.12) are the outline's first rows; editing one, Inline and Delete are structural edits through
+// the core, and the values shown beside the names are the core's (`CompiledView.vars`).
 import { ArrowLeft, CopyPlus, Play, Redo2, Save, Undo2 } from "lucide-react";
 import {
   useCallback,
@@ -12,15 +14,13 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type ReactNode,
 } from "react";
 import { api } from "../api";
 import {
   commands,
   type ApiError,
   type CompiledView,
-  type Num,
-  type PowerTarget,
-  type StepEnd,
   type VarDecl,
   type WorkoutNode,
 } from "../bindings";
@@ -28,7 +28,7 @@ import { TextView } from "./TextView";
 import { setLeaveGuard } from "../router";
 import { Dialog } from "../shell/Dialog";
 import { windowClose } from "./windowClose";
-import { ErrorLine, Profile, Summary, formatDuration } from "../views/Workouts";
+import { ErrorLine, Profile, Summary } from "../views/Workouts";
 import {
   applied,
   canRedo,
@@ -39,15 +39,21 @@ import {
   pathOf,
   parsed,
   redo,
+  rewritten,
   select,
   typed,
   undo,
+  unbound,
+  withDeclaration,
+  deleteRefusal,
   type EditorState,
   type Saved,
 } from "./model";
+import { NO_VALUES, declText, describe, values, type Values } from "./labels";
 import {
   BlockForm,
   OutlineToolbar,
+  VarForm,
   outlineActions,
   withNode,
   type OutlineChange,
@@ -58,52 +64,6 @@ const icon = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
 /** The clock keystrokes are timed by for undo groups (model.ts `GROUP_MS`); tests set it to step past or within one. */
 export const typingClock = { now: () => performance.now() };
-// A field bound to a variable reads as written (`$thr`, ADR-0008 §2.12); its value beside the name is #744.
-const num = (n: Num | null) =>
-  n === null ? "—" : typeof n === "object" ? `$${n.var}` : String(n);
-const duration = (n: Num) =>
-  typeof n === "object" && n !== null ? `$${n.var}` : formatDuration(n);
-
-function endText(e: StepEnd): string {
-  switch (e.kind) {
-    case "time":
-      return duration(e.s);
-    case "kj":
-      return `${num(e.kj)} kJ`;
-    case "lap":
-      return "lap";
-    case "hr_recovery":
-      return `HR < ${num(e.targetBpm)} bpm, ${duration(e.minS)}–${duration(e.maxS)}`;
-  }
-}
-function targetText(t: PowerTarget): string {
-  switch (t.kind) {
-    case "pct_ftp":
-      return `${num(t.value)} %`;
-    case "watts":
-      return `${num(t.value)} W`;
-    case "range":
-      return `${num(t.lo)}–${num(t.hi)} %`;
-    case "ramp":
-      return `ramp ${num(t.from)}–${num(t.to)} %`;
-    case "auto_ramp":
-      // ADR-0008 §2.5: the target as written; a pinned end can differ per occurrence. The outline's own wording is #744.
-      return `ramp ${t.from === null ? "auto" : `${num(t.from)} %`} → ${t.to === null ? "auto" : `${num(t.to)} %`}`;
-    case "hr":
-      return `${num(t.bpm)} bpm`;
-    case "free":
-      return "free";
-  }
-}
-/** One outline row's words: a step's label, length and target; a repeat's count and label. */
-export function describe(n: WorkoutNode): string {
-  if (n.type === "repeat")
-    return [`${num(n.count)} ×`, n.label].filter(Boolean).join(" ");
-  return [n.label, endText(n.end), targetText(n.target)]
-    .filter(Boolean)
-    .join(" · ");
-}
-
 /**
  * The outline: the tree as one single-select listbox (WAI-ARIA APG, selection follows focus, as the library), a row
  * per node indented by its depth; a row is as tall as its words need, so a long label wraps and is never cut.
@@ -111,10 +71,12 @@ export function describe(n: WorkoutNode): string {
 function Outline({
   nodes,
   selection,
+  vals,
   onSelect,
 }: {
   nodes: readonly WorkoutNode[];
   selection: string | null;
+  vals: Values;
   onSelect: (id: string) => void;
 }) {
   const rows = flatten(nodes);
@@ -170,7 +132,7 @@ function Outline({
           }}
         >
           {depth > 0 && <span className="sr-only">in the repeat above, </span>}
-          {describe(node)}
+          {describe(node, vals)}
         </li>
       ))}
     </ul>
@@ -187,6 +149,91 @@ function Refused({ why }: { why: string }) {
     >
       <span data-state-label>⚠</span> {why}. Nothing was changed.
     </p>
+  );
+}
+
+/** An outline edit's result worth saying (ADR-0008 §2.12: "This step no longer uses $thr."). */
+function Done({ what }: { what: string }) {
+  return (
+    <p id="editor-outline-done" className="workouts-hint">
+      {what}
+    </p>
+  );
+}
+
+/**
+ * The Variables rows (ADR-0008 §2.12), the outline's first rows: one per declaration ("$thr = 95 %"), as one
+ * single-select listbox like the outline (selection follows focus, ↑ / ↓ / Home / End); the picked variable's form
+ * sits under the list. A row is as tall as its words need, so a long expression wraps and is never cut.
+ */
+function Variables({
+  vars,
+  vals,
+  open,
+  onOpen,
+  children,
+}: {
+  vars: readonly VarDecl[];
+  vals: Values;
+  open: string | null;
+  onOpen: (name: string) => void;
+  children: ReactNode;
+}) {
+  const refs = useRef(new Map<string, HTMLLIElement>());
+  const names = vars.map((d) => d.name);
+  const stop = open !== null && names.includes(open) ? open : names[0];
+  const onKey = (e: KeyboardEvent<HTMLUListElement>) => {
+    const at = names.indexOf(stop ?? "");
+    const to =
+      e.key === "ArrowDown"
+        ? Math.min(at + 1, names.length - 1)
+        : e.key === "ArrowUp"
+          ? Math.max(at - 1, 0)
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? names.length - 1
+              : null;
+    const name = to === null ? undefined : names[to];
+    if (name === undefined) return;
+    e.preventDefault();
+    refs.current.get(name)?.focus();
+    onOpen(name);
+  };
+  return (
+    <section className="editor-vars" aria-labelledby="editor-vars-h">
+      <h3 id="editor-vars-h">Variables</h3>
+      <ul
+        role="listbox"
+        aria-labelledby="editor-vars-h"
+        className="editor-outline"
+        onKeyDown={onKey}
+      >
+        {vars.map((d) => (
+          <li
+            key={d.name}
+            ref={(el) => {
+              if (el) refs.current.set(d.name, el);
+              else refs.current.delete(d.name);
+            }}
+            role="option"
+            aria-selected={open === d.name}
+            tabIndex={stop === d.name ? 0 : -1}
+            onClick={() => onOpen(d.name)}
+            onFocus={() => open !== d.name && onOpen(d.name)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                onOpen(d.name);
+              }
+            }}
+          >
+            {declText(d, vals)}
+          </li>
+        ))}
+      </ul>
+      {children}
+    </section>
   );
 }
 
@@ -255,6 +302,9 @@ interface Stored {
   saved: Saved;
 }
 
+/** Where an outline edit's refusal or result is said: under the toolbar, a block's form or a variable's form. */
+type At = "toolbar" | "form" | "var";
+
 /** An open question about unsaved changes: before leaving the editor (`then` is the rail's way out) or riding. */
 type Ask = { why: "leave"; then?: () => void } | { why: "ride" };
 
@@ -295,6 +345,17 @@ export function WorkoutEditor({
     saved: opened.saved,
   });
   const [compiled, setCompiled] = useState<CompiledView | null>(start.compiled);
+  // The core's value of each variable, with the saved tree it was compiled from: shown only for that tree, so while a
+  // compile is pending or refused the rows show none ("$rest = …"), never a stale value (DESIGN §5.7).
+  const [valsFor, setValsFor] = useState<{
+    saved: Saved | null;
+    vals: Values;
+  }>(() => ({
+    saved: start.compiled ? opened.saved : null,
+    vals: values(start.compiled?.vars),
+  }));
+  // The variable whose form is open (ADR-0008 §2.12).
+  const [openVar, setOpenVar] = useState<string | null>(null);
   // A command that failed: the compile of the saved tree, the last parse, the last save. Each clears on its own next
   // success.
   const [compileFailure, setCompileFailure] = useState<ApiError | null>(null);
@@ -309,7 +370,12 @@ export function WorkoutEditor({
   const [outlineRefusal, setOutlineRefusal] = useState<{
     why: string;
     /** Where it is said: under the toolbar, or under the form's Apply (beside the edit that was refused). */
-    at: "toolbar" | "form";
+    at: At;
+  } | null>(null);
+  // What the last committed outline edit says (an unbind), where it is said; cleared by the next edit or selection.
+  const [outlineDone, setOutlineDone] = useState<{
+    what: string;
+    at: At;
   } | null>(null);
   // Set by a toolbar action or an undo/redo from the outline: once the state has changed, focus goes to the selected
   // row, or (nothing selected, e.g. the only node deleted) to the toolbar's first enabled button, Add step, so focus is
@@ -338,6 +404,7 @@ export function WorkoutEditor({
   // is no longer saved is dropped. A copy's first tree is the library's, already compiled; a new workout's is not.
   const saved = s.saved;
   const meta = s.workout;
+  const vals = valsFor.saved === saved ? valsFor.vals : NO_VALUES;
   const compiledFor = useRef<Saved | null>(start.compiled ? saved : null);
   useEffect(() => {
     if (compiledFor.current === saved) return;
@@ -353,8 +420,12 @@ export function WorkoutEditor({
       compiledFor.current = saved;
       if (r.status === "ok") {
         setCompiled(r.data);
+        setValsFor({ saved, vals: values(r.data.vars) });
         setCompileFailure(null);
-      } else setCompileFailure(r.error);
+      } else {
+        setValsFor({ saved, vals: NO_VALUES });
+        setCompileFailure(r.error);
+      }
     });
     return () => {
       current = false;
@@ -389,15 +460,20 @@ export function WorkoutEditor({
    * is refused, so no typed key is lost.
    */
   const outlineEdit = async (
-    { nodes, select: to }: OutlineChange,
-    at: "toolbar" | "form",
+    { nodes, vars: newVars, select: to, done }: OutlineChange,
+    at: At,
   ) => {
     if (checking.current || outlineBlocked) return;
-    const refuse = (why: string) => setOutlineRefusal({ why, at });
+    const refuse = (why: string) => {
+      setOutlineDone(null);
+      setOutlineRefusal({ why, at });
+    };
     checking.current = true;
     const base = latest.current.saved;
     try {
-      const printed = await api(commands.printDsl([...base.vars], nodes));
+      const printed = await api(
+        commands.printDsl([...(newVars ?? base.vars)], nodes),
+      );
       if (printed.status !== "ok") return refuse(printed.error.message);
       const back = await api(commands.parseDsl(printed.data, s.workout.ftp));
       if (back.status !== "ok") return refuse(back.error.message);
@@ -411,6 +487,7 @@ export function WorkoutEditor({
       const path = to === null ? null : pathOf(nodes, to);
       const pick = path === null ? null : (nodeAt(read, path)?.id ?? null);
       setOutlineRefusal(null);
+      setOutlineDone(done ? { what: done, at } : null);
       // A toolbar action moves focus to the edited row; the form keeps it, as it edits in place. The flag is set only
       // with the commit itself, so a state that did not change never leaves it set for a later keystroke.
       setS((st) => {
@@ -421,6 +498,84 @@ export function WorkoutEditor({
     } finally {
       checking.current = false;
     }
+  };
+
+  /**
+   * Edit a variable (ADR-0008 §2.12): the core prints the workout, the declaration's line is written with the new
+   * expression, and the core reads that text back. Read, it is committed as one undo step and every use follows; not
+   * read (a slip such as "90 %", or a type change that breaks a use), it is refused in the form with the core's message
+   * and nothing changes: the text and the outline stay as they were (DESIGN §5.7). Refused as an outline edit is when
+   * the workout or the text changed meanwhile.
+   */
+  const editVar = async (index: number, name: string, expr: string) => {
+    if (checking.current || outlineBlocked) return;
+    const refuse = (why: string) => {
+      setOutlineDone(null);
+      setOutlineRefusal({ why, at: "var" });
+    };
+    if (expr.trim() === "") return refuse("Value: enter a value");
+    checking.current = true;
+    const base = latest.current.saved;
+    try {
+      const printed = await api(
+        commands.printDsl([...base.vars], [...base.nodes]),
+      );
+      if (printed.status !== "ok") return refuse(printed.error.message);
+      const text = withDeclaration(printed.data, index, name, expr.trim());
+      const back = await api(commands.parseDsl(text, s.workout.ftp));
+      if (back.status !== "ok") return refuse(back.error.message);
+      if (back.data.outcome === "invalid")
+        return refuse(back.data.problem.message);
+      if (latest.current.saved !== base)
+        return refuse("The workout changed while this edit was checked.");
+      if (latest.current.draft !== base.text)
+        return refuse("The text was edited while this edit was checked.");
+      const read = back.data;
+      setOutlineRefusal(null);
+      setOutlineDone(null);
+      setS((st) =>
+        st.saved !== base || st.draft !== base.text
+          ? st
+          : rewritten(st, text, read),
+      );
+    } finally {
+      checking.current = false;
+    }
+  };
+  /** Inline a variable (ADR-0008 §2.12): the core replaces each use, then the result commits as an outline edit. */
+  const inlineVar = async (name: string) => {
+    if (checking.current || outlineBlocked) return;
+    const base = latest.current.saved;
+    const r = await api(
+      commands.inlineVar([...base.vars], [...base.nodes], name, s.workout.ftp),
+    );
+    if (r.status !== "ok")
+      return setOutlineRefusal({ why: r.error.message, at: "var" });
+    if (latest.current.saved !== base)
+      return setOutlineRefusal({
+        why: "The workout changed while this edit was checked.",
+        at: "var",
+      });
+    await outlineEdit(
+      { nodes: r.data.nodes, vars: r.data.vars, select: s.selection },
+      "var",
+    );
+  };
+  /** Delete a variable: refused with its uses while anything uses it (ADR-0008 §2.12), else an outline edit. */
+  const deleteVar = (name: string) => {
+    const used = deleteRefusal(saved, name);
+    if (used) {
+      setOutlineDone(null);
+      return setOutlineRefusal({ why: used, at: "var" });
+    }
+    void outlineEdit(
+      {
+        nodes: [...saved.nodes],
+        vars: saved.vars.filter((d) => d.name !== name),
+        select: s.selection,
+      },
+      "var",
+    );
   };
 
   // Unsaved: the name, the tree or a text typed past it differs from the library's version (undoing back to it is
@@ -695,6 +850,38 @@ export function WorkoutEditor({
               <Refused why={outlineRefusal.why} />
             )}
           </div>
+          {saved.vars.length > 0 && (
+            <Variables
+              vars={saved.vars}
+              vals={vals}
+              open={openVar}
+              onOpen={(name) => {
+                setOutlineRefusal(null);
+                setOutlineDone(null);
+                setOpenVar(name);
+              }}
+            >
+              {saved.vars.map(
+                (d, i) =>
+                  d.name === openVar && (
+                    <VarForm
+                      key={`${d.name}:${vals.get(d.name)?.expr ?? ""}`}
+                      decl={d}
+                      view={vals.get(d.name) ?? null}
+                      blocked={outlineBlocked}
+                      onApply={(expr) => void editVar(i, d.name, expr)}
+                      onInline={() => void inlineVar(d.name)}
+                      onDelete={() => deleteVar(d.name)}
+                      refusal={
+                        outlineRefusal?.at === "var" ? (
+                          <Refused why={outlineRefusal.why} />
+                        ) : null
+                      }
+                    />
+                  ),
+              )}
+            </Variables>
+          )}
           {saved.nodes.length === 0 ? (
             <p className="workouts-hint">
               No steps yet: add one, or write one in Text.
@@ -703,8 +890,10 @@ export function WorkoutEditor({
             <Outline
               nodes={saved.nodes}
               selection={s.selection}
+              vals={vals}
               onSelect={(id) => {
                 setOutlineRefusal(null);
+                setOutlineDone(null);
                 setS((st) => select(st, id));
               }}
             />
@@ -715,17 +904,28 @@ export function WorkoutEditor({
               key={pathOf(saved.nodes, picked.id)?.join(".")}
               node={picked}
               version={saved}
+              vals={vals}
               blocked={outlineBlocked}
-              onApply={(next) =>
+              onApply={(next) => {
+                const gone = unbound(picked, next);
                 void outlineEdit(
-                  { nodes: withNode(saved.nodes, next), select: next.id },
+                  {
+                    nodes: withNode(saved.nodes, next),
+                    select: next.id,
+                    done:
+                      gone.length > 0
+                        ? `This ${picked.type === "repeat" ? "repeat" : "step"} no longer uses ${gone.map((n) => `$${n}`).join(" and ")}.`
+                        : undefined,
+                  },
                   "form",
-                )
-              }
+                );
+              }}
               onRefuse={(why) => setOutlineRefusal({ why, at: "form" })}
               refusal={
                 outlineRefusal?.at === "form" ? (
                   <Refused why={outlineRefusal.why} />
+                ) : outlineDone?.at === "form" ? (
+                  <Done what={outlineDone.what} />
                 ) : null
               }
             />

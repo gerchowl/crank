@@ -753,9 +753,9 @@ test("the picked workout shows its profile and every block with its length and w
     screen.getByRole("region", { name: "Blocks" }),
   ).getAllByRole("listitem");
   expect(rows.map((r) => r.textContent)).toEqual([
-    "1Warm-up10:00110–175 W",
+    "1Warm-up10:00110 → 175 W",
     "2Work12:00225 W",
-    "3Cool-down5:00140–100 W",
+    "3Cool-down5:00140 → 100 W",
   ]);
 });
 

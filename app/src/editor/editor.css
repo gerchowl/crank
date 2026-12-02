@@ -95,7 +95,8 @@
   padding-top: var(--space-3);
   border-top: 1px solid var(--line);
 }
-.editor-block h3 {
+.editor-block h3,
+.editor-block h4 {
   margin: 0;
   font-size: var(--text-s);
   font-weight: 600;
@@ -242,4 +243,16 @@
 }
 .editor-name input[aria-invalid="true"] {
   border-color: var(--status-critical);
+}
+
+/* Variables (ADR-0008 §2.12, #744): the outline's first rows, under their own heading, in the outline's row style (a
+   listbox, a row as tall as its words); the picked variable's form under them, past a rule as the step's form. */
+.editor-vars {
+  display: grid;
+  gap: var(--space-2);
+}
+.editor-vars h3 {
+  margin: 0;
+  font-size: var(--text-s);
+  font-weight: 600;
 }

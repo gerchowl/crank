@@ -258,6 +258,33 @@ const LONG = (() => {
     issues: [WARNING],
   });
 })();
+/**
+ * ADR-0008 (#744): a workout with variables and an auto ramp beside the built-ins, its tree, text and compiled view the
+ * core's `vars-editor` draft (editorFixture.ts).
+ */
+const VARS = (() => {
+  const d = DRAFTS["vars-editor"]!;
+  if (!("compiled" in d)) throw new Error("fixture: vars-editor compiles");
+  return {
+    summaries: [
+      ...SUMMARIES,
+      {
+        id: "w-vars",
+        name: "Threshold with variables",
+        totalS: d.compiled.totalS,
+        tss: d.compiled.tss,
+        ftp: 250,
+        builtin: false,
+      },
+    ],
+    compiled: {
+      "w-ss": SWEET_SPOT,
+      "w-easy": compiled({ tss: 20 }),
+      "w-vars": d.compiled,
+    },
+    trees: { "w-vars": "vars-editor" },
+  } satisfies Partial<WorkoutsBackend>;
+})();
 const workouts =
   (over: Partial<WorkoutsBackend> = {}) =>
   () => {
@@ -682,6 +709,9 @@ const SETUPS: Record<ScenarioName, () => void> = {
   "workouts-delete-confirm": workouts(),
   // The new workout's empty tree is the core's `empty` draft (editorFixture.ts): compiled, with its error.
   "workouts-editor-new": workouts(),
+  "workouts-vars": workouts(VARS),
+  "workouts-editor-vars": workouts(VARS),
+  "workouts-editor-vars-refused": workouts(VARS),
   "devices-empty": devices({}),
   // The scan never answers: the button stays "Scanning…".
   "devices-scanning": devices({ gate: new Promise<void>(() => {}) }),

@@ -1,7 +1,8 @@
 # ADR-0008: Workout DSL: auto ramps pinned to neighbouring blocks, and variables
 
 - **Status:** Accepted (owner, 2026-11-22: all 11 decisions below approved as written); variables implemented (#742),
-  auto ramps in the compiler (#743); the editor (#744) and `repeat_once` re-pinning (#745) not yet
+  auto ramps in the compiler (#743), the editor (#744; the AI rewrite's check is in the editor model, its UI is #112);
+  `repeat_once` re-pinning (#745) not yet
 - **Date:** 2026-11-22
 - **Issue:** #694
 - **Related:** `docs/DSL.md` (the production grammar, #68), the compiler (#69, `crates/crank-domain/src/workout/compile.rs`),
@@ -337,6 +338,13 @@ did not come from text:
 - a repeat count must be a whole number ≥ 1, today's `InvalidRepeatCount` rule for a literal count (`$n = 7 / 2` used
   as a count is an error);
 - a progression may be negative (it is today: `[-10w]`).
+
+A declaration itself is not range-checked: its expression must evaluate (checked arithmetic, above), and its value is
+checked only where a block uses it, so an unused `$big = 100000000000000000000000000000000000w` parses and is saved.
+Showing such a value never refuses the workout (#787): the editor's view of a declaration (`compile_workout`'s `vars`)
+carries no value for one that no literal can write (rounding it to three decimals exceeds the exact numeric range), and
+the outline shows "—" there; opening, compiling and loading the workout are unaffected. Rejected: range-checking every
+declaration at parse, which would make a workout already saved unopenable and refuse a value nothing uses.
 
 The compiler's existing `.max(0.)` in `target_watts` still applies to targets that a **negative progression** drives
 below zero; that is today's behaviour (reference parity), not something variables add, and it is tracked in #696.

@@ -188,8 +188,8 @@ the PR, and the reviewer looks at each changed image (the check's failure prints
 `e2e-out/design` holds the expected/actual/diff images of a local Linux run). The PNGs are about 3.2 MB for 16 fixtures
 × 4 projects. Screenshots of the real app will go to `docs/design/screens/` as ADR-0001 §8 specifies.
 
-The workout editor's commands (`parse_dsl`, `print_dsl`, `compile_workout`, #111) have no TypeScript twin: the app holds
-no DSL parser. Their mock (`app/src/views/editorFixture.ts`, behind `workoutsBackend.ts`) answers only from
+The workout editor's commands (`parse_dsl`, `print_dsl`, `compile_workout`, #111; `inline_var`, ADR-0008 §2.12) have no
+TypeScript twin: the app holds no DSL parser and never evaluates a variable (the values it shows are `CompiledView.vars`). Their mock (`app/src/views/editorFixture.ts`, behind `workoutsBackend.ts`) answers only from
 `crates/crank-core/tests/fixtures/editor.json`, which the `editor_fixture` test checks against the core; a draft a test
 types must be added to that test's `DRAFTS` and the file regenerated with `just editor-fixture`; a tree no text gives (an outline edit the core refuses, #653) is a `TREES` entry (a draft's tree with one JSON value replaced), whose text is its printed text with the core's problem for reading it back. A draft not in the file
 throws in the test, never a guessed answer. The library's own commands (`workout_new`, `workout_save`, `workout_delete`, #110) are mocked in

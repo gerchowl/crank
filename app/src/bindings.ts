@@ -126,6 +126,13 @@ export const commands = {
 	 */
 	printDsl: (vars: VarDecl[], nodes: WorkoutNode[]) => typedError<string, ApiError>(__TAURI_INVOKE("print_dsl", { vars, nodes })),
 	/**
+	 *  The editor's Inline: the tree and declarations with one variable inlined.
+	 * 
+	 *  # Errors
+	 *  As [`Core::inline_var`].
+	 */
+	inlineVar: (vars: VarDecl[], nodes: WorkoutNode[], name: string, ftp: number | null) => typedError<DslTree, ApiError>(__TAURI_INVOKE("inline_var", { vars, nodes, name, ftp })),
+	/**
 	 *  Compile a workout draft to its timeline and summary.
 	 * 
 	 *  # Errors
@@ -476,6 +483,11 @@ export type CompiledView = {
 	 *  frozen snapshot's (ADR-0009 §2.1.4).
 	 */
 	ftpW: number | null,
+	/**
+	 *  The value of each of the workout's declarations, in order (ADR-0008 §2.12): the editor
+	 *  shows them beside the names and never evaluates an expression itself (§2.8).
+	 */
+	vars: VarView[],
 };
 
 /**  What the running core is: answered by `core_ready`. */
@@ -582,6 +594,14 @@ export type DslProblem = {
 	offset: number,
 	/**  Its UTF-16 length; zero selects the end of the input. */
 	length: number,
+};
+
+/**  A workout tree with its declarations: the answer of `inline_var` (ADR-0008 §2.12). */
+export type DslTree = {
+	/**  The declarations, in order. */
+	vars: VarDecl[],
+	/**  The workout tree. */
+	nodes: WorkoutNode[],
 };
 
 /**  One durability point: an MMP after a work checkpoint. */
@@ -1914,6 +1934,21 @@ export type VarDecl = {
 	expr: Expr,
 };
 
+/**  One declaration as the editor shows it (ADR-0008 §2.12): "$rest = $on / 2 · 2:00". */
+export type VarView = {
+	/**  The variable's name, without the `$`. */
+	name: string,
+	/**  Its type. */
+	unit: Unit,
+	/**
+	 *  Its value to three decimals, in its unit (seconds for a duration); `None` for a value no
+	 *  literal can write, which an unused declaration may hold (ADR-0008 §2.8 "Checks").
+	 */
+	value: number | null,
+	/**  Its expression as the canonical text prints it (`$on / 2`, `95%`). */
+	expr: string,
+};
+
 /**  W′ balance over the ride. */
 export type WbalMin = {
 	/**  Lowest balance, J. */
@@ -1966,6 +2001,13 @@ export type WorkoutBlock = {
 	phase: Phase,
 	/**  Shortest and longest duration for open-ended blocks, `null` otherwise. */
 	durRangeS: [(number | null), (number | null)] | null,
+	/**
+	 *  `power_from` is an auto ramp's pinned start, taken from the block before (ADR-0008
+	 *  §2.5: the block list says "(auto)" after it).
+	 */
+	pinnedFrom: boolean,
+	/**  `power_to` is an auto ramp's pinned end, taken from the block after. */
+	pinnedTo: boolean,
 };
 
 /**  A workout with its compiled form. */

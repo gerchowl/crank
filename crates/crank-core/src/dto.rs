@@ -3,8 +3,8 @@
 use crate::error::{ApiError, ErrorCode};
 use crank_domain::athlete::{AthleteParam, AthleteSnapshot, Entry, Estimate, Resolved, Source};
 use crank_domain::workout::{
-    CompiledWorkout, DslError, FlatBlock, Phase, Severity, ValidationIssue, ValidationKind,
-    VarDecl, Workout, WorkoutNode,
+    CompileError, CompiledWorkout, DslError, FlatBlock, Phase, Severity, Unit, ValidationIssue,
+    ValidationKind, VarDecl, Workout, WorkoutNode, print_expr, var_values,
 };
 use crank_engine::{LinkStatus, StreamStatus};
 use crank_store::Proposal;
@@ -466,6 +466,11 @@ pub struct WorkoutBlock {
     pub phase: Phase,
     /// Shortest and longest duration for open-ended blocks, `null` otherwise.
     pub dur_range_s: Option<[f64; 2]>,
+    /// `power_from` is an auto ramp's pinned start, taken from the block before (ADR-0008
+    /// §2.5: the block list says "(auto)" after it).
+    pub pinned_from: bool,
+    /// `power_to` is an auto ramp's pinned end, taken from the block after.
+    pub pinned_to: bool,
 }
 fn index(i: usize) -> Result<u32, ApiError> {
     u32::try_from(i).map_err(|_| ApiError::new(ErrorCode::Internal, "block index exceeds u32"))
@@ -487,6 +492,8 @@ impl TryFrom<&FlatBlock> for WorkoutBlock {
             power_to: b.power_to,
             phase: b.phase,
             dur_range_s: b.dur_range_s,
+            pinned_from: b.pinned_from,
+            pinned_to: b.pinned_to,
         })
     }
 }
@@ -538,15 +545,30 @@ pub struct CompiledView {
     /// (the library, the editor) is at the athlete model's current FTP, a loaded ride at its
     /// frozen snapshot's (ADR-0009 §2.1.4).
     pub ftp_w: f64,
+    /// The value of each of the workout's declarations, in order (ADR-0008 §2.12): the editor
+    /// shows them beside the names and never evaluates an expression itself (§2.8).
+    pub vars: Vec<VarView>,
 }
 impl CompiledView {
-    /// The view of `c`, compiled at `ftp_w`.
+    /// The view of `c`, compiled at `ftp_w` from a workout with the declarations `vars`.
     ///
     /// # Errors
-    /// `Internal` if a block index exceeds `u32`.
-    pub fn new(c: &CompiledWorkout, ftp_w: f64) -> Result<Self, ApiError> {
+    /// `Internal` if a block index exceeds `u32`; `InvalidInput` if a declaration does not
+    /// evaluate, which a compiled workout's never fail to (the compile resolved them first).
+    pub fn new(c: &CompiledWorkout, ftp_w: f64, vars: &[VarDecl]) -> Result<Self, ApiError> {
+        let values = var_values(vars).map_err(|e| ApiError::from(CompileError::Resolve(e)))?;
         Ok(Self {
             ftp_w,
+            vars: vars
+                .iter()
+                .zip(values)
+                .map(|(d, v)| VarView {
+                    name: v.name,
+                    unit: v.unit,
+                    value: v.value,
+                    expr: print_expr(&d.expr),
+                })
+                .collect(),
             blocks: c
                 .blocks
                 .iter()
@@ -612,6 +634,31 @@ pub enum DslParse {
         /// The first problem in the text.
         problem: DslProblem,
     },
+}
+
+/// One declaration as the editor shows it (ADR-0008 §2.12): "$rest = $on / 2 · 2:00".
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct VarView {
+    /// The variable's name, without the `$`.
+    pub name: String,
+    /// Its type.
+    pub unit: Unit,
+    /// Its value to three decimals, in its unit (seconds for a duration); `None` for a value no
+    /// literal can write, which an unused declaration may hold (ADR-0008 §2.8 "Checks").
+    pub value: Option<f64>,
+    /// Its expression as the canonical text prints it (`$on / 2`, `95%`).
+    pub expr: String,
+}
+
+/// A workout tree with its declarations: the answer of `inline_var` (ADR-0008 §2.12).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DslTree {
+    /// The declarations, in order.
+    pub vars: Vec<VarDecl>,
+    /// The workout tree.
+    pub nodes: Vec<WorkoutNode>,
 }
 
 /// The workout a loaded ride runs, as the core took it at `ride_load` (#110): the ride screen

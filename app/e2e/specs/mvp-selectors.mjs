@@ -84,13 +84,32 @@ export const outlineTool = (word) =>
   `//div[@role="toolbar" and @aria-label="Outline actions"]/button[normalize-space(.)=${lit(word)}]`;
 /** The outline's rows. */
 export const outlineRows = `//ul[@id="editor-outline"]/li[@role="option"]`;
+/** An outline row by its words (a nested row's start, "in the repeat above, ", is for a screen reader only). */
+export const outlineRow = (words) =>
+  `//ul[@id="editor-outline"]/li[@role="option" and substring(normalize-space(.), string-length(normalize-space(.)) - ${words.length - 1})=${lit(words)}]`;
+// Variables (src/editor/WorkoutEditor.tsx `Variables`, src/editor/OutlineEdit.tsx `VarForm`, ADR-0008 §2.12, #744).
+/** The Variables rows. */
+export const varRows = `//ul[@role="listbox" and @aria-labelledby="editor-vars-h"]/li[@role="option"]`;
+/** A Variables row by its words ("$easy = 50 %"). */
+export const varRow = (words) => `${varRows}[normalize-space(.)=${lit(words)}]`;
+/** The open variable's Value box. */
+export const varValue = `//form[@id="editor-var-form"]//input`;
+/** A button of the open variable's form: "Apply", "Inline", "Delete", named with the variable ("Delete $easy"). */
+export const varButton = (word, name) =>
+  `//form[@id="editor-var-form"]//button[@aria-label=${lit(`${word} $${name}`)}]`;
+/** The editor's Undo button. */
+export const editorUndo = `//div[@class="editor-head"]//button[normalize-space(.)="Undo"]`;
+/** The library panel's block list (src/views/Workouts.tsx `Blocks`): one row per compiled block. */
+export const libraryBlocks = `//ol[@class="workouts-blocks"]/li`;
+/** Each library block row's watts, its last cell. */
+export const libraryBlockWatts = `${libraryBlocks}/span[last()]`;
 /** The outline's selected row. */
 export const outlineSelected = `//ul[@id="editor-outline"]/li[@role="option" and @aria-selected="true"]`;
 /** A box of the selected node's form, by its label ("Label", "Minutes", "Seconds", "Power", "Count", …). */
 export const blockField = (label) =>
-  `//form[@class="editor-block"]//div[@class="editor-field"][label[normalize-space(.)=${lit(label)}]]/input`;
+  `//form[@class="editor-block" and not(@id="editor-var-form")]//div[@class="editor-field"][label[normalize-space(.)=${lit(label)}]]/input`;
 /** The form's Apply. */
-export const blockApply = `//form[@class="editor-block"]//button[normalize-space(.)="Apply"]`;
+export const blockApply = `//form[@class="editor-block" and not(@id="editor-var-form")]//button[normalize-space(.)="Apply"]`;
 /** Back to library. */
 export const backToLibrary = `//div[@class="editor-head"]//button[normalize-space(.)="Back to library"]`;
 

@@ -231,3 +231,60 @@ async fn the_editor_parses_prints_and_compiles_drafts() {
         );
     }
 }
+
+/// ADR-0008 §2.5, §2.12: the compiled view carries each declaration's value with its text and
+/// says which block ends are pinned; `inline_var` inlines one variable or refuses as a whole.
+#[tokio::test]
+async fn the_editor_sees_values_pins_and_inlines() {
+    use crank_core::{DslParse, Unit, VarView, Workout};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    let text = "$thr = 95%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 10m ramp 45%-auto\n\"On\" $on $thr\n\"Off\" $rest 50%";
+    let DslParse::Parsed { nodes, vars } = core.parse_dsl(text.into(), 250.0).await.unwrap() else {
+        panic!("parses");
+    };
+    let workout = Workout {
+        id: "draft".into(),
+        name: "Draft".into(),
+        ftp: 250.0,
+        nodes: nodes.clone(),
+        vars: vars.clone(),
+    };
+    let view = core.compile_workout(workout).await.unwrap();
+    let v = |name: &str, unit, value, expr: &str| VarView {
+        name: name.into(),
+        unit,
+        value: Some(value),
+        expr: expr.into(),
+    };
+    assert_eq!(
+        view.vars,
+        [
+            v("thr", Unit::Pct, 95.0, "95%"),
+            v("on", Unit::Seconds, 240.0, "4m"),
+            v("rest", Unit::Seconds, 120.0, "$on / 2"),
+        ]
+    );
+    // The warm-up's end is pinned to the next block's start; no other end is.
+    let pins: Vec<_> = view
+        .blocks
+        .iter()
+        .map(|b| (b.pinned_from, b.pinned_to))
+        .collect();
+    assert_eq!(pins, [(false, true), (false, false), (false, false)]);
+
+    let inlined = core
+        .inline_var(vars.clone(), nodes.clone(), "on".into(), 250.0)
+        .await
+        .unwrap();
+    assert_eq!(
+        core.print_dsl(inlined.vars, inlined.nodes).await.unwrap(),
+        "$thr = 95%\n$rest = 4m / 2\n\n\"Warm-up\" 10m ramp 45%-auto\n\"On\" 4m $thr\n\"Off\" $rest 50%"
+    );
+    let err = core
+        .inline_var(vars, nodes, "nope".into(), 250.0)
+        .await
+        .unwrap_err();
+    assert_eq!(code(&err), ErrorCode::InvalidInput);
+    assert_eq!(err.message, "Unknown variable '$nope'");
+}
