@@ -18,6 +18,15 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   `AutoRampNotPinned`), reported once per node. A pinned ramp is never progressed and its phase depends only on its
   number ends. Compiled blocks carry `pinned_from` / `pinned_to`, omitted when false, so stored snapshots are unchanged;
   `auto` outside a ramp is the parse error `AutoOutsideRamp` ([#743](https://github.com/gerchowl/crank/issues/743))
+- The post-ride analysis executor (ADR-0009 §2.2, issue 7): migration 0006 adds `ride_analysis` (the whole analysis
+  per ride, `ok` or `failed` with the error), the narrow projections `ride_metric`, `ride_mmp` (both MMP curves),
+  `ride_zone_time` and `ride_hist`, and `athlete_baseline`. The desktop core analyses a ride when it ends (also by
+  force, and a ride crash recovery closed), on `analysis_rerun`, and as a backfill at start of every ride with no
+  analysis or one of an older `ANALYSIS_VERSION`, newest first; the backfill waits while a ride is loaded. One ride's
+  derived rows and its `lap` rows are replaced in one transaction. Only an unreadable record or a panic fails a ride,
+  which is retried only by a version bump or a rerun. HR at power, the usual HR-recovery τ and the 90-day power and HR
+  distributions are recomputed after analyses. New commands `ride_analysis` (`pending` while queued) and
+  `analysis_rerun` ([#719](https://github.com/gerchowl/crank/issues/719))
 - Ride analysis in the domain (ADR-0009 §2.2.1, §2.3, issue 6): `crank_domain::analysis::analyse` computes every
   metric of §2.3.1.2 from a ride's record, compiled blocks and athlete snapshot (work, kJ/kg, average power, NP, IF,
   TSS, VI, distance, the MMP curve and a separate self-paced curve, W′bal minimum, kJ above CP, power and HR time in

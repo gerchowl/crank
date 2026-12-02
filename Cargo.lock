@@ -617,6 +617,7 @@ dependencies = [
  "crank-store",
  "futures-util",
  "proptest",
+ "rusqlite",
  "serde",
  "serde_json",
  "specta",

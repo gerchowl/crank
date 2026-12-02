@@ -278,6 +278,20 @@ export const commands = {
 	 */
 	rideSummary: (id: string) => typedError<RideRecord, ApiError>(__TAURI_INVOKE("ride_summary", { id })),
 	/**
+	 *  The stored analysis of a ride; `pending` while it is queued.
+	 * 
+	 *  # Errors
+	 *  As [`Core::ride_analysis`].
+	 */
+	rideAnalysis: (rideId: string) => typedError<RideAnalysisView, ApiError>(__TAURI_INVOKE("ride_analysis", { rideId })),
+	/**
+	 *  Analyse a closed ride again, before the backfill.
+	 * 
+	 *  # Errors
+	 *  As [`Core::analysis_rerun`].
+	 */
+	analysisRerun: (rideId: string) => typedError<null, ApiError>(__TAURI_INVOKE("analysis_rerun", { rideId })),
+	/**
 	 *  The physical width in mm of the display the calling window is on, `None` when unknown
 	 *  (no EDID, no platform source, or the window has no monitor).
 	 */
@@ -290,6 +304,15 @@ export const commands = {
 export const TUNING_DEFAULT = {"erg":{"reengageAfterS":1.5,"reengageRpm":45,"releaseAfterS":5.0,"releaseEnabled":true,"releaseRpm":30},"v":1} as const;
 
 /* Types */
+/**  Where a ride's analysis stands (`ride_analysis`, ADR-0009 §2.2.6). */
+export type AnalysisStatus = 
+/**  Queued or being analysed, or not analysed by this build yet. */
+"pending" | 
+/**  Analysed. */
+"ok" | 
+/**  The record could not be read, or the analysis failed (§2.2.7). */
+"failed";
+
 /**  A failed command: a code plus a human-readable message. */
 export type ApiError = {
 	/**  Failure class. */
@@ -383,6 +406,31 @@ export type AthleteSnapshotView = {
 	/**  Body weight, kg. */
 	weight: ResolvedView | null,
 };
+
+/**  A fixed-width histogram bin. */
+export type Bin = {
+	/**  Inclusive lower edge, in the metric's unit. */
+	lo: number | null,
+	/**  Riding seconds in it. */
+	seconds: number,
+};
+
+/**
+ *  How a block ended (the `block_end` metric, on the block's last riding second; ADR-0009
+ *  §2.3.2).
+ */
+export type BlockEnd = 
+/**  1: its time ran out. */
+"completed" | 
+/**  2: the rider skipped it. */
+"skipped" | 
+/**  3: the ride ended during it. */
+"stopped" | 
+/**
+ *  4: a live end-set edit ended it (DESIGN §17). Not written yet: the engine has no live
+ *  edits (#240).
+ */
+"edited";
 
 /**  Planned vs actual for one block. */
 export type BlockSummary = {
@@ -493,6 +541,14 @@ export type DevicesView = {
 	strap: DeviceView,
 };
 
+/**  Distance from the speed channel. */
+export type Distance = {
+	/**  Σ finite speed × 1 s, m. */
+	metres: number | null,
+	/**  Riding seconds without speed it excludes (never interpolated). */
+	excludedS: number,
+};
+
 /**
  *  Answer of `parse_dsl`. A text that does not parse is an answer, not a failed command:
  *  the editor keeps the draft and shows the problem (DESIGN §5.7, #111).
@@ -526,6 +582,16 @@ export type DslProblem = {
 	offset: number,
 	/**  Its UTF-16 length; zero selects the end of the input. */
 	length: number,
+};
+
+/**  One durability point: an MMP after a work checkpoint. */
+export type DurabilityPoint = {
+	/**  The checkpoint, kJ/kg. */
+	kjPerKg: number,
+	/**  The MMP duration, s. */
+	durationS: number,
+	/**  The best self-paced mean after the checkpoint as % of the ride's own self-paced best. */
+	pct: Metric<number | null>,
 };
 
 /**
@@ -675,6 +741,16 @@ beta: number | null } |
 /**  Replace missing samples with the last value, initially missing. */
 { kind: "hold" };
 
+/**  Fixed-bin histograms (ADR-0009 §2.2.3 `ride_hist`): power 10 W, HR 5 bpm, cadence 5 rpm. */
+export type Histograms = {
+	/**  Power, 10 W bins. */
+	power: Metric<Bin[]>,
+	/**  Heart rate, 5 bpm bins. */
+	hr: Metric<Bin[]>,
+	/**  Cadence, 5 rpm bins. */
+	cadence: Metric<Bin[]>,
+};
+
 /**
  *  One row of a parameter's history (`athlete_history`): a value, or a Clear of a parameter
  *  with no prior (ADR-0009 §2.1.3), which "Use this value" (`athlete_revert`) refuses.
@@ -690,6 +766,101 @@ export type HistoryEntry =
 id: number; 
 /**  When the row was written, UTC Unix seconds. */
 updatedAt: number | null };
+
+/**  A zone's name as the tables write it. */
+export type HrZoneLabel = 
+/**  Friel Z1 (below 81 % of LTHR), or five-zone Z1 (below 60 % of HR max). */
+"Z1" | 
+/**  Friel Z2 (81–89 % of LTHR), or five-zone Z2 (60–69 % of HR max). */
+"Z2" | 
+/**  Friel Z3 (90–93 % of LTHR), or five-zone Z3 (70–79 % of HR max). */
+"Z3" | 
+/**  Friel Z4 (94–99 % of LTHR), or five-zone Z4 (80–89 % of HR max). */
+"Z4" | 
+/**  Five-zone Z5 (90 % of HR max and above). */
+"Z5" | 
+/**  Friel Z5a (100–102 % of LTHR). */
+"Z5a" | 
+/**  Friel Z5b (103–106 % of LTHR). */
+"Z5b" | 
+/**  Friel Z5c (107 % of LTHR and above). */
+"Z5c";
+
+/**  The model a zone is read in. */
+export type HrZoneModel = 
+/**  Friel's seven bike zones, % of LTHR. */
+"lthr" | 
+/**  Five zones, % of HR max. */
+"hrMax";
+
+/**  HR time in zone under the ride's references. */
+export type HrZoneTime = {
+	/**  Friel 7 (% LTHR) or five zones (% HR max). */
+	model: HrZoneModel,
+	/**  Seconds per zone, zones with seconds only, in table order. */
+	zones: ZoneSeconds[],
+};
+
+/**  The statistics of one compiled block (ADR-0009 §2.3.2 "per-interval stats"). */
+export type Interval = {
+	/**  Index into the compiled blocks. */
+	block: number,
+	/**  Source step identity. */
+	nodeId: string,
+	/**
+	 *  Child indices from the root to the step (`u32`: TypeScript cannot carry `usize`, #271;
+	 *  the same reading as the engine's `LapBlock`).
+	 */
+	path: number[],
+	/**  Enclosing repeat iterations. */
+	iteration: number[],
+	/**  The block's phase. */
+	phase: Phase,
+	/**  Planned duration, s. */
+	plannedS: number | null,
+	/**  Planned mean power, W. */
+	plannedW: number | null,
+	/**  Session second of its first second; `None` when never ridden (skipped through). */
+	startS: number | null,
+	/**  Its riding seconds. */
+	ridingS: number,
+	/**  Its statistics ([`interval_stats`], the engine's live lap statistics). */
+	stats: IntervalStats,
+	/**  Share of counted seconds within ±5 % of the target. */
+	onTarget: Metric<number | null>,
+	/**  How it ended; `None` without a recorded end. */
+	end: BlockEnd | null,
+};
+
+/**  The statistics of an interval's seconds. */
+export type IntervalStats = {
+	/**  Mean power over the riding seconds with power, W. */
+	avgPowerW: number | null,
+	/**
+	 *  Normalized power, run by run (ADR-0009 §2.3.1.1, [`run_wise_np`]): no 30 s window spans
+	 *  a power gap or a pause; `None` without a 30 s run of power or when the arithmetic is not
+	 *  finite, W.
+	 */
+	npW: number | null,
+	/**  Mean heart rate over the riding seconds with one, bpm. */
+	avgHrBpm: number | null,
+	/**  Mean cadence over the riding seconds with one, rpm. */
+	avgCadenceRpm: number | null,
+	/**  Paused seconds. */
+	pausedS: number,
+	/**  Riding seconds without power. */
+	powerGapS: number,
+	/**  Riding seconds without cadence. */
+	cadenceGapS: number,
+	/**  Riding seconds without heart rate. */
+	hrGapS: number,
+	/**  Seconds of class 1–3. */
+	countedS: number,
+	/**  Seconds of class 1. */
+	withinS: number,
+	/**  Seconds of class 4–9. */
+	excludedS: number,
+};
 
 /**  The latest state of one device link. */
 export type LinkChange = {
@@ -852,6 +1023,19 @@ export type LoadProgress = {
 	strap: LinkPhase | null,
 };
 
+/**  A metric's value, or why it has none (ADR-0009 §2.2.7): never 0 or a guess. */
+export type Metric<T> = 
+/**  Computed. */
+{ status: "ok"; 
+/**  The value. */
+value: T; 
+/**  The share, 0–1, of the riding seconds with valid data of the metric's channel. */
+coverage: number | null } | 
+/**  Not valid for this ride. */
+{ status: "invalid"; 
+/**  Why, in words ("power for 0:41 of 1:00:00"). */
+reason: string };
+
 /**
  *  A source metric the engine publishes every tick: the record's catalogue names
  *  ([`crate::METRICS`]) and the live lap power, all from the store's metric catalogue.
@@ -873,6 +1057,18 @@ export type MetricId =
  *  `avgPowerW` when it closes. `null` until the lap has a second with power. Not recorded.
  */
 "power_lap";
+
+/**  One point of the MMP curve. */
+export type MmpPoint = {
+	/**  Duration, s. */
+	durationS: number,
+	/**  Best gap-free mean power, W. */
+	watts: number | null,
+	/**  Session second the window starts at (the earliest of equal ones). */
+	startS: number,
+	/**  Every second of the window is self-paced (§2.3.2); only such a point feeds a fit. */
+	selfPaced: boolean,
+};
 
 /**
  *  A literal or a variable reference (ADR-0008 §2.10); serialises as `95` or
@@ -1044,6 +1240,112 @@ export type ResolvedView = {
 	/**  The estimate row it was read from; `null` for a prior no row holds. */
 	estimateId: number | null,
 };
+
+/**  One ride's analysis (ADR-0009 §2.2.1), stored whole as `ride_analysis.metrics_json`. */
+export type RideAnalysis = {
+	/**  [`ANALYSIS_VERSION`] when computed. */
+	version: number,
+	/**  The record version read. */
+	recordVersion: number,
+	/**  All recorded seconds, paused included (definition). */
+	durationS: number,
+	/**  Seconds with a riding tick. */
+	ridingS: number,
+	/**  Riding seconds with power > 0 or cadence > 0. */
+	movingS: number,
+	/**  Self-paced riding seconds (§2.3.2). */
+	selfPacedS: number,
+	/**  Work Σ P · 1 s, kJ (definition); valid with any power. */
+	workKj: Metric<number | null>,
+	/**  Work per snapshot weight, kJ/kg (definition; the durability axis, 01). */
+	kjPerKg: Metric<number | null>,
+	/**  Mean power over valid power seconds, W. */
+	avgPowerW: Metric<number | null>,
+	/**  Normalized power, run by run, W (convention, Allen & Coggan \[AC\]). */
+	npW: Metric<number | null>,
+	/**  NP / FTP (convention \[AC\]; FTP ≠ threshold, 03). */
+	intensityFactor: Metric<number | null>,
+	/**  s × NP × IF / (FTP × 3600) × 100, s = valid power seconds (convention \[AC\]; \[vanerp2019\]). */
+	tss: Metric<number | null>,
+	/**  NP / avg power (convention \[AC\]). */
+	variabilityIndex: Metric<number | null>,
+	/**  Distance from speed, gaps excluded. */
+	distance: Metric<Distance>,
+	/**
+	 *  Best gap-free mean per duration over all riding seconds, each point flagged by §2.3.2's
+	 *  rule (definition); what Review draws.
+	 */
+	mmp: MmpPoint[],
+	/**
+	 *  Best gap-free mean per duration over self-paced seconds only (§2.3.2): the curve the
+	 *  CP fit and durability read, so an ERG window that beats a self-paced effort does not
+	 *  hide it (decision 10; for CP/W′, evidence \[L22\]). Every point is `self_paced`.
+	 */
+	mmpSelfPaced: MmpPoint[],
+	/**  W′ balance minimum, Skiba (evidence B, \[skiba2012\]); held through gaps (convention). */
+	wbal: Metric<WbalMin>,
+	/**  Σ max(0, P − CP), kJ (01). */
+	kjAboveCp: Metric<number | null>,
+	/**  Seconds in Coggan's 7 power zones at the ride's FTP (convention \[AC\]). */
+	powerZonesS: Metric<[number, number, number, number, number, number, number]>,
+	/**  Mean heart rate, bpm (definition). */
+	hrAvgBpm: Metric<number | null>,
+	/**  Highest gap-free 5 s mean heart rate, bpm (definition). */
+	hrPeakBpm: Metric<number | null>,
+	/**  HR time in zone (convention, DESIGN §18.3 sources). */
+	hrZones: Metric<HrZoneTime>,
+	/**  Histograms (definition). */
+	histograms: Histograms,
+	/**  NP / avg HR over the steady part (convention \[Fr\]; a trend at matched workouts only). */
+	efficiencyFactor: Metric<number | null>,
+	/**  (EF₁ − EF₂) / EF₁ × 100 over the steady part's halves, % (evidence B/C, 09); no verdict. */
+	decouplingPct: Metric<number | null>,
+	/**  Mean cadence over pedalling seconds, rpm. */
+	cadenceAvgRpm: Metric<number | null>,
+	/**  Mean pedalling cadence of the steady part's 2nd half − its 1st, rpm (evidence C, 08). */
+	cadenceDriftRpm: Metric<number | null>,
+	/**  Share of counted ERG seconds within ±5 % of the target (ADR-0002 §7.8). */
+	onTarget: Metric<number | null>,
+	/**  MMP 1, 5, 20 min after 10/20/30 kJ/kg (evidence B, \[mateomarch2025reliability\]). */
+	durability: Metric<DurabilityPoint[]>,
+	/**  The ride's category (convention, this ADR). */
+	category: Metric<RideCategory>,
+	/**  Per compiled block, in block order. */
+	intervals: Interval[],
+};
+
+/**  A ride's stored analysis (`ride_analysis`, ADR-0009 §2.2.6). */
+export type RideAnalysisView = {
+	/**  Ride id. */
+	rideId: string,
+	/**  Where it stands. */
+	status: AnalysisStatus,
+	/**  The analysis version of the stored row, if any. */
+	version: number | null,
+	/**  UTC Unix seconds the stored row was computed at, if any. */
+	computedAt: number | null,
+	/**  Why it failed, for `failed`. */
+	error: string | null,
+	/**  The stored analysis of this build's version, also while a rerun is pending. */
+	analysis: RideAnalysis | null,
+};
+
+/**  The ride's category (ADR-0009 §2.3.1.2, decision 14). */
+export type RideCategory = 
+/**  Highest zone over the share: Z1. */
+"recovery" | 
+/**  Z2. */
+"endurance" | 
+/**  Z3. */
+"tempo" | 
+/**  Z4. */
+"threshold" | 
+/**  Z5. */
+"vo2" | 
+/**  Z6–Z7. */
+"anaerobic" | 
+/**  An assessment ride. */
+"test";
 
 /**  How a ride ended. */
 export type RideEnding = 
@@ -1612,6 +1914,16 @@ export type VarDecl = {
 	expr: Expr,
 };
 
+/**  W′ balance over the ride. */
+export type WbalMin = {
+	/**  Lowest balance, J. */
+	minJ: number | null,
+	/**  The session second it was reached at. */
+	atS: number,
+	/**  Power gaps before it, through which the balance was held unchanged. */
+	gapsSpanned: number,
+};
+
 /**  A named workout with its reference FTP. */
 export type Workout = {
 	/**  Workout identity. */
@@ -1727,6 +2039,14 @@ export type WorkoutSummary = {
 	ftp: number | null,
 	/**  One of crank's own workouts: read-only, so editing it means a copy (DESIGN §5.7, #110). */
 	builtin: boolean,
+};
+
+/**  Seconds in one HR zone. */
+export type ZoneSeconds = {
+	/**  The zone. */
+	label: HrZoneLabel,
+	/**  Riding seconds in it. */
+	seconds: number,
 };
 
 /* Tauri Specta runtime */

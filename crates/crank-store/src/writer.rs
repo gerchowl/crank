@@ -9,12 +9,13 @@ use std::sync::mpsc::{self, SyncSender};
 use std::thread::{self, JoinHandle};
 use std::time::{SystemTime, UNIX_EPOCH};
 /// Forward-only migrations; the schema version is their count.
-const MIGRATIONS: [&str; 5] = [
+const MIGRATIONS: [&str; 6] = [
     include_str!("../migrations/0001_initial.sql"),
     include_str!("../migrations/0002_device_platform_id_unique.sql"),
     include_str!("../migrations/0003_health_check_result.sql"),
     include_str!("../migrations/0004_route.sql"),
     include_str!("../migrations/0005_athlete_model.sql"),
+    include_str!("../migrations/0006_ride_analysis.sql"),
 ];
 /// Newest `user_version` this build reads or writes: derived from [`MIGRATIONS`], so adding a
 /// migration cannot leave the read-only schema check behind (#166).
@@ -36,6 +37,8 @@ type Job = Box<dyn FnOnce(&mut Writer) + Send>;
 pub(crate) struct WriterHandle {
     sender: Option<SyncSender<Job>>,
     thread: Option<JoinHandle<()>>,
+    /// The rides crash recovery closed at open.
+    recovered: Vec<String>,
     /// Declared last so it is released after `Drop` has joined the worker.
     _lock: File,
 }
@@ -57,7 +60,7 @@ impl WriterHandle {
         let thread = thread::Builder::new()
             .name("crank-store-writer".into())
             .spawn(move || {
-                let init = || -> Result<Writer, StoreError> {
+                let init = || -> Result<(Writer, Vec<String>), StoreError> {
                     let mut db = Connection::open(path)?;
                     db.pragma_update(None, "journal_mode", "WAL")?;
                     db.pragma_update(None, "synchronous", "FULL")?;
@@ -70,16 +73,20 @@ impl WriterHandle {
                     let now = i64::try_from(now.as_secs())
                         .map_err(|e| StoreError::InvalidInput(e.to_string()))?;
                     // Only a newly acquired lock owner may close unfinished rides.
+                    let recovered = db
+                        .prepare("SELECT id FROM ride WHERE ended_at IS NULL")?
+                        .query_map([], |r| r.get(0))?
+                        .collect::<Result<Vec<String>, _>>()?;
                     db.execute(
                         "UPDATE ride SET ended_at=?1,state='aborted',end_cause=?2
                          WHERE ended_at IS NULL",
                         params![now, EndCause::Recovered.as_column()],
                     )?;
-                    Ok(Writer { db, active: None })
+                    Ok((Writer { db, active: None }, recovered))
                 };
                 match init() {
-                    Ok(mut writer) => {
-                        if ready_tx.send(Ok(())).is_ok() {
+                    Ok((mut writer, recovered)) => {
+                        if ready_tx.send(Ok(recovered)).is_ok() {
                             for job in receiver {
                                 job(&mut writer);
                             }
@@ -90,13 +97,17 @@ impl WriterHandle {
                     }
                 }
             })?;
-        let handle = Self {
+        let mut handle = Self {
             sender: Some(sender),
             thread: Some(thread),
+            recovered: Vec::new(),
             _lock: lock,
         };
-        ready_rx.recv().map_err(|_| StoreError::WorkerStopped)??;
+        handle.recovered = ready_rx.recv().map_err(|_| StoreError::WorkerStopped)??;
         Ok(handle)
+    }
+    pub(crate) fn recovered(&self) -> &[String] {
+        &self.recovered
     }
     pub(crate) fn call<T: Send + 'static>(
         &self,

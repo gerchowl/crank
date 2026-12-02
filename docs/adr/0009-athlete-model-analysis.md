@@ -273,10 +273,10 @@ Derived tables (migration `0006`, §2.5), all keyed by `ride_id` and removable w
 |---|---|---|
 | `ride_analysis` | `ride_id`, `version`, `status` (`ok` / `failed`), `error`, `computed_at`, `metrics_json` (the full `RideAnalysis`) | one row per ride; what Review reads |
 | `ride_metric` | `(ride_id, metric) → value`, scalar metrics only (§2.3) | SUM/AVG/trend over a set in SQL |
-| `ride_mmp` | `(ride_id, duration_s) → watts, start_s, self_paced` | MAX per duration over a set; the CP fit |
+| `ride_mmp` | `(ride_id, duration_s) → watts, start_s, self_paced` (amended, #719: `(ride_id, curve, duration_s)`, `curve` `all` or `self_paced`: the analysis's two curves, so an ERG window that beats a self-paced effort does not hide it from the fit, #718) | MAX per duration over a set; the CP fit |
 | `ride_zone_time` | `(ride_id, scheme, zone) → seconds`; schemes `power_coggan7`, `hr_friel7`, `hr_max5` | zone time over a set |
 | `ride_hist` | `(ride_id, metric, bin_lo) → seconds`; fixed bins: power 10 W, HR 5 bpm, cadence 5 rpm | distributions over a set add up only with fixed bins |
-| `lap` (exists) | per-interval stats, written by the executor (§2.3.2) | comparison per interval |
+| `lap` (exists) | per-interval stats, written by the executor (§2.3.2); amended, #719: one row per ridden interval in ride order, `stats_json` the whole interval, its session span the interval's riding and paused seconds, its workout positions the last recorded before it and the last in it | comparison per interval |
 
 `metrics_json` and the narrow tables are written from the same `RideAnalysis` in the same transaction; the narrow
 tables are projections, never a second computation.
@@ -430,6 +430,12 @@ with `ANALYSIS_VERSION`, shown read-only in Settings → Athlete model ("learned
   `hr_vs_typical` (ADR-0001) and Review's "your usual HR for that power" (DESIGN §5.5 item 2).
 - **Usual HR-recovery τ** (`usual_tau`, #247): median and spread of the last 20 recovery fits (`recovery`).
 - **Typical distributions** (`typical_distribution` in `distributions.rs`): the 90-day power and HR histograms.
+
+(Amended, #719: a steady ERG second is a riding second of a version-2 record with a finite target and a counted
+compliance class, in a block of constant planned target, from its 601st riding second on, banded by measured power;
+version-1 records add none. The usual τ's spread is its interquartile range. The baselines are recomputed once the
+executor has nothing runnable left, so a backfill of hundreds of rides recomputes them once, not per ride;
+`crank_domain::analysis` `baseline.rs` holds the rules.)
 
 The rule for this split (owner decision 6): a value the rider would want to veto, because it rescales targets or zones,
 is a proposal; a value that only describes the rider's recent rides is a baseline.

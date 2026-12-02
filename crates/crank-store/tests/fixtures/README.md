@@ -16,6 +16,10 @@ moved into `athlete_estimate`, the ride kinds back-filled.
 seconds in two chunks, with power and HR gaps and five paused seconds), the record every ride before version 2 has. It
 is built by `make_record_v1.py <repo root> <out>` with Python's sqlite3, writing the chunk format directly (not through
 crank-store), and `crates/crank-core/tests/record_v1.rs` decodes it unchanged.
+`v5.db` is the schema-v5 baseline (user_version 5): `v4.db` with `0005_athlete_model.sql` applied by Python's sqlite3
+(`executescript`, then `PRAGMA user_version = 5` and `VACUUM`), so it holds v4's rows as migration 0005 left them (three
+rides of record version 1 with their kinds, the `legacy` FTP and HR max, the `profile` weight). Migration 0006 (#719,
+ADR-0009 §2.5) must open it unchanged but for the new, empty derived tables.
 `migrate_every_released_fixture` copies each immutable fixture and opens it through
 the real owner path. Every future forward migration must add its prior released
 schema fixture to that test, update its expected current version, and assert

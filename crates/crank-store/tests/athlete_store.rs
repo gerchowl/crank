@@ -88,7 +88,7 @@ fn migration_five_carries_a_v4_database_over() {
     )
     .expect("test step");
     let store = Store::open_owner(dir.path()).expect("test step");
-    assert_eq!(store.schema_version().expect("test step"), 5);
+    assert_eq!(store.schema_version().expect("test step"), 6);
 
     // Estimates kept, as method `legacy`; the profile's weight is the first weight row.
     let ftp = store.athlete_history(AthleteParam::Ftp).expect("test step");
@@ -232,7 +232,7 @@ fn migration_five_reads_a_malformed_workout_json_as_a_workout() {
              VALUES ('broken-ride', 1700000500, 1700000560, 'finished', '{not json', '{}', 'sim');",
     );
     let store = Store::open_owner(dir.path()).expect("migration 0005 opens the store");
-    assert_eq!(store.schema_version().expect("test step"), 5);
+    assert_eq!(store.schema_version().expect("test step"), 6);
     drop(store);
     let kind: String = raw(dir.path())
         .query_row("SELECT kind FROM ride WHERE id = 'broken-ride'", [], |r| {
@@ -254,7 +254,7 @@ fn migration_five_skips_legacy_estimates_it_cannot_hold() {
              ('lthr', 'high', 5, 'test', 1, 1700000400);",
     );
     let store = Store::open_owner(dir.path()).expect("migration 0005 opens the store");
-    assert_eq!(store.schema_version().expect("test step"), 5);
+    assert_eq!(store.schema_version().expect("test step"), 6);
     let ftp = store.athlete_history(AthleteParam::Ftp).expect("test step");
     assert_eq!(
         ftp.len(),

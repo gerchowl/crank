@@ -16,12 +16,12 @@ pub mod sleep;
 pub mod version;
 
 use commands::{
-    athlete_clear, athlete_history, athlete_model, athlete_revert, athlete_set, compile_workout,
-    core_ready, device_forget, device_links, device_pair, devices_scan, links_ack, links_intent,
-    links_open, open_stream, parse_dsl, print_dsl, ride_end, ride_load, ride_pause, ride_plan,
-    ride_resume, ride_skip, ride_start, ride_status, ride_summary, rides_list, stream_ack,
-    stream_snapshot, stream_subscribe, stream_unsubscribe, ui_ack, ui_open, workout_delete,
-    workout_get, workout_new, workout_save, workouts_list,
+    analysis_rerun, athlete_clear, athlete_history, athlete_model, athlete_revert, athlete_set,
+    compile_workout, core_ready, device_forget, device_links, device_pair, devices_scan, links_ack,
+    links_intent, links_open, open_stream, parse_dsl, print_dsl, ride_analysis, ride_end,
+    ride_load, ride_pause, ride_plan, ride_resume, ride_skip, ride_start, ride_status,
+    ride_summary, rides_list, stream_ack, stream_snapshot, stream_subscribe, stream_unsubscribe,
+    ui_ack, ui_open, workout_delete, workout_get, workout_new, workout_save, workouts_list,
 };
 pub use config::RuntimeConfig;
 use crank_core::{ApiError, Core, CoreConfig, DeviceMode, EngineHost, ErrorCode};
@@ -74,6 +74,8 @@ macro_rules! registry {
             stream_snapshot::<tauri::Wry>,
             rides_list,
             ride_summary,
+            ride_analysis,
+            analysis_rerun,
             display_width_mm::<tauri::Wry>,
             version::app_build,
             $($extra)*
