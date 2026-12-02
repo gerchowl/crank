@@ -938,30 +938,30 @@ pub struct VarValue {
     /// Its type.
     pub unit: Unit,
     /// Its exact value rounded to three decimals (the printer's precision for a `%` use, §2.8),
-    /// read as the DSL reads that literal: seconds for a duration.
-    pub value: f64,
+    /// read as the DSL reads that literal: seconds for a duration. `None` for a value no literal
+    /// can write (its rounding exceeds the exact numeric range): the parser checks a value only
+    /// where a block uses it (§2.8 "Checks"), so an unused declaration may hold one, and showing
+    /// it never refuses the workout.
+    pub value: Option<f64>,
 }
 
 /// The value of every declaration of `decls`, in declaration order.
 ///
 /// # Errors
 /// As [`resolve_vars`] for the declarations: an unknown name, a duplicate or invalid
-/// declaration, an expression that does not evaluate, a bound exceeded.
+/// declaration, an expression that does not evaluate, a bound exceeded. Never for a value
+/// itself: one too large to show is [`VarValue::value`] `None`.
 pub fn var_values(decls: &[VarDecl]) -> Result<Vec<VarValue>, ResolveError> {
     let env = declare(decls)?;
-    env.0
+    Ok(env
+        .0
         .iter()
-        .map(|(name, v)| {
-            Ok(VarValue {
-                name: name.clone(),
-                unit: v.unit,
-                value: rounded_f64(&v.r, 3).map_err(|e| ResolveError::InvalidExpression {
-                    name: name.clone(),
-                    message: e.message(),
-                })?,
-            })
+        .map(|(name, v)| VarValue {
+            name: name.clone(),
+            unit: v.unit,
+            value: rounded_f64(&v.r, 3).ok(),
         })
-        .collect()
+        .collect())
 }
 
 /// `w` with the variable `name` inlined and its declaration deleted (ADR-0008 §2.8 "Rounding",

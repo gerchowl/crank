@@ -254,7 +254,7 @@ async fn the_editor_sees_values_pins_and_inlines() {
     let v = |name: &str, unit, value, expr: &str| VarView {
         name: name.into(),
         unit,
-        value,
+        value: Some(value),
         expr: expr.into(),
     };
     assert_eq!(

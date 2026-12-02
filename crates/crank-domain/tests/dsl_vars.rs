@@ -1602,7 +1602,7 @@ fn var_values_are_each_declarations_value_in_order() {
     let v = |name: &str, unit, value| VarValue {
         name: name.into(),
         unit,
-        value,
+        value: Some(value),
     };
     assert_eq!(
         var_values(&doc.vars),
@@ -1618,6 +1618,17 @@ fn var_values_are_each_declarations_value_in_order() {
         ])
     );
     assert_eq!(var_values(&[]), Ok(vec![]));
+    // A value the parser accepts because nothing uses it, too large for any literal: shown as
+    // none, never a refusal of the workout (ADR-0008 §2.8 "Checks").
+    let big = parse("$big = 100000000000000000000000000000000000w\n\n10m 50%").expect("parses");
+    assert_eq!(
+        var_values(&big.vars),
+        Ok(vec![VarValue {
+            name: "big".into(),
+            unit: Unit::Watts,
+            value: None,
+        }])
+    );
     assert_eq!(
         var_values(&[VarDecl {
             name: "a".into(),

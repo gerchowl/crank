@@ -20,7 +20,9 @@ import { Workouts } from "../views/Workouts";
 import { DRAFTS } from "../views/editorFixture";
 import { resetRideLoad } from "../views/rideLoad";
 import { install } from "../views/workoutsBackend";
+import type { WorkoutNode } from "../bindings";
 import { GROUP_MS } from "./model";
+import { BlockForm } from "./OutlineEdit";
 import { textOf } from "./TextView";
 import { typingClock } from "./WorkoutEditor";
 import { windowClose } from "./windowClose";
@@ -102,16 +104,95 @@ test("editing a variable changes every use as one undo step", async () => {
   expect((undoButton() as HTMLButtonElement).disabled).toBe(true);
 });
 
-test("a variable edit that breaks a use is a draft error: nothing is committed", async () => {
+test("a variable value the core does not read is refused in the form: the text and the outline stay", async () => {
   const { user, box } = await open("vars-editor");
+  await user.click(varRow("$thr = 95 %"));
+  const form = screen.getByRole("form", { name: "Variable $thr" });
+  const value = within(form).getByRole("textbox", { name: "Value" });
+  const slip = DRAFTS["vars-thr-slip"]!;
+  if (!("problem" in slip)) throw new Error("the core refuses the slip");
+  // A slip, "90 %" written the way the row shows it; then a type change that breaks a use.
+  for (const [typed, why] of [
+    ["90 %", slip.problem.message],
+    [
+      "4m",
+      "'$thr' is a duration (4m); a power target is expected here, e.g. 95% or 250w",
+    ],
+  ] as const) {
+    await user.clear(value);
+    await user.type(value, `${typed}{Enter}`);
+    await waitFor(() =>
+      expect(
+        within(form).getByText(`${why}. Nothing was changed.`, {
+          exact: false,
+        }),
+      ).toBeTruthy(),
+    );
+    // What was typed stays in the box to correct; the text, the outline and the history are as they were.
+    expect((value as HTMLInputElement).value).toBe(typed);
+    expect(textOf(box)).toBe(text("vars-editor"));
+    expect(screen.queryByText(/The saved workout is unchanged/)).toBeNull();
+    expect(
+      screen.queryByText(/The outline waits|Fix the text to edit the outline/),
+    ).toBeNull();
+    expect((undoButton() as HTMLButtonElement).disabled).toBe(true);
+  }
+});
+
+test("while a compile is pending no value is shown, never a stale one (#787)", async () => {
+  const { b, user, box } = await open("vars-editor");
+  await waitFor(() => expect(varRow("$rest = $on / 2 · 2:00")).toBeTruthy());
+  let release = () => {};
+  b.compileGate = new Promise<void>((r) => (release = r));
   await user.click(varRow("$thr = 95 %"));
   const value = screen.getByRole("textbox", { name: "Value" });
   await user.clear(value);
-  await user.type(value, "4m{Enter}");
-  await waitFor(() => expect(textOf(box)).toBe(text("vars-thr-duration")));
-  expect(screen.getByText(/'\$thr' is a duration \(4m\)/)).toBeTruthy();
-  expect(screen.getByText(/The saved workout is unchanged/)).toBeTruthy();
-  expect((undoButton() as HTMLButtonElement).disabled).toBe(true);
+  await user.type(value, "90%{Enter}");
+  await waitFor(() => expect(textOf(box)).toBe(text("vars-thr-90")));
+  const onRow = () =>
+    within(outline())
+      .getAllByRole("option")
+      .map((o) => o.textContent?.replace("in the repeat above, ", ""))
+      .find((t) => t?.startsWith("On"));
+  expect(onRow()).toBe("On · $on · $thr");
+  expect(varRow("$rest = …")).toBeTruthy();
+  b.compileGate = null;
+  release();
+  await waitFor(() => expect(onRow()).toBe("On · $on (4:00) · $thr (90 %)"));
+  expect(varRow("$rest = $on / 2 · 2:00")).toBeTruthy();
+});
+
+test("only a box that can hold a variable gets the bound note: a label is words (#787)", () => {
+  const props = {
+    version: 0,
+    vals: new Map(),
+    blocked: null,
+    onApply: () => {},
+    onRefuse: () => {},
+    refusal: null,
+  };
+  const step: WorkoutNode = {
+    type: "step",
+    id: "s",
+    label: "$5 coffee stop",
+    end: { kind: "time", s: 60 },
+    target: { kind: "pct_ftp", value: 50 },
+    cadence: null,
+  };
+  const { unmount } = render(<BlockForm node={step} {...props} />);
+  expect(screen.queryByText(/a number in its place/)).toBeNull();
+  unmount();
+  render(
+    <BlockForm
+      node={{ ...step, target: { kind: "pct_ftp", value: { var: "thr" } } }}
+      {...props}
+    />,
+  );
+  expect(
+    screen.getByText(
+      "$thr: a number in its place changes this step only; edit $thr under Variables to change every use.",
+    ),
+  ).toBeTruthy();
 });
 
 test("deleting a used variable is refused with its uses; Inline replaces them as one undo step", async () => {

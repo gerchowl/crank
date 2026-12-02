@@ -17,8 +17,8 @@ use crate::dto::{
     CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, DslTree, EstimateView,
     HistoryEntry, KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, ReleaseReason,
     ResolvedView, RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord,
-    RideStatusView,
-    RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft, WorkoutSummary,
+    RideStatusView, RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft,
+    WorkoutSummary,
 };
 use crate::error::{ApiError, ErrorCode};
 use crate::keeper::channel::{Channels, LinkSink};

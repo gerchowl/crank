@@ -503,19 +503,16 @@ export function withDeclaration(
 }
 
 /**
- * A structural edit's text as the core read it (`parse_dsl`; ADR-0008 §2.12, a variable edit): a parsed answer is
- * committed with that text as one undo step, the selection following its path; an invalid one is a draft error shown
- * like any other, the text in the view with the core's problem and the saved state untouched (never a half-applied
- * tree).
+ * A structural edit's text as the core read it (`parse_dsl`; ADR-0008 §2.12, a variable edit), committed with that text
+ * as one undo step, the selection following its path. A text the core refuses never gets here: the form that wrote it
+ * says why and nothing changes (DESIGN §5.7), so it is never a draft error that would hold the outline.
  */
 export function rewritten(
   s: EditorState,
   text: string,
-  answer: DslParse,
+  answer: Extract<DslParse, { outcome: "parsed" }>,
 ): EditorState {
   if (s.lock) return s;
-  if (answer.outcome === "invalid")
-    return { ...s, draft: text, problem: answer.problem, typing: null };
   const at = s.selection === null ? null : pathOf(s.saved.nodes, s.selection);
   const follow = at === null ? null : (nodeAt(answer.nodes, at)?.id ?? null);
   return applied(s, answer.nodes, text, follow, answer.vars ?? []);

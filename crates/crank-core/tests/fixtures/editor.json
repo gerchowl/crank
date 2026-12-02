@@ -5329,6 +5329,15 @@
     },
     "text": "$thr = 4m\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%"
   },
+  "vars-thr-slip": {
+    "ftp": 250.0,
+    "problem": {
+      "length": 1,
+      "message": "Expected an operator (+, -, *, /) or the end of the declaration; got '%'",
+      "offset": 10
+    },
+    "text": "$thr = 90 %\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%"
+  },
   "warm-up-50-75": {
     "compiled": {
       "blocks": [

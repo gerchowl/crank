@@ -5,9 +5,8 @@ use crate::logging::Logging;
 use crank_core::{
     ApiError, AthleteModel, CompiledView, Core, CoreInfo, DeviceLinkInfo, DeviceRole, DslParse,
     DslTree, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView,
-    RidePlan,
-    RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink, VarDecl,
-    Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
+    RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink,
+    VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
 };
 use crank_engine::{MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts};
 use tauri::{State, ipc::Channel};

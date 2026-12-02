@@ -319,7 +319,8 @@ function valuesOf(n: WorkoutNode): Record<string, string> {
     out.min = String(Math.floor(n.end.s / 60));
     out.sec = String(n.end.s % 60);
   } else if (n.end.kind === "time" && n.end.s !== null) {
-    // A bound duration: both boxes show the name; a number in either unbinds it.
+    // A bound duration: Minutes shows the name, Seconds is empty; a number in either unbinds it (the name left in
+    // Minutes then counts as empty: `nodeFrom`).
     out.min = str(n.end.s);
     out.sec = "";
   }
@@ -354,8 +355,14 @@ export function nodeFrom(
   }
   let end = n.end;
   if (end.kind === "time" && (changed("min") || changed("sec"))) {
-    // An empty box beside a filled one counts as 0 (a step whose duration the core holds as none shows both empty).
-    const [rawMin, rawSec] = [(v.min ?? "").trim(), (v.sec ?? "").trim()];
+    // An empty box beside a filled one counts as 0 (a step whose duration the core holds as none shows both empty). A
+    // bound duration's name left in Minutes is empty too: a number in Seconds alone unbinds it (DESIGN §5.7).
+    const nameLeft =
+      end.s !== null && typeof end.s === "object" && !changed("min");
+    const [rawMin, rawSec] = [
+      nameLeft ? "" : (v.min ?? "").trim(),
+      (v.sec ?? "").trim(),
+    ];
     const min =
       rawMin === "" && rawSec !== ""
         ? { ok: true as const, value: 0 }
@@ -483,14 +490,19 @@ export function BlockForm({
         fields?.some((f) => f.key === "from" || f.key === "to") &&
           "A ramp end can be auto: it takes the power of the block next to it.",
       ];
-  // A box that shows a variable says its value, and that a number there changes this node only (ADR-0008 §2.12).
-  const names = [...new Set(Object.values(valuesOf(node)))]
-    .filter((x) => x.startsWith("$"))
-    .map((x) => x.slice(1));
+  // A box that shows a variable says its value, and that a number there changes this node only (ADR-0008 §2.12). Only
+  // the boxes that can hold one: a label is words, so a label that starts with "$" is no reference.
+  const names = [
+    ...new Set(
+      Object.entries(valuesOf(node))
+        .filter(([key, x]) => key !== "label" && x.startsWith("$"))
+        .map(([, x]) => x.slice(1)),
+    ),
+  ];
   for (const name of names) {
     const val = vals.get(name);
     notes.push(
-      `$${name}${val ? ` is ${valueText(val.unit, val.value)}` : ""}: a number in its place changes this ${isRepeat ? "repeat" : "step"} only; edit $${name} under Variables to change every use.`,
+      `$${name}${val?.value != null ? ` is ${valueText(val.unit, val.value)}` : ""}: a number in its place changes this ${isRepeat ? "repeat" : "step"} only; edit $${name} under Variables to change every use.`,
     );
   }
   return (

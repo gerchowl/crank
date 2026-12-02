@@ -49,7 +49,7 @@ import {
   type EditorState,
   type Saved,
 } from "./model";
-import { declText, describe, values, type Values } from "./labels";
+import { NO_VALUES, declText, describe, values, type Values } from "./labels";
 import {
   BlockForm,
   OutlineToolbar,
@@ -345,8 +345,15 @@ export function WorkoutEditor({
     saved: opened.saved,
   });
   const [compiled, setCompiled] = useState<CompiledView | null>(start.compiled);
-  // The core's value of each variable, from the last compile; none while the compile is refused (never a stale one).
-  const [vals, setVals] = useState<Values>(() => values(start.compiled?.vars));
+  // The core's value of each variable, with the saved tree it was compiled from: shown only for that tree, so while a
+  // compile is pending or refused the rows show none ("$rest = …"), never a stale value (DESIGN §5.7).
+  const [valsFor, setValsFor] = useState<{
+    saved: Saved | null;
+    vals: Values;
+  }>(() => ({
+    saved: start.compiled ? opened.saved : null,
+    vals: values(start.compiled?.vars),
+  }));
   // The variable whose form is open (ADR-0008 §2.12).
   const [openVar, setOpenVar] = useState<string | null>(null);
   // A command that failed: the compile of the saved tree, the last parse, the last save. Each clears on its own next
@@ -397,6 +404,7 @@ export function WorkoutEditor({
   // is no longer saved is dropped. A copy's first tree is the library's, already compiled; a new workout's is not.
   const saved = s.saved;
   const meta = s.workout;
+  const vals = valsFor.saved === saved ? valsFor.vals : NO_VALUES;
   const compiledFor = useRef<Saved | null>(start.compiled ? saved : null);
   useEffect(() => {
     if (compiledFor.current === saved) return;
@@ -412,10 +420,10 @@ export function WorkoutEditor({
       compiledFor.current = saved;
       if (r.status === "ok") {
         setCompiled(r.data);
-        setVals(values(r.data.vars));
+        setValsFor({ saved, vals: values(r.data.vars) });
         setCompileFailure(null);
       } else {
-        setVals(values(null));
+        setValsFor({ saved, vals: NO_VALUES });
         setCompileFailure(r.error);
       }
     });
@@ -495,8 +503,9 @@ export function WorkoutEditor({
   /**
    * Edit a variable (ADR-0008 §2.12): the core prints the workout, the declaration's line is written with the new
    * expression, and the core reads that text back. Read, it is committed as one undo step and every use follows; not
-   * read (a type change that breaks a use), it is a draft error shown in the text like any other, the saved workout
-   * untouched. Refused as an outline edit is when the workout or the text changed meanwhile.
+   * read (a slip such as "90 %", or a type change that breaks a use), it is refused in the form with the core's message
+   * and nothing changes: the text and the outline stay as they were (DESIGN §5.7). Refused as an outline edit is when
+   * the workout or the text changed meanwhile.
    */
   const editVar = async (index: number, name: string, expr: string) => {
     if (checking.current || outlineBlocked) return;
@@ -515,16 +524,19 @@ export function WorkoutEditor({
       const text = withDeclaration(printed.data, index, name, expr.trim());
       const back = await api(commands.parseDsl(text, s.workout.ftp));
       if (back.status !== "ok") return refuse(back.error.message);
+      if (back.data.outcome === "invalid")
+        return refuse(back.data.problem.message);
       if (latest.current.saved !== base)
         return refuse("The workout changed while this edit was checked.");
       if (latest.current.draft !== base.text)
         return refuse("The text was edited while this edit was checked.");
+      const read = back.data;
       setOutlineRefusal(null);
       setOutlineDone(null);
       setS((st) =>
         st.saved !== base || st.draft !== base.text
           ? st
-          : rewritten(st, text, back.data),
+          : rewritten(st, text, read),
       );
     } finally {
       checking.current = false;

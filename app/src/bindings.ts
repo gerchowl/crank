@@ -1940,7 +1940,10 @@ export type VarView = {
 	name: string,
 	/**  Its type. */
 	unit: Unit,
-	/**  Its value to three decimals, in its unit (seconds for a duration). */
+	/**
+	 *  Its value to three decimals, in its unit (seconds for a duration); `None` for a value no
+	 *  literal can write, which an unused declaration may hold (ADR-0008 §2.8 "Checks").
+	 */
 	value: number | null,
 	/**  Its expression as the canonical text prints it (`$on / 2`, `95%`). */
 	expr: string,

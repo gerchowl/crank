@@ -1,12 +1,11 @@
 // Variables and auto ramps in the editor model and the outline's words (ADR-0008 §2.5, §2.12, #744), on trees the core
 // produced (editorFixture.ts answers only from the core's own answers, crates/crank-core/tests/fixtures/editor.json):
-// a variable edit is one undo step through print → parse, and one that breaks a use is a draft error, never a
-// half-applied tree; an edit of a bound value in one block unbinds it there; a used variable is not deleted; Inline is
+// a variable edit is one undo step through print → parse, and one the core does not read is its problem, for the
+// form to say (never a draft error, never a half-applied tree); an edit of a bound value in one block unbinds it there; a used variable is not deleted; Inline is
 // one undo step; an AI rewrite keeps references to declared variables and cannot change a declaration.
 import { describe, expect, it } from "vitest";
 import type { VarView, WorkoutBlock, WorkoutNode } from "../bindings";
 import { DRAFTS, editorCommands } from "../views/editorFixture";
-import { watts } from "../ride/Timeline";
 import { blockWatts, declText, describe as label, values } from "./labels";
 import {
   applied,
@@ -146,7 +145,7 @@ describe("outline words (ADR-0008 §2.5, §2.12)", () => {
       "8:00 · ramp 45–70 %",
     );
   });
-  it("the block list says (auto) after a pinned end, in whole watts", () => {
+  it("the block list writes every block one way, in whole watts, (auto) after a pinned end", () => {
     const b = (over: Partial<WorkoutBlock>): WorkoutBlock => ({
       path: [0],
       iteration: [],
@@ -161,16 +160,18 @@ describe("outline words (ADR-0008 §2.5, §2.12)", () => {
       pinnedTo: false,
       ...over,
     });
-    expect(blockWatts(b({ pinnedTo: true }), watts)).toBe("113 → 238 W (auto)");
-    expect(blockWatts(b({ pinnedFrom: true }), watts)).toBe(
-      "113 (auto) → 238 W",
-    );
-    expect(blockWatts(b({}), watts)).toBe(watts(b({})));
+    expect(blockWatts(b({ pinnedTo: true }))).toBe("113 → 238 W (auto)");
+    expect(blockWatts(b({ pinnedFrom: true }))).toBe("113 (auto) → 238 W");
+    // A plain ramp as a pinned one (#787: not "112.5–237.5 W" beside "113 → 238 W (auto)").
+    expect(blockWatts(b({}))).toBe("113 → 238 W");
+    expect(blockWatts(b({ powerFrom: 150, powerTo: 150 }))).toBe("150 W");
+    expect(blockWatts(b({ powerFrom: 150.4, powerTo: null }))).toBe("150 W");
+    expect(blockWatts(b({ powerFrom: null, powerTo: null }))).toBe("");
   });
   it("the core's compile of an auto ramp marks the pinned end", () => {
     const d = DRAFTS["vars-editor"]!;
     if (!("compiled" in d)) throw new Error("compiles");
-    expect(blockWatts(d.compiled.blocks[0]!, watts)).toBe("113 → 238 W (auto)");
+    expect(blockWatts(d.compiled.blocks[0]!)).toBe("113 → 238 W (auto)");
     expect(label(find(tree("vars-editor").nodes, "Warm-up"))).toBe(
       "Warm-up · 8:00 · ramp 45 % → auto",
     );
@@ -199,7 +200,7 @@ describe("uses and delete (ADR-0008 §2.12)", () => {
 });
 
 describe("a variable edit (ADR-0008 §2.12)", () => {
-  /** The view's variable edit: print, write the declaration, read it back, hand the answer in. */
+  /** The view's variable edit: print, write the declaration, read it back; a read answer is handed in. */
   const edit = (name: string, index: number, v: string, expr: string) => {
     const s = opened(name);
     const printed = core.print_dsl(
@@ -207,10 +208,17 @@ describe("a variable edit (ADR-0008 §2.12)", () => {
       s.saved.nodes as never,
     );
     const t = withDeclaration(printed, index, v, expr);
-    return { s, t, next: rewritten(s, t, parse(t)) };
+    const answer = parse(t);
+    return {
+      s,
+      t,
+      answer,
+      next: answer.outcome === "parsed" ? rewritten(s, t, answer) : null,
+    };
   };
   it("changes every use as one undo step, through the core's text", () => {
     const { s, t, next } = edit("vars-editor", 0, "thr", "90%");
+    if (!next) throw new Error("the core reads it");
     expect(t).toBe(text("vars-thr-90"));
     expect(next.saved.text).toBe(t);
     expect(next.draft).toBe(t);
@@ -222,15 +230,18 @@ describe("a variable edit (ADR-0008 §2.12)", () => {
     expect(back.past).toHaveLength(0);
     expect(redo(back).saved.text).toBe(t);
   });
-  it("a type change that breaks a use is a draft error, the saved workout untouched", () => {
-    const { s, t, next } = edit("vars-editor", 0, "thr", "4m");
-    expect(t).toBe(text("vars-thr-duration"));
-    expect(next.saved).toBe(s.saved);
-    expect(next.draft).toBe(t);
-    expect(next.problem?.message).toBe(
+  it("a value the core does not read (a type change, a slip) is its problem, for the form to say", () => {
+    const type = edit("vars-editor", 0, "thr", "4m");
+    expect(type.t).toBe(text("vars-thr-duration"));
+    expect(type.next).toBeNull();
+    expect(
+      type.answer.outcome === "invalid" && type.answer.problem.message,
+    ).toBe(
       "'$thr' is a duration (4m); a power target is expected here, e.g. 95% or 250w",
     );
-    expect(canUndo(next)).toBe(false);
+    const slip = edit("vars-editor", 0, "thr", "90 %");
+    expect(slip.t).toBe(text("vars-thr-slip"));
+    expect(slip.next).toBeNull();
   });
 });
 
@@ -313,6 +324,33 @@ describe("the step form's ramp ends (ADR-0008 §2.1)", () => {
     expect(nodeFrom(plain.node, { ...form, from: "AUTO", to: "70" })).toEqual({
       ok: true,
       node: { ...step, target: { kind: "auto_ramp", from: null, to: 70 } },
+    });
+  });
+  it("a bound duration is unbound by a number in either box (#787)", () => {
+    const bound: WorkoutNode = {
+      ...step,
+      end: { kind: "time", s: { var: "on" } },
+      target: { kind: "pct_ftp", value: { var: "thr" } },
+    };
+    const shown = { label: "Warm-up", min: "$on", sec: "", value: "$thr" };
+    expect(nodeFrom(bound, shown)).toEqual({ ok: true, node: bound });
+    // Seconds alone: the name left in Minutes counts as empty.
+    expect(nodeFrom(bound, { ...shown, sec: "30" })).toEqual({
+      ok: true,
+      node: { ...bound, end: { kind: "time", s: 30 } },
+    });
+    expect(nodeFrom(bound, { ...shown, min: "5" })).toEqual({
+      ok: true,
+      node: { ...bound, end: { kind: "time", s: 300 } },
+    });
+    expect(nodeFrom(bound, { ...shown, min: "5", sec: "30" })).toEqual({
+      ok: true,
+      node: { ...bound, end: { kind: "time", s: 330 } },
+    });
+    // A name typed into Minutes is no number.
+    expect(nodeFrom(bound, { ...shown, min: "$rest" })).toEqual({
+      ok: false,
+      why: "Minutes: enter a number",
     });
   });
   it("anything else in a ramp end is refused, saying both readings", () => {

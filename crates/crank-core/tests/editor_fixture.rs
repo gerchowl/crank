@@ -15,7 +15,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 const FTP: f64 = 250.0;
 
 /// `(name, text)`: the drafts the app's tests and design scenes type or load.
-const DRAFTS: [(&str, &str); 34] = [
+const DRAFTS: [(&str, &str); 35] = [
     (
         "sweet-spot",
         "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
@@ -114,6 +114,11 @@ const DRAFTS: [(&str, &str); 34] = [
     (
         "vars-thr-duration",
         "$thr = 4m\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    ),
+    (
+        // A slip in the Value box: "90 %" written the way the row shows it (#787).
+        "vars-thr-slip",
+        "$thr = 90 %\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
     ),
     (
         "vars-on-inlined",

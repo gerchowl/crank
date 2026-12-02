@@ -339,6 +339,13 @@ did not come from text:
   as a count is an error);
 - a progression may be negative (it is today: `[-10w]`).
 
+A declaration itself is not range-checked: its expression must evaluate (checked arithmetic, above), and its value is
+checked only where a block uses it, so an unused `$big = 100000000000000000000000000000000000w` parses and is saved.
+Showing such a value never refuses the workout (#787): the editor's view of a declaration (`compile_workout`'s `vars`)
+carries no value for one that no literal can write (rounding it to three decimals exceeds the exact numeric range), and
+the outline shows "—" there; opening, compiling and loading the workout are unaffected. Rejected: range-checking every
+declaration at parse, which would make a workout already saved unopenable and refuse a value nothing uses.
+
 The compiler's existing `.max(0.)` in `target_watts` still applies to targets that a **negative progression** drives
 below zero; that is today's behaviour (reference parity), not something variables add, and it is tracked in #696.
 

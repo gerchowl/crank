@@ -299,6 +299,32 @@ async fn ride_this_loads_the_saved_workout_by_its_id() {
     assert!(core.ride_status().await.unwrap().status.loaded);
 }
 
+/// ADR-0008 §2.8 "Checks": the parser checks a value where a block uses it, so an unused
+/// declaration may hold one no literal can write. A workout saved with it opens, compiles and
+/// loads; its view shows the value as none.
+#[tokio::test(start_paused = true)]
+async fn an_unused_value_too_large_to_show_never_refuses_the_workout() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    let found = core.devices_scan(None).await.unwrap();
+    let trainer = found.iter().find(|d| d.trainer).unwrap();
+    core.device_pair(trainer.id.clone(), DeviceRole::Trainer)
+        .await
+        .unwrap();
+    let text = "$big = 100000000000000000000000000000000000w\n\n10m 50%";
+    let id = core
+        .workout_save(None, draft(&core, "Big", text).await)
+        .await
+        .unwrap();
+    let detail = core.workout_get(id.clone()).await.unwrap();
+    assert_eq!(detail.compiled.vars.len(), 1);
+    assert_eq!(detail.compiled.vars[0].value, None);
+    let view = core.compile_workout(detail.workout.clone()).await.unwrap();
+    assert_eq!(view.vars[0].value, None);
+    let loaded = core.ride_load(Some(id.clone())).await.unwrap();
+    assert_eq!(loaded.workout_id.as_deref(), Some(id.as_str()));
+}
+
 /// #110: a loaded ride runs, and shows, the workout as loaded: editing or deleting the library
 /// workout afterwards leaves the ride's plan unchanged, before and after Start.
 #[tokio::test(start_paused = true)]

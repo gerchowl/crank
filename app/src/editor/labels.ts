@@ -20,6 +20,8 @@ import { formatDuration } from "../views/Workouts";
 export type Values = ReadonlyMap<string, VarView>;
 export const values = (vars: readonly VarView[] | null | undefined): Values =>
   new Map((vars ?? []).map((v) => [v.name, v]));
+/** No values: the compile is pending or refused. */
+export const NO_VALUES: Values = new Map();
 
 /** A value of `unit` as the outline writes it: "95 %", "250 W", "4:00", "3" (a fraction of a second in seconds). */
 export function valueText(unit: Unit, value: number | null): string {
@@ -127,14 +129,15 @@ export const UNIT_NAME: Record<Unit, string> = {
 };
 
 /**
- * A compiled block's watts in the block list (ADR-0008 §2.5): as `watts` gives them, except that a ramp with a pinned
- * end says "(auto)" after that end, in whole watts: "113 → 238 W (auto)".
+ * A compiled block's watts in the block list (DESIGN §5.7; ADR-0008 §2.5), one rule for every block, in whole watts: a
+ * steady block "150 W", a ramp "113 → 175 W", and an end pinned to its neighbour says "(auto)" after it: "113 → 238 W
+ * (auto)". Empty for a block with no power target (heart rate, free).
  */
-export function blockWatts(
-  b: WorkoutBlock,
-  watts: (b: WorkoutBlock) => string,
-): string {
-  if (!b.pinnedFrom && !b.pinnedTo) return watts(b);
+export function blockWatts(b: WorkoutBlock): string {
+  if (b.powerFrom === null) return "";
   const w = (x: number | null) => (x === null ? "—" : String(Math.round(x)));
+  const pinned = b.pinnedFrom || b.pinnedTo;
+  if (!pinned && (b.powerTo === null || b.powerTo === b.powerFrom))
+    return `${w(b.powerFrom)} W`;
   return `${w(b.powerFrom)}${b.pinnedFrom ? " (auto)" : ""} → ${w(b.powerTo)} W${b.pinnedTo ? " (auto)" : ""}`;
 }

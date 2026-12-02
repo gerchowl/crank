@@ -644,8 +644,9 @@ pub struct VarView {
     pub name: String,
     /// Its type.
     pub unit: Unit,
-    /// Its value to three decimals, in its unit (seconds for a duration).
-    pub value: f64,
+    /// Its value to three decimals, in its unit (seconds for a duration); `None` for a value no
+    /// literal can write, which an unused declaration may hold (ADR-0008 §2.8 "Checks").
+    pub value: Option<f64>,
     /// Its expression as the canonical text prints it (`$on / 2`, `95%`).
     pub expr: String,
 }

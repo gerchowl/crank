@@ -111,6 +111,8 @@ export interface Backend {
   loading: number;
   /** Hold the next `ride_load` answer until the gate opens. */
   gate: Promise<void> | null;
+  /** Hold every `compile_workout` answer while set, until it opens: a compile pending (DESIGN §5.7). */
+  compileGate: Promise<void> | null;
   /** A load started elsewhere is in flight: the channel's `loading` is set (ui.rs `Ui::load_started`). */
   coreLoading: boolean;
   /** The window's snapshot channel, which shows the load; `null`: none (a test of the commands alone). */
@@ -185,6 +187,7 @@ export function install(over: Partial<Backend> = {}): Backend {
     connectTimesOut: false,
     loading: 0,
     gate: null,
+    compileGate: null,
     coreLoading: false,
     ui: null,
     stage: {},
@@ -377,8 +380,13 @@ export function install(over: Partial<Backend> = {}): Backend {
           args.name as string,
           args.ftp as number | null,
         );
-      case "compile_workout":
-        return editor.compile_workout(args.workout as Workout);
+      case "compile_workout": {
+        const workout = args.workout as Workout;
+        const gate = b.compileGate;
+        return gate
+          ? gate.then(() => editor.compile_workout(workout))
+          : editor.compile_workout(workout);
+      }
       default:
         if (prev) return prev(cmd, payload);
         throw `command ${cmd} not found`;
