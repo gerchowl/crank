@@ -137,7 +137,8 @@ export function blockWatts(b: WorkoutBlock): string {
   if (b.powerFrom === null) return "";
   const w = (x: number | null) => (x === null ? "—" : String(Math.round(x)));
   const pinned = b.pinnedFrom || b.pinnedTo;
-  if (!pinned && (b.powerTo === null || b.powerTo === b.powerFrom))
+  // Compared as shown, in whole watts: 237.4 → 237.3 is the steady "237 W", never "237 → 237 W" (#793).
+  if (!pinned && (b.powerTo === null || w(b.powerTo) === w(b.powerFrom)))
     return `${w(b.powerFrom)} W`;
   return `${w(b.powerFrom)}${b.pinnedFrom ? " (auto)" : ""} → ${w(b.powerTo)} W${b.pinnedTo ? " (auto)" : ""}`;
 }

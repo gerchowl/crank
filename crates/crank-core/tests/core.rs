@@ -110,7 +110,8 @@ async fn built_in_workouts_list_and_compile() {
         let d = core.workout_get(w.id.clone()).await.unwrap();
         assert_eq!(d.workout.id, w.id);
         assert!(!d.compiled.blocks.is_empty(), "{}", w.id);
-        assert!((d.compiled.total_s - w.total_s).abs() < f64::EPSILON);
+        assert_eq!(w.error, None, "{}", w.id);
+        assert_eq!(Some(d.compiled.total_s), w.total_s);
         assert!(!d.dsl.is_empty());
     }
     let check = core

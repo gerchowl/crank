@@ -166,6 +166,11 @@ describe("outline words (ADR-0008 §2.5, §2.12)", () => {
     expect(blockWatts(b({}))).toBe("113 → 238 W");
     expect(blockWatts(b({ powerFrom: 150, powerTo: 150 }))).toBe("150 W");
     expect(blockWatts(b({ powerFrom: 150.4, powerTo: null }))).toBe("150 W");
+    // #793: the ends are compared after rounding, as they are shown.
+    expect(blockWatts(b({ powerFrom: 237.4, powerTo: 237.3 }))).toBe("237 W");
+    expect(blockWatts(b({ powerFrom: 237.4, powerTo: 237.6 }))).toBe(
+      "237 → 238 W",
+    );
     expect(blockWatts(b({ powerFrom: null, powerTo: null }))).toBe("");
   });
   it("the core's compile of an auto ramp marks the pinned end", () => {

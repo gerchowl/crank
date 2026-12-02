@@ -134,6 +134,16 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* A stored workout that does not compile (#793): its row says so under the name; the panel gives the reason. */
+.workouts-row-error {
+  display: block;
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.workouts-row-error [data-state-label] {
+  color: var(--status-warning);
+}
 
 /* The picked workout: its head, profile, Ride this, the compiled summary and the block list. */
 .workouts-detail-head {

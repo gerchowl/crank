@@ -1812,9 +1812,11 @@ impl Core {
     }
 
     /// The workout library: the built-ins, then the rider's workouts in the order first saved.
+    /// A stored workout that does not compile is listed with its reason
+    /// (`WorkoutSummary::error`) and never fails the list (#793).
     ///
     /// # Errors
-    /// `Storage` when the store fails, or a stored workout does not read or compile.
+    /// `Storage` when the store fails, or a stored workout does not read.
     #[expect(
         clippy::unused_async,
         reason = "every facade method is async (ADR-0001 §4)"

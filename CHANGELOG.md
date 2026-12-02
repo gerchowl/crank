@@ -231,6 +231,11 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Changed
 
+- The library's block list rounds a steady block to whole watts as it does a ramp ("238 W", formerly "237.5 W"; DESIGN
+  §5.7), and a block whose ends round to the same watt is steady ("237 W", never "237 → 237 W")
+  ([#793](https://github.com/gerchowl/crank/issues/793))
+- `WorkoutSummary` (`workouts_list`) gains `error`, and its `totalS` and `tss` are `null` for a stored workout that does
+  not compile ([#793](https://github.com/gerchowl/crank/issues/793))
 - Normalized power is computed run by run (ADR-0009 §2.3.1.1): the stored ride summary, the engine's live lap
   statistics and `interval_stats` no longer join power across a gap or a pause, and a lap or ride without a 30 s run
   of power has no NP. The stored summary takes its values from the analysis, so a ride with power on under half its
@@ -279,6 +284,12 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Fixed
 
+- A saved workout that uses a variable no longer breaks the library after the rider's FTP falls: the ≤ 400 % FTP
+  plausibility check is the parser's input check, as for a literal, never a refusal to compile a stored workout
+  (ADR-0008 §2.8), so `$p = 700w` saved at 250 W lists and opens at 170 W as `700w` does, and `ride_load` refuses
+  both on the trainer limit ("Target 700 W exceeds max 680 W"). A stored workout that genuinely does not compile is a
+  library row of its own ("Doesn't open", the reason in its panel, Delete still offered) and never fails the whole list
+  ([#793](https://github.com/gerchowl/crank/issues/793))
 - Loading a ride while "Release trainer" discards the loaded one no longer fails with "driver already connected"
   and leaves the trainer `not_found`: a ride's hold on the keeper is given back only once its devices are handed back
   (ADR-0002 §5.1.1), on every way a ride ends ([#573](https://github.com/gerchowl/crank/issues/573))

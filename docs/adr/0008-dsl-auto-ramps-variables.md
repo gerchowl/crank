@@ -330,7 +330,8 @@ identically and prints and parses back to the same values.
 did not come from text:
 
 - a power must be ≥ 0 (`$e = 40% - 50%` used as `5m $e` is −10 %: an error, never the compiler's clamp to 0 W);
-  a range's ends must be ordered (today's `ReversedPowerRange`); plausibility ≤ 400 % FTP as today;
+  a range's ends must be ordered (today's `ReversedPowerRange`); plausibility ≤ 400 % FTP as today, and exactly as
+  for a literal (below);
 - a duration must be what a duration literal can say: a whole number of seconds, 0 or more (`4m / 7` = 34.286 s and
   `1m - 2m` = −60 s are errors). After that the position's own checks apply exactly as for a literal: a time step of
   0 s is today's compile issue `InvalidDuration`, `hr<118 0s..4m` is valid, reversed `hr<` bounds are today's
@@ -338,6 +339,16 @@ did not come from text:
 - a repeat count must be a whole number ≥ 1, today's `InvalidRepeatCount` rule for a literal count (`$n = 7 / 2` used
   as a count is an error);
 - a progression may be negative (it is today: `[-10w]`).
+
+**Plausibility is input validation, never a refusal to compile (#793).** The ≤ 400 % FTP check depends on the FTP,
+and a stored workout is compiled at the athlete model's current FTP (ADR-0009 §2.1.4), which can fall after it was
+saved (`$p = 700w` is 280 % at 250 W and 412 % at 170 W). So it is made where a literal's is: by the parser, at the
+FTP it parses at, and by the compiler's `ExcessivePower` issue (error severity: above 4 × FTP or the trainer's maximum)
+at the FTP it compiles at. `resolve_vars` does not make it: a resolved value is exactly a literal, so a workout that
+uses a variable lists, opens and compiles at any FTP as the same workout written with literals does, and `workout_save`
+and `ride_load` refuse it, as they refuse that literal, through the error-severity issue. Rejected: re-checking at the
+compile FTP in `resolve_vars`, which made one such workout unopenable and the whole library unlistable after an FTP
+drop while its literal twin stayed listed.
 
 A declaration itself is not range-checked: its expression must evaluate (checked arithmetic, above), and its value is
 checked only where a block uses it, so an unused `$big = 100000000000000000000000000000000000w` parses and is saved.

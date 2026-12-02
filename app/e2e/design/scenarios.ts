@@ -194,6 +194,13 @@ export const SCENARIOS = [
     rows: ["$on = 4:00"],
     after: ["Delete $on"],
   },
+  // A stored workout that does not compile (#793) is a row of its own, "Doesn't open"; picked, the panel gives the
+  // core's reason and still offers Delete.
+  {
+    name: "workouts-broken",
+    ready: "role=button[name='Delete']",
+    picks: ["Old intervals"],
+  },
   { name: "devices-empty", ready: "role=button[name='Scan']" },
   {
     name: "devices-scanning",
@@ -390,6 +397,7 @@ export const WORKOUTS_SCENARIOS: readonly ScenarioName[] = [
   "workouts-vars",
   "workouts-editor-vars",
   "workouts-editor-vars-refused",
+  "workouts-broken",
 ];
 
 /** The fixtures of History and Review (#529): nothing on them is cut, and every control is inside the window. */

@@ -2073,14 +2073,20 @@ export type WorkoutSummary = {
 	id: string,
 	/**  Display name. */
 	name: string,
-	/**  Compiled duration, s. */
+	/**  Compiled duration, s; `None` for a workout that does not compile (`error`). */
 	totalS: number | null,
-	/**  Estimated training stress. */
+	/**  Estimated training stress; `None` for a workout that does not compile (`error`). */
 	tss: number | null,
 	/**  The FTP it is compiled at, W: the athlete model's current FTP (ADR-0009 §2.1.4). */
 	ftp: number | null,
 	/**  One of crank's own workouts: read-only, so editing it means a copy (DESIGN §5.7, #110). */
 	builtin: boolean,
+	/**
+	 *  Why a stored workout does not compile; `None` for one that does. One
+	 *  such workout is a row of its own and never fails the list (#793): `workout_get` answers
+	 *  the same reason, and `workout_delete` still removes it.
+	 */
+	error: string | null,
 };
 
 /**  Seconds in one HR zone. */

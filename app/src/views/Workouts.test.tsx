@@ -20,7 +20,9 @@ import { RideLoadNotice } from "./RideLoadNotice";
 import { resetRideLoad, startRideLoad } from "./rideLoad";
 import { block } from "../ride/rideBackend";
 import {
+  BROKEN,
   ERROR_ISSUE,
+  SUMMARIES,
   WARNING,
   apiError,
   compiled,
@@ -192,6 +194,48 @@ test("a workout the core cannot give shows the error instead of a summary", asyn
   );
   expect(screen.queryByRole("region", { name: "Compiled summary" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Ride this" })).toBeNull();
+});
+
+test("a stored workout that does not compile is a row of its own; picked, it gives the reason and can be deleted (#793)", async () => {
+  const b = install({ summaries: [...SUMMARIES, BROKEN] });
+  open();
+  // The rest of the library still lists.
+  expect(
+    await screen.findByRole("option", { name: /Sweet spot 3x12/ }),
+  ).toBeTruthy();
+  const row = screen.getByRole("option", { name: /Old intervals/ });
+  expect(row.textContent).toMatch(/Doesn’t open/);
+  expect(row.textContent).toMatch(/—, TSS —/);
+  await userEvent.click(row);
+  expect(
+    await screen.findByRole("heading", { name: "Old intervals" }),
+  ).toBeTruthy();
+  expect((await screen.findByRole("alert")).textContent).toContain(
+    BROKEN.error,
+  );
+  expect(screen.queryByRole("button", { name: "Ride this" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+  await userEvent.click(screen.getByRole("button", { name: "Delete" }));
+  const dialog = await screen.findByRole("dialog", {
+    name: "Delete Old intervals?",
+  });
+  await userEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+  await waitFor(() =>
+    expect(screen.queryByRole("option", { name: /Old intervals/ })).toBeNull(),
+  );
+  expect(b.calls.filter((c) => c.cmd === "workout_delete")).toEqual([
+    { cmd: "workout_delete", args: { id: "workout-broken" } },
+  ]);
+});
+
+test("the mock refuses a broken workout's get and load with the listed reason, as the core does", async () => {
+  install({ summaries: [...SUMMARIES, BROKEN] });
+  await expect(invoke("workout_get", { id: BROKEN.id })).rejects.toEqual(
+    apiError("storage", BROKEN.error!),
+  );
+  await expect(invoke("ride_load", { workoutId: BROKEN.id })).rejects.toEqual(
+    apiError("storage", BROKEN.error!),
+  );
 });
 
 test("a refused ride-load shows the core's reason and stays on the page", async () => {
