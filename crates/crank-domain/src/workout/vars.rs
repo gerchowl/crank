@@ -698,12 +698,17 @@ fn declare(decls: &[VarDecl]) -> Result<Env, ResolveError> {
 struct Resolver<'a> {
     env: &'a Env,
     ftp: f64,
+    /// Resolve only the uses of this name, keeping every other reference ([`inline_var`]).
+    only: Option<&'a str>,
 }
 impl Resolver<'_> {
     fn num(&self, n: &mut Num, slot: Slot, node: &str) -> Result<bool, ResolveError> {
         let Num::Var { var } = n else {
             return Ok(false);
         };
+        if self.only.is_some_and(|only| only != var) {
+            return Ok(false);
+        }
         let v = self
             .env
             .get(var)
@@ -918,9 +923,94 @@ pub fn resolve_vars(w: &Workout) -> Result<Workout, ResolveError> {
     Resolver {
         env: &env,
         ftp: w.ftp,
+        only: None,
     }
     .nodes(&mut out.nodes, 0)?;
     Ok(out)
+}
+
+/// A declaration's value, for showing it (ADR-0008 §2.12: "$rest = $on / 2 · 2:00"): the app
+/// shows the core's values and never evaluates an expression (§2.8).
+#[derive(Clone, Debug, PartialEq)]
+pub struct VarValue {
+    /// The variable's name, without the `$`.
+    pub name: String,
+    /// Its type.
+    pub unit: Unit,
+    /// Its exact value rounded to three decimals (the printer's precision for a `%` use, §2.8),
+    /// read as the DSL reads that literal: seconds for a duration.
+    pub value: f64,
+}
+
+/// The value of every declaration of `decls`, in declaration order.
+///
+/// # Errors
+/// As [`resolve_vars`] for the declarations: an unknown name, a duplicate or invalid
+/// declaration, an expression that does not evaluate, a bound exceeded.
+pub fn var_values(decls: &[VarDecl]) -> Result<Vec<VarValue>, ResolveError> {
+    let env = declare(decls)?;
+    env.0
+        .iter()
+        .map(|(name, v)| {
+            Ok(VarValue {
+                name: name.clone(),
+                unit: v.unit,
+                value: rounded_f64(&v.r, 3).map_err(|e| ResolveError::InvalidExpression {
+                    name: name.clone(),
+                    message: e.message(),
+                })?,
+            })
+        })
+        .collect()
+}
+
+/// `w` with the variable `name` inlined and its declaration deleted (ADR-0008 §2.8 "Rounding",
+/// §2.12 "Inline"): a use in a block becomes the literal its use resolves to (rounded for its
+/// position, exactly as [`resolve_vars`] rounds it), a use in a later declaration becomes
+/// `name`'s expression as a subtree (the printer adds the parentheses precedence needs). Every
+/// other reference is kept, so the result compiles exactly as `w` does.
+///
+/// # Errors
+/// As [`resolve_vars`] for `w` (an inline of a workout that does not resolve is refused, never
+/// done in part), and [`ResolveError::UnknownVariable`] when `name` is not declared.
+pub fn inline_var(w: &Workout, name: &str) -> Result<Workout, ResolveError> {
+    resolve_vars(w)?;
+    let env = declare(&w.vars)?;
+    let Some(decl) = w.vars.iter().find(|d| d.name == name) else {
+        return Err(ResolveError::UnknownVariable { name: name.into() });
+    };
+    let mut out = w.clone();
+    Resolver {
+        env: &env,
+        ftp: w.ftp,
+        only: Some(name),
+    }
+    .nodes(&mut out.nodes, 0)?;
+    out.vars = w
+        .vars
+        .iter()
+        .filter(|d| d.name != name)
+        .map(|d| VarDecl {
+            name: d.name.clone(),
+            expr: substitute(&d.expr, name, &decl.expr),
+        })
+        .collect();
+    Ok(out)
+}
+/// `e` with every reference to `name` replaced by `with`.
+fn substitute(e: &Expr, name: &str, with: &Expr) -> Expr {
+    match e {
+        Expr::Var { name: n } if n == name => with.clone(),
+        Expr::Lit { .. } | Expr::Var { .. } => e.clone(),
+        Expr::Neg { expr } => Expr::Neg {
+            expr: Box::new(substitute(expr, name, with)),
+        },
+        Expr::Bin { op, l, r } => Expr::Bin {
+            op: *op,
+            l: Box::new(substitute(l, name, with)),
+            r: Box::new(substitute(r, name, with)),
+        },
+    }
 }
 
 fn print_expr_into(e: &Expr, out: &mut String) {

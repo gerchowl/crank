@@ -140,6 +140,34 @@ test("mvp selectors: New workout, the editor, Save and Back", async ({
   await one(page, sel.newWorkout);
 });
 
+test("mvp selectors: variables, an auto ramp's block, Undo (#744)", async ({
+  page,
+}) => {
+  await open(page, "workouts-vars");
+  await (
+    await one(page, sel.workoutOption("Threshold with variables"))
+  ).click();
+  await expect(page.locator(sel.libraryBlocks)).toHaveCount(8);
+  await expect(page.locator(sel.libraryBlocks).first()).toContainText(
+    "113 → 238 W (auto)",
+  );
+  await (await one(page, 'role=button[name="Edit"s]')).click();
+  await expect(page.locator(sel.varRows)).toHaveCount(3);
+  await one(page, sel.outlineRow("On · $on (4:00) · $thr (95 %)"));
+  await one(page, sel.outlineRow("Warm-up · 8:00 · ramp 45 % → auto"));
+  await (await one(page, sel.varRow("$on = 4:00"))).click();
+  await expect(await one(page, sel.varValue)).toHaveValue("4m");
+  for (const word of ["Apply", "Inline", "Delete"] as const)
+    await one(page, sel.varButton(word, "on"));
+  // The step's form and the variable's are told apart.
+  await (
+    await one(page, sel.outlineRow("On · $on (4:00) · $thr (95 %)"))
+  ).click();
+  await expect(await one(page, sel.blockField("Power"))).toHaveValue("$thr");
+  await one(page, sel.blockApply);
+  await expect(await one(page, sel.editorUndo)).toBeDisabled();
+});
+
 test("mvp selectors: the Ready sheet", async ({ page }) => {
   await open(page, "ready");
   await one(page, sel.ride);

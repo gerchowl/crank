@@ -94,6 +94,8 @@ export const block = (
   powerTo: to,
   phase,
   durRangeS: null,
+  pinnedFrom: false,
+  pinnedTo: false,
 });
 
 /** Three blocks, 10 minutes: warm-up ramp, steady work, cool-down. */
@@ -659,6 +661,7 @@ export function installRide(over: Partial<RideWorld> = {}, ui: UiOptions = {}) {
             timeInZoneS: [0, 0, 0, 0, 0, 0, 0],
             issues: [],
             ftpW: 250,
+            vars: [],
           },
         } as unknown as RidePlan;
       }
@@ -683,6 +686,7 @@ export function installRide(over: Partial<RideWorld> = {}, ui: UiOptions = {}) {
             timeInZoneS: [0, 0, 0, 0, 0, 0, 0],
             issues: [],
             ftpW: 250,
+            vars: [],
           },
         } as unknown as WorkoutDetail;
       }

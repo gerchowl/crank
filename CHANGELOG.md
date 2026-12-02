@@ -10,6 +10,16 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- The workout editor shows and edits variables and auto ramps (ADR-0008 §2.5, §2.12, DESIGN §5.7): the outline's
+  first rows are the declarations under a Variables heading ("$thr = 95 %", "$rest = $on / 2 · 2:00"), a bound field
+  reads "On · $on (4:00) · $thr (95 %)" and an auto ramp "ramp auto → 75 %"; a variable's form edits its value (one
+  undo step through the core; one that breaks a use is a draft error), inlines it or deletes it (refused while used:
+  "$on is used by 2 blocks and 1 declaration ($rest)"); a number written over a bound value unbinds that block only
+  ("This step no longer uses $thr."); a ramp end in the step's form takes `auto`; the library's block list says
+  "(auto)" after a pinned end ("113 → 238 W (auto)"). The compiled view carries each declaration's value (`vars`) and
+  each block's `pinnedFrom` / `pinnedTo`; the new `inline_var` command inlines one variable. An AI rewrite's proposal
+  keeps references to declared variables and cannot change a declaration (`editor/model.ts` `proposal`, for #112)
+  ([#744](https://github.com/gerchowl/crank/issues/744))
 - Workout DSL auto ramps (ADR-0008 §2.1–§2.5): `ramp auto-75%`, `ramp 45%-auto` and `ramp auto-auto` pin an end to
   the block next to it on the ridden timeline, worked out for each occurrence with repeats, progression and `!last`
   applied (a pinned start takes the previous block's end power, a pinned end the next block's start power). Pinning to

@@ -45,6 +45,7 @@ export const compiled = (over: Partial<CompiledView> = {}): CompiledView => ({
   timeInZoneS: [300, 1200, 900, 600, 30, 120, 3661],
   issues: [],
   ftpW: 250,
+  vars: [],
   ...over,
 });
 export const detail = (
@@ -368,6 +369,13 @@ export function install(over: Partial<Backend> = {}): Backend {
         return editor.print_dsl(
           args.vars as VarDecl[],
           args.nodes as WorkoutNode[],
+        );
+      case "inline_var":
+        return editor.inline_var(
+          args.vars as VarDecl[],
+          args.nodes as WorkoutNode[],
+          args.name as string,
+          args.ftp as number | null,
         );
       case "compile_workout":
         return editor.compile_workout(args.workout as Workout);

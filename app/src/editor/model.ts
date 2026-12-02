@@ -16,9 +16,14 @@
 //   ownership"); otherwise an undo or redo selects the node the restored state was left with (each step records its
 //   selection), else it collapses to null.
 // - `lock` is the AI rewrite's (#112): while it is set every edit, undo, redo and selection change is refused.
+// - Variables (ADR-0008 §2.12): a variable edit, Inline and a variable's delete are structural edits through the core
+//   (`rewritten`, `applied`); this module knows where a name is used and never evaluates an expression (§2.8).
 import type {
   DslParse,
   DslProblem,
+  Expr,
+  Num,
+  PowerTarget,
   VarDecl,
   Workout,
   WorkoutNode,
@@ -391,3 +396,145 @@ export const setLock = (s: EditorState, lock: Lock | null): EditorState => ({
   ...s,
   lock,
 });
+
+// ---- variables (ADR-0008 §2.12) ------------------------------------------------------------------------------------
+
+const ref = (n: Num | null | undefined): string[] =>
+  n !== null && n !== undefined && typeof n === "object" ? [n.var] : [];
+function targetNums(t: PowerTarget): (Num | null)[] {
+  switch (t.kind) {
+    case "pct_ftp":
+    case "watts":
+      return [t.value];
+    case "range":
+      return [t.lo, t.hi];
+    case "ramp":
+    case "auto_ramp":
+      return [t.from, t.to];
+    case "hr":
+    case "free":
+      return [];
+  }
+}
+/** The names a node's own fields use (a repeat's count and progression, not its children's), each once, in order. */
+export function namesIn(n: WorkoutNode): string[] {
+  const nums: (Num | null)[] =
+    n.type === "repeat"
+      ? [
+          n.count,
+          n.progression?.wattsPerRep ?? null,
+          n.progression?.pctPerRep ?? null,
+        ]
+      : [
+          ...(n.end.kind === "time"
+            ? [n.end.s]
+            : n.end.kind === "hr_recovery"
+              ? [n.end.minS, n.end.maxS]
+              : []),
+          ...targetNums(n.target),
+        ];
+  return [...new Set(nums.flatMap(ref))];
+}
+/** The names an expression uses. */
+export function exprNames(e: Expr): string[] {
+  switch (e.kind) {
+    case "lit":
+      return [];
+    case "var":
+      return [e.name];
+    case "neg":
+      return exprNames(e.expr);
+    case "bin":
+      return [...exprNames(e.l), ...exprNames(e.r)];
+  }
+}
+/** Where `name` is used (ADR-0008 §2.12): the nodes whose own fields refer to it, and the declarations that do. */
+export function usesOf(
+  saved: Pick<Saved, "nodes" | "vars">,
+  name: string,
+): { nodes: string[]; decls: string[] } {
+  return {
+    nodes: flatten(saved.nodes)
+      .filter((r) => namesIn(r.node).includes(name))
+      .map((r) => r.node.id),
+    decls: saved.vars
+      .filter((d) => exprNames(d.expr).includes(name))
+      .map((d) => d.name),
+  };
+}
+const counted = (n: number, one: string) => `${n} ${one}${n === 1 ? "" : "s"}`;
+/**
+ * Why deleting the variable `name` is refused, with its uses ("$on is used by 2 blocks and 1 declaration ($rest)");
+ * null while nothing uses it, when it may be deleted (an unused variable is allowed and kept, ADR-0008 §2.6).
+ */
+export function deleteRefusal(
+  saved: Pick<Saved, "nodes" | "vars">,
+  name: string,
+): string | null {
+  const { nodes, decls } = usesOf(saved, name);
+  if (nodes.length === 0 && decls.length === 0) return null;
+  const parts = [
+    nodes.length > 0 ? counted(nodes.length, "block") : null,
+    decls.length > 0
+      ? `${counted(decls.length, "declaration")} (${decls.map((d) => `$${d}`).join(", ")})`
+      : null,
+  ].filter((p) => p !== null);
+  return `$${name} is used by ${parts.join(" and ")}`;
+}
+/**
+ * The names `before` uses that `after`, the same node edited in one block, no longer does: an edit of a bound value
+ * writes a number into that block only and unbinds it (ADR-0008 §2.12, "no longer uses $thr").
+ */
+export const unbound = (before: WorkoutNode, after: WorkoutNode): string[] =>
+  namesIn(before).filter((n) => !namesIn(after).includes(n));
+/**
+ * The text of a variable edit (ADR-0008 §2.12): the canonical text `printed` (`print_dsl`: the declarations first, one
+ * per line) with declaration `index` written as `$name = expr`. The core reads it back; the app never evaluates `expr`.
+ */
+export function withDeclaration(
+  printed: string,
+  index: number,
+  name: string,
+  expr: string,
+): string {
+  const lines = printed.split("\n");
+  lines[index] = `$${name} = ${expr}`;
+  return lines.join("\n");
+}
+
+/**
+ * A structural edit's text as the core read it (`parse_dsl`; ADR-0008 §2.12, a variable edit): a parsed answer is
+ * committed with that text as one undo step, the selection following its path; an invalid one is a draft error shown
+ * like any other, the text in the view with the core's problem and the saved state untouched (never a half-applied
+ * tree).
+ */
+export function rewritten(
+  s: EditorState,
+  text: string,
+  answer: DslParse,
+): EditorState {
+  if (s.lock) return s;
+  if (answer.outcome === "invalid")
+    return { ...s, draft: text, problem: answer.problem, typing: null };
+  const at = s.selection === null ? null : pathOf(s.saved.nodes, s.selection);
+  const follow = at === null ? null : (nodeAt(answer.nodes, at)?.id ?? null);
+  return applied(s, answer.nodes, text, follow, answer.vars ?? []);
+}
+
+/**
+ * Whether an AI rewrite's proposal for the selection may be offered (ADR-0008 §2.12; #112 shows it): `answer` is the
+ * core's reading of the workout's declarations (`print_dsl` of them alone), a blank line and the proposal's text. A
+ * reference to a declared variable of the right type is kept (the parser checks it); an undeclared or wrongly typed
+ * one is the parser's problem; a proposal that adds, removes or changes a declaration is refused, since the rewrite
+ * changes the selected node only. The nodes are the proposal's, references kept.
+ */
+export function proposal(
+  vars: readonly VarDecl[],
+  answer: DslParse,
+): { ok: true; nodes: WorkoutNode[] } | { ok: false; why: string } {
+  if (answer.outcome === "invalid")
+    return { ok: false, why: answer.problem.message };
+  if (JSON.stringify(answer.vars ?? []) !== JSON.stringify(vars))
+    return { ok: false, why: "A suggestion cannot change the variables" };
+  return { ok: true, nodes: answer.nodes };
+}

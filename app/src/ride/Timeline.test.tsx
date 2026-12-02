@@ -49,6 +49,8 @@ const block = (
   powerTo: w,
   phase,
   durRangeS: null,
+  pinnedFrom: false,
+  pinnedTo: false,
 });
 
 // DESIGN §18.3 "Strip labels" (#581): a block too short for its watts draws a leader and keeps its label for a screen reader.

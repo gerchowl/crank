@@ -27,6 +27,16 @@ export const backToLibrary: string;
 export function outlineTool(word: string): string;
 export const outlineRows: string;
 export const outlineSelected: string;
+export function outlineRow(words: string): string;
+export const varRows: string;
+export function varRow(words: string): string;
+export const varValue: string;
+export function varButton(
+  word: "Apply" | "Inline" | "Delete",
+  name: string,
+): string;
+export const editorUndo: string;
+export const libraryBlocks: string;
 export function blockField(label: string): string;
 export const blockApply: string;
 export const readySheet: (state: string) => string;

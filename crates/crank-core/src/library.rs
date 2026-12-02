@@ -197,7 +197,7 @@ impl Library {
         let e = self.get(store, id, ftp)?;
         Ok(WorkoutDetail {
             dsl: print_dsl(&e.workout.vars, &e.workout.nodes),
-            compiled: CompiledView::new(&e.compiled, ftp)?,
+            compiled: CompiledView::new(&e.compiled, ftp, &e.workout.vars)?,
             workout: e.workout,
             builtin: e.builtin,
         })

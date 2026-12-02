@@ -18,9 +18,11 @@
 //
 // The ride is a workout the walk builds and saves first (step 0, #110, #653): New workout, then the built-in "Sensor
 // check (3 min)" (crates/crank-core/src/library.rs `BUILTIN`) step by step from the outline (Add step, the step's form,
-// Apply; a Duplicate and a Delete on the way), which the real core prints as the text; a name, Save. It is ridden
-// through the library's Ride
-// this by its id (#643): 1 min each at 50 %, 80 % and 40 % of FTP. A fresh store's FTP is its prior, 250 W (ADR-0009
+// Apply; a Duplicate and a Delete on the way), which the real core prints as the text. Then (#744, ADR-0008) a variable
+// is declared and used in two blocks, with an auto ramp between the work and the cool-down, typed into the text; the
+// outline's old steps are deleted, the variable is edited from its row and that edit undone; a name, Save. It is
+// ridden through the library's Ride this by its id (#643): 1 min at $easy (50 %), 1 min at 80 %, a 30 s bridge pinned
+// at both ends, 1 min at $easy. A fresh store's FTP is its prior, 250 W (ADR-0009
 // §2.1.2); step 0b types in 300 W in Settings → Athlete model (#716), and the load compiles the workout at the model's
 // FTP (ADR-0009 §2.1.4), so its plan targets are 150 W, 240 W and 120 W, not the prior's 125, 200 and 100. The simulator's scan offers "crank sim trainer"
 // and "crank sim strap" (crates/crank-core/src/backend.rs `Backend::scan`), and its rider pedals on its own.
@@ -45,12 +47,18 @@ const WORKOUT_STEPS = [
 ];
 /** Its text as the core prints it (docs/DSL.md "Canonical printing": one top-level step per line). */
 const WORKOUT_DSL = '"Warm-up" 1m 50%\n"Work" 1m 80%\n"Cool-down" 1m 40%';
+/** The workout step 0 types over the outline-built one (#744): a variable in two blocks, an auto ramp between them. */
+const VARS_TYPED =
+  '$easy = 50%\n\n"Warm-up" 1m $easy\n"Work" 1m 80%\n"Bridge" 30s ramp auto-auto\n"Cool-down" 1m $easy\n';
+/** Its text as the core prints it once the outline-built steps are deleted. */
+const VARS_DSL =
+  '$easy = 50%\n\n"Warm-up" 1m $easy\n"Work" 1m 80%\n"Bridge" 30s ramp auto-auto\n"Cool-down" 1m $easy';
 /** A step step 0 types at the end of the text, then undoes (#759). */
 const TYPED_STEP = '"Spin" 1m 30%';
 /** The FTP step 0b types in, W: not the prior's 250 W, so the ride's targets show which one they were set from. */
 const FTP_W = 300;
-/** The plan's target per block, W (50 %, 80 %, 40 % of the FTP typed in). */
-const PLAN_W = [0.5, 0.8, 0.4].map((f) => Math.round(f * FTP_W));
+/** The plan's target per block, W ($easy = 50 %, 80 %, then the bridge and $easy again, of the FTP typed in). */
+const PLAN_W = [0.5, 0.8, 0.5].map((f) => Math.round(f * FTP_W));
 const TRAINER = "crank sim trainer";
 const STRAP = "crank sim strap";
 /** The waits of this spec. Each one waits for a condition. A slow condition fails with its message; nothing is retried. */
@@ -304,8 +312,46 @@ describe("MVP walk (#256 critical path, sim)", () => {
     await browser.keys([Key.Command, "z"]);
     await rows(3, "Cmd+Z after typing");
     await dslIs(WORKOUT_DSL, "Cmd+Z after typing");
+    // #744, ADR-0008: a variable declared and used in two blocks, an auto ramp bridging the work and the cool-down,
+    // typed at the start (where Cmd+Z left the cursor); the real core reads it. Then the outline-built steps, now the
+    // last three rows, are deleted from the outline (Delete selects the next row).
+    await $(sel.editorText).addValue(VARS_TYPED);
+    await rows(7, "the workout with a variable typed in");
+    await expect($(sel.varRow("$easy = 50 %"))).toBeDisplayed({ wait: UI_MS });
+    await $(sel.outlineRow("Warm-up · 1:00 · 50 %")).click();
+    for (const left of [6, 5, 4]) {
+      await $(sel.outlineTool("Delete")).click();
+      await rows(left, `Delete down to ${left} rows`);
+    }
+    await dslIs(VARS_DSL, "the outline-built steps deleted");
+    // ADR-0008 §2.12: each bound row shows the name with the core's value; the auto ramp reads as written.
+    const outlineWords = async () =>
+      (await $$(sel.outlineRows).map((r) => r.getText())).map((t) => t.trim());
+    expect(await outlineWords()).toEqual([
+      "Warm-up · 1:00 · $easy (50 %)",
+      "Work · 1:00 · 80 %",
+      "Bridge · 0:30 · ramp auto → auto",
+      "Cool-down · 1:00 · $easy (50 %)",
+    ]);
+    // A variable edit from its row is one commit through the core: every use follows; Undo restores the text.
+    await $(sel.varRow("$easy = 50 %")).click();
+    await $(sel.varValue).clearValue();
+    await $(sel.varValue).setValue("55%");
+    await $(sel.varButton("Apply", "easy")).click();
+    await dslIs(VARS_DSL.replace("50%", "55%"), "the variable edited");
+    await expect(
+      $(sel.outlineRow("Warm-up · 1:00 · $easy (55 %)")),
+    ).toBeDisplayed({ wait: UI_MS });
+    // Deleting a used variable is refused with its uses.
+    await $(sel.varButton("Delete", "easy")).click();
+    await expect($("#editor-outline-refused")).toHaveText(
+      "⚠ $easy is used by 2 blocks. Nothing was changed.",
+      { wait: UI_MS },
+    );
+    await $(sel.editorUndo).click();
+    await dslIs(VARS_DSL, "Undo of the variable edit");
     await $(sel.editorName).setValue(WORKOUT);
-    await dslIs(WORKOUT_DSL, "after naming");
+    await dslIs(VARS_DSL, "after naming");
     await expect($(sel.editorName)).toHaveValue(WORKOUT);
     await expect($(sel.editorButton("Save"))).toBeEnabled({ wait: UI_MS });
     await $(sel.editorButton("Save")).click();
@@ -417,6 +463,22 @@ describe("MVP walk (#256 critical path, sim)", () => {
     // #256: "pick a workout" (Workouts → the row → Ride this) loads the ride and opens the ride screen. The workout is
     // still picked from step 1b.
     await expect($(sel.linkRetry)).toBeDisplayed();
+    // #744, ADR-0008 §2.5: the library compiles the saved workout at the model's FTP; $easy is 50 % in both its
+    // blocks, and the bridge's ends are pinned to the work before it and the cool-down after it, each said "(auto)".
+    // Each row is its index, phase, length and watts; the watts follow the length.
+    const watts = (await $$(sel.libraryBlocks).map((b) => b.getText())).map(
+      (t) =>
+        t
+          .replace(/\s+/g, " ")
+          .trim()
+          .split(/ \d+:\d\d /)[1],
+    );
+    expect(watts).toEqual([
+      `${PLAN_W[0]} W`,
+      `${PLAN_W[1]} W`,
+      `${PLAN_W[1]} (auto) → ${PLAN_W[2]} W (auto)`,
+      `${PLAN_W[2]} W`,
+    ]);
     // The refused load is over before Ride this is pressed again: the button is enabled once the refusal has come back
     // and the frame no longer says `loading` (Workouts.tsx). The chip above can say "not found" a frame earlier.
     await expect($(sel.rideThis)).toBeEnabled({ wait: UI_MS });

@@ -14,9 +14,10 @@ use crate::analysis::{self, Executor};
 use crate::backend::{Backend, DeviceMode};
 use crate::dto::{
     AthleteModel, AthleteParamState, AthleteProposalView, AthleteSnapshotView, CompiledView,
-    CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, EstimateView, HistoryEntry,
-    KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, ReleaseReason, ResolvedView,
-    RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord, RideStatusView,
+    CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, DslTree, EstimateView,
+    HistoryEntry, KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, ReleaseReason,
+    ResolvedView, RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord,
+    RideStatusView,
     RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft, WorkoutSummary,
 };
 use crate::error::{ApiError, ErrorCode};
@@ -32,7 +33,9 @@ use crank_devices::{
     sim::{SimLatency, SimLoss},
 };
 use crank_domain::athlete::{AthleteParam, AthleteSnapshot, Entry, prior::SelfReportOrigin};
-use crank_domain::workout::{CompiledWorkout, VarDecl, Workout, WorkoutNode, parse_dsl, print_dsl};
+use crank_domain::workout::{
+    CompiledWorkout, VarDecl, Workout, WorkoutNode, inline_var, parse_dsl, print_dsl,
+};
 use crank_engine::{
     CommandError, Engine, EngineCmd, EngineHandle, MetricId, MonotonicClock, RideSetup, RideState,
     SeriesStore, StreamFrame, StreamId, StreamSnapshot, StreamStatus, SubId, SubscribeOpts, Tuning,
@@ -1930,6 +1933,42 @@ impl Core {
         Ok(print_dsl(&vars, &nodes))
     }
 
+    /// The editor's Inline (ADR-0008 §2.12): `nodes` and `vars` with the variable `name`
+    /// inlined and its declaration deleted, each use in a block replaced by the literal it
+    /// resolves to there and each use in a declaration by `name`'s expression
+    /// ([`crank_domain::workout::inline_var`]). The editor then prints and reads back the
+    /// result, as every outline edit. `ftp` is the reference FTP of the plausibility check of a
+    /// use, as `parse_dsl`'s.
+    ///
+    /// # Errors
+    /// `InvalidInput` when `name` is not declared or the tree does not resolve (an unknown
+    /// name, a type or value that does not fit its field): nothing is inlined in part.
+    #[expect(
+        clippy::unused_async,
+        reason = "every facade method is async (ADR-0001 §4)"
+    )]
+    pub async fn inline_var(
+        &self,
+        vars: Vec<VarDecl>,
+        nodes: Vec<WorkoutNode>,
+        name: String,
+        ftp: f64,
+    ) -> Result<DslTree, ApiError> {
+        let w = Workout {
+            id: String::new(),
+            name: String::new(),
+            ftp,
+            nodes,
+            vars,
+        };
+        let out = inline_var(&w, &name)
+            .map_err(|e| ApiError::new(ErrorCode::InvalidInput, e.to_string()))?;
+        Ok(DslTree {
+            vars: out.vars,
+            nodes: out.nodes,
+        })
+    }
+
     /// Compile a workout (an editor draft) to its timeline and summary, issues included: an
     /// error-severity issue is part of the answer, not a failure. A preview: it is compiled at
     /// the athlete model's current FTP, never the draft's own `ftp`, and labelled with it
@@ -1945,7 +1984,8 @@ impl Core {
     )]
     pub async fn compile_workout(&self, workout: Workout) -> Result<CompiledView, ApiError> {
         let ftp = self.current_ftp()?;
-        CompiledView::new(&LibraryEntry::at(workout, ftp, false)?.compiled, ftp)
+        let entry = LibraryEntry::at(workout, ftp, false)?;
+        CompiledView::new(&entry.compiled, ftp, &entry.workout.vars)
     }
 
     // ---- athlete model (ADR-0009 §2.1.3) ---------------------------------------
@@ -2364,7 +2404,7 @@ impl Core {
         let (workout, compiled) = self.resolve_workout(workout_id.as_deref(), ftp)?;
         let plan_view = (
             workout.clone(),
-            CompiledView::new(&compiled, ftp)?,
+            CompiledView::new(&compiled, ftp, &workout.vars)?,
             AthleteSnapshotView::try_from(&athlete)?,
         );
         let tuning = self.resolve_tuning()?;

@@ -1,7 +1,8 @@
 // Editing the tree from the outline (DESIGN §5.7 "Outline editing", #653): the outline's toolbar (add, duplicate,
 // wrap in a repeat, unwrap, move up and down, delete) and the selected node's form (label, duration, power; a repeat's
-// label and count). Both only build the next tree; WorkoutEditor commits it through the core (`print_dsl`, then
-// `parse_dsl` of that text) as one undo step, or shows the core's refusal. Nothing here parses or prints DSL.
+// label and count), and a variable's form (ADR-0008 §2.12: its value, Inline, Delete). They only build the next tree
+// or name the edit; WorkoutEditor commits it through the core (`print_dsl`, then `parse_dsl` of that text) as one undo
+// step, or shows the core's refusal. Nothing here parses, prints or evaluates DSL.
 import {
   ArrowDown,
   ArrowUp,
@@ -19,7 +20,14 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
-import type { Num, PowerTarget, WorkoutNode } from "../bindings";
+import type {
+  Num,
+  PowerTarget,
+  VarDecl,
+  VarView,
+  WorkoutNode,
+} from "../bindings";
+import { UNIT_NAME, valueText, type Values } from "./labels";
 import {
   afterRemoval,
   copyNode,
@@ -36,10 +44,15 @@ import {
 
 const icon = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
-/** An outline edit: the next tree, and the node to select (and focus) once it is committed. */
+/**
+ * An outline edit: the next tree (and declarations, when it changes them: Inline, a variable's delete), the node to
+ * select (and focus) once it is committed, and what to say once it is ("This step no longer uses $thr.").
+ */
 export interface OutlineChange {
   nodes: WorkoutNode[];
+  vars?: VarDecl[];
   select: string | null;
+  done?: string;
 }
 
 /** The step "Add step" inserts: 5 min at 50 % FTP, an easy block that compiles in any workout. */
@@ -238,8 +251,8 @@ export function OutlineToolbar({
 }
 
 /**
- * One value field's reading. Today a value is a number; ADR-0008 makes `auto` (a ramp end) and a `$name` variable
- * further readings of the same field, and a number written over a bound value unbinds it (§2.12).
+ * One value field's reading: a number, or `auto` in a ramp's end (ADR-0008 §2.1: pinned to the neighbouring block).
+ * A number written over a bound value unbinds it (§2.12); a box left showing `$name` keeps the reference (`nodeFrom`).
  */
 type Reading = { ok: true; value: number } | { ok: false; why: string };
 export function readValue(label: string, raw: string): Reading {
@@ -248,6 +261,15 @@ export function readValue(label: string, raw: string): Reading {
   return t !== "" && Number.isFinite(n)
     ? { ok: true, value: n }
     : { ok: false, why: `${label}: enter a number` };
+}
+/** A ramp end's reading: a number, or `auto` (null). */
+function readEnd(
+  label: string,
+  raw: string,
+): { ok: true; value: number | null } | { ok: false; why: string } {
+  if (raw.trim().toLowerCase() === "auto") return { ok: true, value: null };
+  const r = readValue(label, raw);
+  return r.ok ? r : { ok: false, why: `${label}: enter a number or auto` };
 }
 
 /** A form field: its accessible label, unit and value text. */
@@ -264,6 +286,7 @@ function powerFields(t: PowerTarget): Field[] | null {
     case "watts":
       return [{ key: "value", label: "Power", unit: "W" }];
     case "ramp":
+    case "auto_ramp":
       return [
         { key: "from", label: "Ramp from", unit: "% FTP" },
         { key: "to", label: "Ramp to", unit: "% FTP" },
@@ -273,16 +296,21 @@ function powerFields(t: PowerTarget): Field[] | null {
         { key: "lo", label: "Range low", unit: "% FTP" },
         { key: "hi", label: "Range high", unit: "% FTP" },
       ];
-    case "auto_ramp": // its fields (a number or `auto` per end) are #744's; the text edits it until then
     case "hr":
     case "free":
       return null;
   }
 }
-// A field bound to a variable shows its name; a changed box writes a number, which unbinds it (ADR-0008 §2.12). The
-// form's own handling of references (the value beside the name, "no longer uses $thr") is #744.
-const str = (n: Num | null) =>
-  n === null ? "" : typeof n === "object" ? `$${n.var}` : String(n);
+// A field bound to a variable shows its name, a ramp's pinned end `auto`; a changed box writes a number, which unbinds
+// it (ADR-0008 §2.12).
+const str = (n: Num | null, auto = false) =>
+  n === null
+    ? auto
+      ? "auto"
+      : ""
+    : typeof n === "object"
+      ? `$${n.var}`
+      : String(n);
 /** The form's values for `n`, as the fields show them. */
 function valuesOf(n: WorkoutNode): Record<string, string> {
   if (n.type === "repeat") return { label: n.label ?? "", count: str(n.count) };
@@ -290,10 +318,15 @@ function valuesOf(n: WorkoutNode): Record<string, string> {
   if (n.end.kind === "time" && typeof n.end.s === "number") {
     out.min = String(Math.floor(n.end.s / 60));
     out.sec = String(n.end.s % 60);
+  } else if (n.end.kind === "time" && n.end.s !== null) {
+    // A bound duration: both boxes show the name; a number in either unbinds it.
+    out.min = str(n.end.s);
+    out.sec = "";
   }
   const t = n.target as Record<string, unknown>;
+  const auto = n.target.kind === "auto_ramp";
   for (const f of powerFields(n.target) ?? [])
-    out[f.key] = str(t[f.key] as Num | null);
+    out[f.key] = str(t[f.key] as Num | null, auto);
   return out;
 }
 /**
@@ -344,12 +377,28 @@ export function nodeFrom(
   let target = n.target;
   const fields = powerFields(target);
   if (fields) {
+    const ramp = target.kind === "ramp" || target.kind === "auto_ramp";
     const t: Record<string, unknown> = { ...target };
+    // Which ends are `auto`: an auto ramp's null ends, then each changed end as read. (A plain ramp's null is a value
+    // the core holds as none, not `auto`: left as shown, it stays.)
+    const pinned =
+      target.kind === "auto_ramp" ? { from: target.from, to: target.to } : null;
+    const auto = new Set(
+      pinned ? (["from", "to"] as const).filter((k) => pinned[k] === null) : [],
+    );
     for (const f of fields.filter((f) => changed(f.key))) {
-      const r = readValue(f.label, v[f.key] ?? "");
+      const r = ramp
+        ? readEnd(f.label, v[f.key] ?? "")
+        : readValue(f.label, v[f.key] ?? "");
       if (!r.ok) return r;
       t[f.key] = r.value;
+      if (r.value === null) auto.add(f.key as "from" | "to");
+      else auto.delete(f.key as "from" | "to");
     }
+    // A ramp with an `auto` end is an auto ramp, one with two numbers a plain one (ADR-0008 §2.1: the same ramp, one
+    // spelling each).
+    if (ramp && fields.some((f) => changed(f.key)))
+      t.kind = auto.size > 0 ? "auto_ramp" : "ramp";
     target = t as PowerTarget;
   }
   return { ok: true, node: { ...n, label, end, target } };
@@ -363,6 +412,7 @@ export function nodeFrom(
 export function BlockForm({
   node,
   version,
+  vals,
   blocked,
   onApply,
   onRefuse,
@@ -371,6 +421,8 @@ export function BlockForm({
   node: WorkoutNode;
   /** The saved state the form shows: any change of it (a commit, undo or redo) shows the node's values afresh. */
   version: unknown;
+  /** The core's values of the variables, for the boxes that show a name. */
+  vals: Values;
   blocked: string | null;
   /** Commit `next` in place of `node`. */
   onApply: (next: WorkoutNode) => void;
@@ -428,7 +480,19 @@ export function BlockForm({
         node.end.kind !== "time" && "Its end is edited in Text.",
         !fields && "Its target is edited in Text.",
         node.cadence && "Its cadence is edited in Text.",
+        fields?.some((f) => f.key === "from" || f.key === "to") &&
+          "A ramp end can be auto: it takes the power of the block next to it.",
       ];
+  // A box that shows a variable says its value, and that a number there changes this node only (ADR-0008 §2.12).
+  const names = [...new Set(Object.values(valuesOf(node)))]
+    .filter((x) => x.startsWith("$"))
+    .map((x) => x.slice(1));
+  for (const name of names) {
+    const val = vals.get(name);
+    notes.push(
+      `$${name}${val ? ` is ${valueText(val.unit, val.value)}` : ""}: a number in its place changes this ${isRepeat ? "repeat" : "step"} only; edit $${name} under Variables to change every use.`,
+    );
+  }
   return (
     <form
       className="editor-block"
@@ -474,3 +538,93 @@ export function BlockForm({
 /** Replace `node` (by id) in `nodes` by `next`: the form's commit. */
 export const withNode = (nodes: readonly WorkoutNode[], next: WorkoutNode) =>
   replaceNode(nodes, next.id, [next]);
+
+/**
+ * A variable's form (ADR-0008 §2.12), opened from its Variables row: its **Value** (the expression, as the core prints
+ * it; the core reads the new one), **Apply** (every use follows, one undo step), **Inline** (each use replaced by its
+ * value, the variable deleted, one undo step) and **Delete** (refused while anything uses it).
+ */
+export function VarForm({
+  decl,
+  view,
+  blocked,
+  onApply,
+  onInline,
+  onDelete,
+  refusal,
+}: {
+  decl: VarDecl;
+  /** The core's value and text of it; null while it has given none. */
+  view: VarView | null;
+  blocked: string | null;
+  onApply: (expr: string) => void;
+  onInline: () => void;
+  onDelete: () => void;
+  /** Why the last action was refused, said under the buttons. */
+  refusal: ReactNode;
+}) {
+  const [value, setValue] = useState(view?.expr ?? "");
+  const id = useId();
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    if (blocked) return;
+    if (value.trim() !== (view?.expr ?? "")) onApply(value);
+  };
+  return (
+    <form
+      id="editor-var-form"
+      className="editor-block"
+      aria-labelledby={`${id}-h`}
+      onSubmit={submit}
+    >
+      <h4 id={`${id}-h`}>Variable ${decl.name}</h4>
+      <div className="editor-field">
+        <label htmlFor={`${id}-value`}>Value</label>
+        <input
+          id={`${id}-value`}
+          type="text"
+          spellCheck={false}
+          value={value}
+          disabled={blocked !== null}
+          aria-describedby={view ? `${id}-unit` : undefined}
+          onChange={(e) => setValue(e.target.value)}
+        />
+        {view && (
+          <span id={`${id}-unit`} className="editor-unit">
+            {UNIT_NAME[view.unit]}
+          </span>
+        )}
+      </div>
+      <p className="workouts-hint">
+        A value can use variables above it: $on / 2, $thr - 10%.
+      </p>
+      <div className="editor-actions">
+        {/* Named with the variable: the outline's toolbar and the step's form have an Apply and a Delete too. */}
+        <button
+          type="submit"
+          aria-label={`Apply $${decl.name}`}
+          disabled={blocked !== null}
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          aria-label={`Inline $${decl.name}`}
+          disabled={blocked !== null}
+          onClick={onInline}
+        >
+          Inline
+        </button>
+        <button
+          type="button"
+          aria-label={`Delete $${decl.name}`}
+          disabled={blocked !== null}
+          onClick={onDelete}
+        >
+          Delete
+        </button>
+      </div>
+      <div aria-live="polite">{refusal}</div>
+    </form>
+  );
+}

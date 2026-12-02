@@ -171,6 +171,29 @@ export const SCENARIOS = [
     ready: "#editor-unridden",
     clicks: ["New workout"],
   },
+  // Variables and an auto ramp (ADR-0008 §2.5, §2.12, #744): the library's block list marks the pinned end "(auto)".
+  {
+    name: "workouts-vars",
+    ready: "text=113 → 238 W (auto)",
+    picks: ["Threshold with variables"],
+  },
+  // The editor on it: the Variables rows, a variable's form, and a step bound to variables in its form.
+  {
+    name: "workouts-editor-vars",
+    ready: "role=form[name='Variable $on']",
+    picks: ["Threshold with variables"],
+    clicks: ["Edit"],
+    rows: ["On ·", "$on = 4:00"],
+  },
+  // Deleting a used variable is refused with its uses.
+  {
+    name: "workouts-editor-vars-refused",
+    ready: "#editor-outline-refused",
+    picks: ["Threshold with variables"],
+    clicks: ["Edit"],
+    rows: ["$on = 4:00"],
+    after: ["Delete $on"],
+  },
   { name: "devices-empty", ready: "role=button[name='Scan']" },
   {
     name: "devices-scanning",
@@ -364,6 +387,9 @@ export const WORKOUTS_SCENARIOS: readonly ScenarioName[] = [
   "workouts-mine",
   "workouts-delete-confirm",
   "workouts-editor-new",
+  "workouts-vars",
+  "workouts-editor-vars",
+  "workouts-editor-vars-refused",
 ];
 
 /** The fixtures of History and Review (#529): nothing on them is cut, and every control is inside the window. */

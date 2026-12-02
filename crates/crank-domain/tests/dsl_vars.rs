@@ -4,8 +4,8 @@ use crank_domain::route::parse_grade_profile;
 use crank_domain::workout::{
     CompileError, CompileOptions, DslDoc, DslError, DslErrorKind as K, Expr, MAX_EXPRESSION_DEPTH,
     MAX_VARIABLE_NAME, MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode,
-    ResolveError, StepEnd, StepNode, Unit, VarDecl, Workout, WorkoutNode, compile_workout,
-    parse_dsl, print_dsl, resolve_vars,
+    ResolveError, StepEnd, StepNode, Unit, VarDecl, VarValue, Workout, WorkoutNode,
+    compile_workout, inline_var, parse_dsl, print_dsl, resolve_vars, var_values,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -1522,6 +1522,11 @@ proptest! {
         let compiled = compile(&doc);
         for d in &doc.vars {
             let inlined = inline(&doc, &d.name);
+            // The library's Inline (ADR-0008 §2.12) is this oracle's JSON-level substitution.
+            let library = inline_var(&workout(&doc), &d.name)
+                .map_err(|e| TestCaseError::fail(format!("{e}\n{}", print(&doc))))?;
+            prop_assert_eq!(&library.vars, &inlined.vars, "${}", d.name);
+            prop_assert_eq!(&library.nodes, &inlined.nodes, "${}", d.name);
             if inlined.vars.iter().any(|v| depth(&v.expr) > MAX_EXPRESSION_DEPTH) {
                 continue; // inlined past the text's depth bound: not a text the DSL can hold
             }
@@ -1585,4 +1590,68 @@ proptest! {
         let _ = parse(&format!("$b = 3\n${name} = {body}\n5m $b x(1m 50%)"));
         let _ = parse(&format!("${name} = {body}"));
     }
+}
+
+/// The editor's Variables rows show the core's values (ADR-0008 §2.12): "$rest = $on / 2 · 2:00".
+#[test]
+fn var_values_are_each_declarations_value_in_order() {
+    let doc = parse(
+        "$thr = 95%\n$on = 4m\n$rest = $on / 2\n$sets = 3\n$third = 100% / 3\n$w = 250w / 3\n$d = 4m / 7\n\n10m 50%",
+    )
+    .expect("parses");
+    let v = |name: &str, unit, value| VarValue {
+        name: name.into(),
+        unit,
+        value,
+    };
+    assert_eq!(
+        var_values(&doc.vars),
+        Ok(vec![
+            v("thr", Unit::Pct, 95.0),
+            v("on", Unit::Seconds, 240.0),
+            v("rest", Unit::Seconds, 120.0),
+            v("sets", Unit::Number, 3.0),
+            v("third", Unit::Pct, 33.333),
+            v("w", Unit::Watts, 83.333),
+            // Unused, so allowed; shown to three decimals like a message ("34.286 s").
+            v("d", Unit::Seconds, 34.286),
+        ])
+    );
+    assert_eq!(var_values(&[]), Ok(vec![]));
+    assert_eq!(
+        var_values(&[VarDecl {
+            name: "a".into(),
+            expr: Expr::Var { name: "b".into() },
+        }]),
+        Err(ResolveError::UnknownVariable { name: "b".into() })
+    );
+}
+
+/// Inline (ADR-0008 §2.12): each block use becomes its literal for that position, each use in
+/// a declaration the inlined expression; other references stay.
+#[test]
+fn inline_var_replaces_each_use_and_deletes_the_declaration() {
+    let doc = parse("$a = 250w / 3\n$b = $a * 3\n$p = 100% / 3\n\n5m $a\n5m $b\n2x[+$a](1m $p)")
+        .expect("parses");
+    let a = inline_var(&workout(&doc), "a").expect("inlines");
+    assert_eq!(
+        print_dsl(&a.vars, &a.nodes),
+        "$b = 250w / 3 * 3\n$p = 100% / 3\n\n5m 83w\n5m $b\n2x[+83.333w](1m $p)"
+    );
+    let p = inline_var(&workout(&doc), "p").expect("inlines");
+    assert_eq!(
+        print_dsl(&p.vars, &p.nodes),
+        "$a = 250w / 3\n$b = $a * 3\n\n5m $a\n5m $b\n2x[+$a](1m 33.333%)"
+    );
+    assert_eq!(
+        inline_var(&workout(&doc), "x"),
+        Err(ResolveError::UnknownVariable { name: "x".into() })
+    );
+    // A tree that does not resolve is refused as a whole, never inlined in part.
+    let mut broken = workout(&doc);
+    broken.vars.retain(|d| d.name != "b");
+    assert_eq!(
+        inline_var(&broken, "a"),
+        Err(ResolveError::UnknownVariable { name: "b".into() })
+    );
 }

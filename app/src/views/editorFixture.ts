@@ -1,4 +1,5 @@
-// The core's editor commands (`parse_dsl`, `print_dsl`, `compile_workout`, #111) for the test backends, answered only
+// The core's editor commands (`parse_dsl`, `print_dsl`, `compile_workout`, #111, and `inline_var`, ADR-0008 §2.12) for
+// the test backends, answered only
 // from the core's own answers: crates/crank-core/tests/fixtures/editor.json, which the `editor_fixture` test checks
 // against the core (`just editor-fixture` rewrites it). There is no DSL parser in the app, so a mock cannot parse; it
 // looks the draft up, and a draft not in the file is a broken test (a thrown `Error`), never a guessed answer.
@@ -10,6 +11,9 @@
 // - `compile_workout` refuses a tree the domain cannot compile with `invalid_input` (core.rs `Core::compile_workout`,
 //   error.rs `ApiError` and its `From<CompileError>`): the file's `refused`. Its `internal` for a block index past u32
 //   (dto.rs `WorkoutBlock`) is unreachable from a page and not modelled.
+// - `inline_var` refuses an undeclared name or a tree that does not resolve with `invalid_input` (core.rs
+//   `Core::inline_var`); the editor offers Inline only on a declared variable of a parsed tree, so neither is
+//   reachable from a page and neither is modelled: such a request is not in the file and throws.
 // - Tauri itself rejects an argument that does not deserialise, with a plain string, before the core runs: the bindings
 //   type an `f64` as `number | null` (serde writes NaN as null), but a `null` FTP is no `f64` (`parse_dsl`'s `ftp`,
 //   `compile_workout`'s `workout.ftp`).
@@ -24,10 +28,16 @@ import type {
 } from "../bindings";
 import drafts from "../../../crates/crank-core/tests/fixtures/editor.json";
 
-/** A tree's answers: its declarations, its nodes, its printed text, and its compiled view or the compiler's refusal. */
-type Tree = { vars: VarDecl[]; nodes: WorkoutNode[]; printed: string } & (
-  { compiled: CompiledView } | { refused: ApiError }
-);
+/**
+ * A tree's answers: its declarations, its nodes, its printed text, its compiled view or the compiler's refusal, and
+ * with declarations what Inline gives for each (editor_fixture.rs `tree`).
+ */
+type Tree = {
+  vars: VarDecl[];
+  nodes: WorkoutNode[];
+  printed: string;
+  inline?: Record<string, { vars: VarDecl[]; nodes: WorkoutNode[] }>;
+} & ({ compiled: CompiledView } | { refused: ApiError });
 /**
  * One draft text and the core's answers for it: a text that does not parse, or one that does, with its tree's. A tree
  * no text gives (editor_fixture.rs `TREES`, an outline edit the core refuses, #653) has its printed text as `text`,
@@ -116,6 +126,25 @@ export function editorCommands() {
     },
     print_dsl(vars: VarDecl[], nodes: WorkoutNode[]): string {
       return byTree(nodes, vars).printed;
+    },
+    inline_var(
+      vars: VarDecl[],
+      nodes: WorkoutNode[],
+      name: string,
+      ftp: number | null,
+    ): { vars: VarDecl[]; nodes: WorkoutNode[] } {
+      if (ftp === null)
+        throw "invalid args `ftp` for command `inline_var`: invalid type: null, expected f64";
+      const d = byTree(nodes, vars);
+      const t = "inline" in d ? d.inline?.[name] : undefined;
+      if (!t)
+        throw new Error(
+          `fixture: Inline of $${name} is not in editor.json (declare it in a draft of editor_fixture.rs)`,
+        );
+      // Inline keeps every node (core.rs `Core::inline_var`): the file's ids, in tree order, are the request's.
+      const ours = ids(nodes);
+      let i = 0;
+      return { vars: t.vars, nodes: reId(t.nodes, () => ours[i++]!) };
     },
     compile_workout(workout: Workout): CompiledView {
       if (workout.ftp === null)

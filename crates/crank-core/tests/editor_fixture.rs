@@ -1,5 +1,5 @@
-//! The editor fixture (#111): what the core's `parse_dsl`, `print_dsl` and `compile_workout`
-//! answer for each draft text the app's tests type. The app's mock (`app/src/views/
+//! The editor fixture (#111): what the core's `parse_dsl`, `print_dsl`, `compile_workout` and
+//! `inline_var` answer for each draft text the app's tests type. The app's mock (`app/src/views/
 //! workoutsBackend.ts`) answers from this file and nothing else, so it can never accept a
 //! text the core refuses, or parse one differently. `CRANK_WRITE_EDITOR_FIXTURE=1` rewrites
 //! it from the core (`just editor-fixture`); otherwise the test fails on any difference.
@@ -15,7 +15,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 const FTP: f64 = 250.0;
 
 /// `(name, text)`: the drafts the app's tests and design scenes type or load.
-const DRAFTS: [(&str, &str); 23] = [
+const DRAFTS: [(&str, &str); 34] = [
     (
         "sweet-spot",
         "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
@@ -101,6 +101,53 @@ const DRAFTS: [(&str, &str); 23] = [
         "with-vars-no-cool-down",
         "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)",
     ),
+    // ADR-0008 §2.12 (#744): the Variables rows, a variable edit (one that breaks a use is a draft
+    // error), Inline, a refused delete of a used variable ($on: 2 blocks and $rest) and an auto ramp.
+    (
+        "vars-editor",
+        "$thr = 95%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    ),
+    (
+        "vars-thr-90",
+        "$thr = 90%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    ),
+    (
+        "vars-thr-duration",
+        "$thr = 4m\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    ),
+    (
+        "vars-on-inlined",
+        "$thr = 95%\n$rest = 4m / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" 4m $thr, \"Off\" $rest 50%)\n\"Cool-down\" 4m ramp 60-40%",
+    ),
+    // `with-vars` with its unused `$spare` deleted, and with its bound sweet spot unbound (92 %).
+    (
+        "with-vars-no-spare",
+        "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    ),
+    (
+        "with-vars-unbound",
+        "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 92%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    ),
+    // An AI rewrite's proposal read with the workout's declarations (ADR-0008 §2.12): the
+    // declarations alone, a kept reference, an undeclared one, a wrongly typed one, and one that
+    // adds a declaration.
+    ("with-vars-decls", "$spare = 5w\n$sst = 90%"),
+    (
+        "proposal-kept",
+        "$spare = 5w\n$sst = 90%\n\n\"Sweet spot\" 15m $sst",
+    ),
+    (
+        "proposal-undeclared",
+        "$spare = 5w\n$sst = 90%\n\n\"Sweet spot\" 15m $thr",
+    ),
+    (
+        "proposal-wrong-type",
+        "$spare = 5w\n$sst = 90%\n\n\"Sweet spot\" $sst 90%",
+    ),
+    (
+        "proposal-declares",
+        "$spare = 5w\n$sst = 90%\n\n$x = 1m\n\"Sweet spot\" $x $sst",
+    ),
 ];
 
 /// `(name, draft, pointer, value)`: trees no text gives, the outline's refused edits (#653): the
@@ -143,6 +190,20 @@ fn remap(v: &mut Value, map: &HashMap<String, String>) {
                 o.insert("nodeId".into(), Value::String(map[&id].clone()));
             }
             o.values_mut().for_each(|c| remap(c, map));
+        }
+        _ => {}
+    }
+}
+
+/// Rename every node id of `v` by `map` (a tree with the same nodes as the one `map` was made from).
+fn reid(v: &mut Value, map: &HashMap<String, String>) {
+    match v {
+        Value::Array(items) => items.iter_mut().for_each(|i| reid(i, map)),
+        Value::Object(o) => {
+            if let Some(Value::String(id)) = o.get("id").cloned() {
+                o.insert("id".into(), Value::String(map[&id].clone()));
+            }
+            o.values_mut().for_each(|c| reid(c, map));
         }
         _ => {}
     }
@@ -229,6 +290,21 @@ async fn tree(
     rename(&mut tree, &mut map);
     out.insert("nodes".into(), tree);
     out.insert("printed".into(), json!(printed));
+    // Inline of each declaration (ADR-0008 §2.12): the tree and declarations it gives, ids as
+    // the entry's (Inline keeps every node, so the tree order is the same).
+    let mut inline = Map::new();
+    for d in &workout.vars {
+        let t = core
+            .inline_var(workout.vars.clone(), nodes.clone(), d.name.clone(), FTP)
+            .await
+            .expect("a parsed draft's declaration inlines");
+        let mut t = serde_json::to_value(t).expect("serialisable");
+        reid(&mut t["nodes"], &map);
+        inline.insert(d.name.clone(), t);
+    }
+    if !inline.is_empty() {
+        out.insert("inline".into(), Value::Object(inline));
+    }
     match core.compile_workout(workout).await {
         Ok(view) => {
             let mut view = serde_json::to_value(view).expect("serialisable");
