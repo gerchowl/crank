@@ -60,6 +60,17 @@ const ENGAGE_MS = 20_000;
 
 /** The text of a node, trimmed. */
 const text = async (selector) => (await $(selector).getText()).trim();
+/** The summary's average power: its figure, and why it is missing (`null` when it has a value). */
+async function powerFigure() {
+  const why = $(sel.statWhy("Average power"));
+  return {
+    value: await text(sel.stat("Average power")),
+    why: (await why.isExisting()) ? (await why.getText()).trim() : null,
+  };
+}
+/** A summary's `m:ss` (or `h:mm:ss`) in seconds. */
+const seconds = (clock) =>
+  clock.split(":").reduce((total, part) => total * 60 + Number(part), 0);
 /** Waits until the node's text satisfies `ok`, and returns that text. */
 async function textUntil(selector, ok, what, timeout = UI_MS) {
   let last = null;
@@ -655,14 +666,27 @@ describe("MVP walk (#256 critical path, sim)", () => {
     const duration = await text(sel.stat("Duration"));
     expect(duration).toMatch(/^\d+:\d\d$/);
     expect(duration).not.toBe("0:00");
-    await expect($(sel.stat("Average power"))).toHaveText(/^\d+ W$/);
+    // ADR-0009 §2.3.1.1: a power metric needs valid power on ≥ 50 % of the riding seconds and ≥ 60 s; below that it
+    // is missing, with the reason (decision 19). Steps 4 to 7 ride about half a minute, so this ride's average power
+    // is "—" with "power for m:ss of m:ss"; a slower host's ride past a minute shows the number and no reason.
+    const power = await powerFigure();
+    if (seconds(duration) < 60) {
+      expect(power.value).toBe("—");
+    }
+    if (power.value === "—") {
+      expect(power.why).toMatch(/^power for \d+:\d\d of \d+:\d\d$/);
+    } else {
+      expect(power.value).toMatch(/^\d+ W$/);
+      expect(power.why).toBeNull();
+    }
+    // HR has no minimum length, only 60 % of the riding seconds (the strap's step-7 loss is a few of them).
     await expect($(sel.stat("Average heart rate"))).toHaveText(/^\d+ bpm$/);
 
     // For step 9: what the relaunched app must read back from the data dir.
     mkdirSync(outDir, { recursive: true });
     writeFileSync(
       join(outDir, "mvp-ride.json"),
-      JSON.stringify({ workout: WORKOUT, duration }),
+      JSON.stringify({ workout: WORKOUT, duration, power }),
     );
 
     // #681: after the ride the devices are the keeper's again. The ride's end released both (`cold`, ADR-0002 §5.1.1),

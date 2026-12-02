@@ -161,7 +161,9 @@ async fn scan_pair_load_ride_pause_resume_skip_end_then_history() {
     assert_eq!(one.workout_id.as_deref(), Some(SENSOR_CHECK));
     let summary = one.summary.expect("summary written at finish");
     assert!(summary.duration_s >= 25.0, "{summary:?}");
-    assert!(summary.avg_power_w.unwrap() > 50.0);
+    // Under a minute of power: a power metric is below its coverage minimum (ADR-0009
+    // §2.3.1.1), so the ride has no average; HR has no seconds minimum, the blocks keep theirs.
+    assert_eq!(summary.avg_power_w, None, "{summary:?}");
     assert!(summary.avg_hr_bpm.unwrap() > 40.0);
     assert!(summary.kj > 0.0);
     assert_eq!(summary.blocks.len(), 3);

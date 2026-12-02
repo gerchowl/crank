@@ -11,7 +11,7 @@ import {
   test,
 } from "vitest";
 import { commands } from "../bindings";
-import { apiError, install as installHistory } from "./historyBackend";
+import { apiError, install as installHistory, RIDES } from "./historyBackend";
 import { navigate, useRoute } from "../router";
 import { setTimeZone } from "../testTz";
 import { UiClient, type Point, type Timers } from "../stream/ui";
@@ -112,6 +112,36 @@ test("a short ride's work keeps a decimal", async () => {
   open();
   const s = within(await screen.findByRole("region", { name: "Ride summary" }));
   expect(s.getByText("Work").nextElementSibling?.textContent).toBe("0.6 kJ");
+});
+
+test("a figure below its coverage shows the dash and why (ADR-0009 §2.3.1.1)", async () => {
+  // A 30 s ride: power on every riding second, but under a power metric's 60 s minimum.
+  const short = {
+    ...RIDES[0]!,
+    id: "ride-short",
+    summary: {
+      durationS: 30,
+      avgPowerW: null,
+      npW: null,
+      avgHrBpm: 79.3,
+      kj: 4.5,
+      blocks: [],
+      avgPowerWhy: "power for 0:27 of 0:27",
+      npWhy: "power for 0:27 of 0:27",
+      avgHrWhy: null,
+    },
+  };
+  install({ rides: [short] });
+  navigate("history", "ride-short");
+  open();
+  const s = within(await screen.findByRole("region", { name: "Ride summary" }));
+  const dds = (term: string) =>
+    [...(s.getByText(term).parentElement?.querySelectorAll("dd") ?? [])].map(
+      (d) => d.textContent,
+    );
+  expect(dds("Average power")).toEqual(["—", "power for 0:27 of 0:27"]);
+  expect(dds("Normalized power")).toEqual(["—", "power for 0:27 of 0:27"]);
+  expect(dds("Average heart rate")).toEqual(["79 bpm"]);
 });
 
 test("an aborted ride that was not ended by force shows no forced note", async () => {

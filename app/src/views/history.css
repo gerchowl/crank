@@ -213,6 +213,12 @@ p.history-forced {
   font-weight: 700;
   overflow-wrap: anywhere;
 }
+/* Why a figure is missing (History.tsx `Why`), small under its dash. */
+.review-stats dd.review-why {
+  font-size: var(--text-xs);
+  font-weight: 400;
+  color: var(--ink-2);
+}
 
 /* The traces (RideTraces.tsx): power over twice the height of heart rate and cadence, as on the ride (§18.3), each
    with its word and range above it, and the time axis under the stack. */

@@ -247,6 +247,11 @@ export const SCENARIOS = [
   // The ride this window just rode: a 5-minute spin and a 3 h ride at 4 Hz with 57 blocks, traces and all.
   { name: "review-short", ready: "role=img[name=/^Power over the ride/]" },
   { name: "review-long", ready: "role=img[name=/^Power over the ride/]" },
+  // Under a minute: average power and NP below their coverage, "—" with why (ADR-0009 §2.3.1.1).
+  {
+    name: "review-under-a-minute",
+    ready: "role=heading[name='My sensor check']",
+  },
   // Aborted, ended by force: no summary, and the note.
   { name: "review-aborted", ready: "role=note" },
   { name: "review-error", ready: "role=button[name='Retry']" },
@@ -366,6 +371,7 @@ export const HISTORY_SCENARIOS: readonly ScenarioName[] = [
   "review",
   "review-short",
   "review-long",
+  "review-under-a-minute",
   "review-aborted",
   "review-error",
   "history-empty",

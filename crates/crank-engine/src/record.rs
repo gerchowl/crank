@@ -95,6 +95,25 @@ impl SecondRow {
             c.and_then(|c| c.block_end).map(|e| f32::from(e.code())),
         ]
     }
+    /// What the domain's analysis reads of this second ([`crank_domain::analysis::analyse`]).
+    #[must_use]
+    pub fn record_second(&self) -> crank_domain::record::RecordSecond {
+        crank_domain::record::RecordSecond {
+            power: self.power.map(f64::from),
+            cadence: self.cadence.map(f64::from),
+            speed: self.speed.map(f64::from),
+            hr: self.hr.map(f64::from),
+            workout_s: self.workout_s.map(f64::from),
+            block: self.block,
+            control: self.control.map(|c| crank_domain::record::RecordControl {
+                target_w: c.target_w.map(f64::from),
+                compliance: c.compliance,
+                adj_rider_pct: f64::from(c.adj_rider_pct),
+                adj_coach_pct: f64::from(c.adj_coach_pct),
+                block_end: c.block_end,
+            }),
+        }
+    }
     /// What the domain's interval statistics read of this second
     /// ([`crank_domain::record::interval_stats`]).
     #[must_use]

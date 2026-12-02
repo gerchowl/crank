@@ -6,7 +6,8 @@
 //! definition. [`interval_stats`] is the one definition of an interval's statistics: the
 //! engine's live lap statistics must equal it on the same seconds (ADR-0009 §2.3.2, the
 //! engine/domain lap tie test in `crank-engine`).
-use crate::workout::normalized_power;
+use crate::analysis::run_wise_np;
+use serde::{Deserialize, Serialize};
 
 /// Version of a ride's record (`ride.record_version`, ADR-0009 §2.3.2): which metrics it holds.
 ///
@@ -27,7 +28,8 @@ pub const RECORD_VERSION: u32 = 2;
 /// When several excluded causes hold in one second the precedence is 6, 8, 7, 5, 4 (pause and
 /// trainer verdicts first), so a release during a trainer fault is recorded as the fault;
 /// class 9 applies only to a second none of them excludes.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum ComplianceClass {
     /// 0: no ERG target this second (a free, SIM or resistance block, a ride without blocks).
     NoTarget,
@@ -116,7 +118,9 @@ impl ComplianceClass {
 
 /// How a block ended (the `block_end` metric, on the block's last riding second; ADR-0009
 /// §2.3.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
 pub enum BlockEnd {
     /// 1: its time ran out.
     Completed,
@@ -163,13 +167,73 @@ pub struct IntervalSecond {
     pub compliance: Option<ComplianceClass>,
 }
 
+/// One second of a decoded ride record (ADR-0009 §2.3.1.1, §2.3.2), what the analysis reads.
+/// `None` is no data (a NaN in the record), never interpolated.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordSecond {
+    /// Mean power, W.
+    pub power: Option<f64>,
+    /// Mean cadence, rpm.
+    pub cadence: Option<f64>,
+    /// Mean speed, m/s.
+    pub speed: Option<f64>,
+    /// Mean heart rate, bpm.
+    pub hr: Option<f64>,
+    /// Workout position at the end of the second; `None` for a paused second (no riding tick).
+    pub workout_s: Option<f64>,
+    /// The block of the second's last riding tick; `None` without a riding tick or a block.
+    pub block: Option<u32>,
+    /// The version-2 metrics; `None` in a version-1 record.
+    pub control: Option<RecordControl>,
+}
+
+/// The version-2 metrics of one record second (ADR-0009 §2.3.2).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RecordControl {
+    /// The controlled target, W; `None` outside ERG.
+    pub target_w: Option<f64>,
+    /// The compliance class.
+    pub compliance: ComplianceClass,
+    /// The rider's cumulative adjustment, % of the planned target.
+    pub adj_rider_pct: f64,
+    /// The coach's cumulative adjustment, % of the planned target.
+    pub adj_coach_pct: f64,
+    /// How the block ended, on its last riding second only.
+    pub block_end: Option<BlockEnd>,
+}
+
+impl RecordSecond {
+    /// Whether the second has a riding tick (a finite `workout_s`); a paused second has none.
+    #[must_use]
+    pub fn riding(&self) -> bool {
+        self.workout_s.is_some_and(f64::is_finite)
+    }
+    /// What [`interval_stats`] reads of this second.
+    #[must_use]
+    pub fn interval(&self) -> IntervalSecond {
+        let finite = |v: Option<f64>| v.filter(|v| v.is_finite());
+        IntervalSecond {
+            riding: self.riding(),
+            power: finite(self.power),
+            cadence: finite(self.cadence),
+            hr: finite(self.hr),
+            compliance: self.control.map(|c| c.compliance),
+        }
+    }
+}
+
 /// The statistics of an interval's seconds.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
 pub struct IntervalStats {
     /// Mean power over the riding seconds with power, W.
     pub avg_power_w: Option<f64>,
-    /// Normalized power over the riding seconds with power, joined end to end (the gap rule of
-    /// ADR-0009 §2.3.1.1, run-wise NP, replaces it in issue 6, #718), W.
+    /// Normalized power, run by run (ADR-0009 §2.3.1.1, [`run_wise_np`]): no 30 s window spans
+    /// a power gap or a pause; `None` without a 30 s run of power or when the arithmetic is not
+    /// finite, W.
     pub np_w: Option<f64>,
     /// Mean heart rate over the riding seconds with one, bpm.
     pub avg_hr_bpm: Option<f64>,
@@ -214,7 +278,7 @@ impl Mean {
 pub fn interval_stats(seconds: &[IntervalSecond]) -> IntervalStats {
     let mut s = IntervalStats::default();
     let (mut power, mut cadence, mut hr) = (Mean::default(), Mean::default(), Mean::default());
-    let mut trace = Vec::new();
+    let mut trace = Vec::with_capacity(seconds.len());
     for second in seconds {
         match second.compliance {
             Some(c) if c.counted() => {
@@ -226,13 +290,12 @@ pub fn interval_stats(seconds: &[IntervalSecond]) -> IntervalStats {
         }
         if !second.riding {
             s.paused_s += 1;
+            trace.push(None);
             continue;
         }
+        trace.push(second.power);
         match second.power {
-            Some(p) => {
-                power.add(p);
-                trace.push(p);
-            }
+            Some(p) => power.add(p),
             None => s.power_gap_s += 1,
         }
         match second.cadence {
@@ -245,11 +308,9 @@ pub fn interval_stats(seconds: &[IntervalSecond]) -> IntervalStats {
         }
     }
     s.avg_power_w = power.get();
-    // Record values are finite means of device samples; a non-finite input is not a power
-    // trace, and NP is then absent rather than wrong.
-    s.np_w = (!trace.is_empty())
-        .then(|| normalized_power(&trace).ok())
-        .flatten();
+    // Record values are finite means of device samples; arithmetic that is not finite leaves
+    // NP absent rather than wrong.
+    s.np_w = run_wise_np(&trace).ok().flatten();
     s.avg_hr_bpm = hr.get();
     s.avg_cadence_rpm = cadence.get();
     s
@@ -322,8 +383,24 @@ mod tests {
         assert_eq!(s.avg_cadence_rpm, Some(90.0));
         assert_eq!((s.paused_s, s.power_gap_s, s.hr_gap_s), (1, 1, 1));
         assert_eq!((s.counted_s, s.within_s, s.excluded_s), (2, 1, 2));
-        // Under 30 s NP is the mean of the joined trace.
-        assert_eq!(s.np_w, Some(200.0));
+        // No 30 s run of power: no NP (shorter runs add to the mean only, ADR-0009 §2.3.1.1).
+        assert_eq!(s.np_w, None);
         assert_eq!(interval_stats(&[]), IntervalStats::default());
+    }
+
+    #[test]
+    fn interval_np_never_spans_a_gap_or_a_pause() {
+        let p = |w: f64| IntervalSecond {
+            riding: true,
+            power: Some(w),
+            ..IntervalSecond::default()
+        };
+        // 30 s at 100 W, a pause, 30 s at 300 W: two runs of one window each.
+        let mut seconds = vec![p(100.0); 30];
+        seconds.push(IntervalSecond::default());
+        seconds.extend(vec![p(300.0); 30]);
+        let np = interval_stats(&seconds).np_w.expect("np");
+        let expected = f64::midpoint(100f64.powi(4), 300f64.powi(4)).powf(0.25);
+        assert!((np - expected).abs() < 1e-9, "{np} vs {expected}");
     }
 }
