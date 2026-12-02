@@ -98,6 +98,30 @@ pub enum StoreError {
     #[error("store worker unavailable")]
     WorkerStopped,
 }
+impl StoreError {
+    /// Whether the store refused the value written, deterministically: writing the same value
+    /// again would be refused again (ADR-0009 §2.2.7, #784). True for a constraint violation, a
+    /// value too big or of the wrong type for its column (`SQLITE_CONSTRAINT`, `SQLITE_TOOBIG`,
+    /// `SQLITE_MISMATCH`), a value rusqlite cannot bind, and JSON or input the store rejects
+    /// before SQL (`InvalidJson`, `InvalidInput`). False for everything else, notably the
+    /// transient failures a later retry may get past (`SQLITE_FULL`, `SQLITE_IOERR`,
+    /// `SQLITE_BUSY`, `SQLITE_LOCKED`, `SQLITE_NOMEM`, filesystem errors, a stopped writer) and
+    /// those that say nothing about the value (read-only, not found, conflict).
+    #[must_use]
+    pub fn is_refusal(&self) -> bool {
+        use rusqlite::ffi::ErrorCode;
+        match self {
+            Self::Sql(rusqlite::Error::ToSqlConversionFailure(_))
+            | Self::InvalidJson { .. }
+            | Self::InvalidInput(_) => true,
+            Self::Sql(e) => matches!(
+                e.sqlite_error_code(),
+                Some(ErrorCode::ConstraintViolation | ErrorCode::TooBig | ErrorCode::TypeMismatch)
+            ),
+            _ => false,
+        }
+    }
+}
 /// Lifecycle of a ride, mirroring the `ride.state` column.
 /// The column is NULL while the ride is live and otherwise `finished` or
 /// `aborted` (enforced by a CHECK constraint); `Open` is the NULL case.
@@ -905,6 +929,17 @@ impl Store {
             tx.commit()?;
             Ok(())
         })
+    }
+    /// Whether the stored baselines are owed a refresh (ADR-0009 §2.2.5, #785): some baseline row
+    /// is of another analysis version than this build's, or a closed ride has an `ok` analysis of
+    /// this version computed after the newest baseline row (every `ok` one counts when there is no
+    /// baseline row). An empty set (no ride yields a baseline) is therefore owed at every start;
+    /// `computed_at` is in whole seconds, so an analysis written in the same second as the
+    /// baselines does not count.
+    /// # Errors
+    /// SQL or worker errors.
+    pub fn baselines_owed(&self) -> Result<bool, StoreError> {
+        self.read(analysis::baselines_owed)
     }
     /// The derived baselines of this build's analysis version.
     /// # Errors

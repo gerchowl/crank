@@ -441,3 +441,179 @@ async fn an_analysis_the_store_refuses_is_stored_as_failed_not_retried() {
     restarted.settled().await;
     assert_eq!(restarted.runs("r"), 0, "not re-run at every start");
 }
+
+/// A `rusqlite` failure with the primary result `code`, as the writer would return it.
+fn sql(code: std::ffi::c_int) -> StoreError {
+    StoreError::Sql(rusqlite::Error::SqliteFailure(
+        rusqlite::ffi::Error::new(code),
+        None,
+    ))
+}
+
+/// #784: a transient store error (a full disk, an I/O error, a busy database) stores nothing, so
+/// a ride analysed before keeps its good analysis and a ride with none stays pending; only a
+/// deterministic refusal (a constraint, invalid JSON) is stored as `failed`. The error is injected
+/// at the store boundary on the first write; later writes reach the real store.
+#[tokio::test]
+async fn only_a_refusal_is_stored_as_failed_a_transient_error_stores_nothing() {
+    let (_dir, store) = store();
+    record(&store, "r", vec![block(200., 900.)], &steady(120), 250.);
+    let (_loaded, rx) = watch::channel(false);
+    let ex = Owner::new(store.clone());
+    ex.start(rx);
+    runs(&ex, "r", 1).await;
+    ex.settled().await;
+    drop(ex);
+    let good = store.analysis("r").unwrap().unwrap();
+    assert!(matches!(good.outcome, StoredOutcome::Ok(Some(_))));
+    let rerun = analyse_ride(&store, "r");
+    let attempt = |inject: StoreError| {
+        let inject = std::cell::Cell::new(Some(inject));
+        let writes = std::cell::RefCell::new(Vec::new());
+        let result = store_with(
+            |w| {
+                writes.borrow_mut().push(w.clone());
+                match inject.take() {
+                    Some(e) => Err(e),
+                    None => store.put_analysis("r", w, 0),
+                }
+            },
+            "r",
+            &rerun,
+        );
+        (result, writes.into_inner())
+    };
+    for (name, transient) in [
+        ("disk full", sql(rusqlite::ffi::SQLITE_FULL)),
+        ("I/O", sql(rusqlite::ffi::SQLITE_IOERR)),
+        ("busy", sql(rusqlite::ffi::SQLITE_BUSY)),
+        ("locked", sql(rusqlite::ffi::SQLITE_LOCKED)),
+    ] {
+        let (result, writes) = attempt(transient);
+        assert!(result.is_err(), "{name}: reported, not hidden");
+        assert_eq!(writes.len(), 1, "{name}: no fallback write");
+        assert_eq!(
+            store.analysis("r").unwrap().unwrap(),
+            good,
+            "{name}: the good analysis stays"
+        );
+    }
+    for (name, refusal) in [
+        ("constraint", sql(rusqlite::ffi::SQLITE_CONSTRAINT)),
+        (
+            "invalid JSON",
+            StoreError::InvalidJson {
+                table: "ride_analysis",
+                column: "metrics_json",
+                reason: "test".into(),
+            },
+        ),
+    ] {
+        let (result, writes) = attempt(refusal);
+        result.unwrap();
+        assert!(
+            matches!(writes.as_slice(), [AnalysisWrite::Ok { .. }, AnalysisWrite::Failed(e)]
+                if e.starts_with("the store refused the analysis")),
+            "{name}: {writes:?}"
+        );
+        assert!(
+            matches!(
+                store.analysis("r").unwrap().unwrap().outcome,
+                StoredOutcome::Failed(_)
+            ),
+            "{name}: stored as failed"
+        );
+    }
+}
+
+/// #784: a ride with no analysis whose write hits a transient error stays pending: the next
+/// start's backlog has it.
+#[test]
+fn a_transient_error_leaves_a_new_ride_pending() {
+    let (_dir, store) = store();
+    record(&store, "r", vec![block(200., 900.)], &steady(120), 250.);
+    let write = analyse_ride(&store, "r");
+    let result = store_with(|_| Err(sql(rusqlite::ffi::SQLITE_FULL)), "r", &write);
+    assert!(result.is_err());
+    assert_eq!(store.analysis("r").unwrap(), None);
+    assert_eq!(
+        store.analysis_backlog(ANALYSIS_VERSION).unwrap(),
+        ["r".to_owned()]
+    );
+}
+
+/// #785: owing the baselines survives a restart. Baselines of an older analysis version, none at
+/// all, or older than an `ok` analysis (a ride analysed while loaded, then the app quit before the
+/// deferred refresh) are recomputed by the next start's executor, with no ride to analyse.
+#[tokio::test]
+async fn stale_baselines_are_owed_after_a_restart() {
+    let (dir, store) = store();
+    for id in ["r1", "r2"] {
+        record(&store, id, vec![block(200., 900.)], &steady(120), 250.);
+    }
+    let (_idle, idle) = watch::channel(false);
+    let first = Owner::new(store.clone());
+    first.start(idle.clone());
+    runs(&first, "r1", 1).await;
+    runs(&first, "r2", 1).await;
+    first.settled().await;
+    drop(first);
+    let full = store.baselines().unwrap();
+    assert_eq!(full.typical_power[0].seconds, 240);
+    assert!(!store.baselines_owed().unwrap(), "fresh");
+    let restart = || async {
+        let ex = Owner::new(store.clone());
+        ex.start(idle.clone());
+        ex.settled().await;
+        assert_eq!(
+            (ex.runs("r1"), ex.runs("r2")),
+            (0, 0),
+            "nothing re-analysed"
+        );
+    };
+
+    raw(&dir)
+        .execute("UPDATE athlete_baseline SET version = version - 1", [])
+        .unwrap();
+    assert_eq!(store.baselines().unwrap(), Baselines::default());
+    restart().await;
+    assert_eq!(
+        store.baselines().unwrap(),
+        full,
+        "older version: recomputed"
+    );
+
+    raw(&dir)
+        .execute("DELETE FROM athlete_baseline", [])
+        .unwrap();
+    restart().await;
+    assert_eq!(store.baselines().unwrap(), full, "absent: recomputed");
+
+    // A ride ends while another is loaded: analysed, its refresh deferred; the app quits.
+    record(&store, "r3", vec![block(200., 900.)], &steady(120), 250.);
+    let (_loaded, loaded) = watch::channel(true);
+    let ex = Owner::new(store.clone());
+    ex.start(loaded);
+    ex.ride_ended("r3");
+    runs(&ex, "r3", 1).await;
+    drop(ex);
+    // The baselines were computed in an earlier second than r3's analysis.
+    raw(&dir)
+        .execute(
+            "UPDATE athlete_baseline SET computed_at = computed_at - 10",
+            [],
+        )
+        .unwrap();
+    assert_eq!(
+        store.baselines().unwrap(),
+        full,
+        "not refreshed while loaded"
+    );
+    restart().await;
+    assert_eq!(
+        store.baselines().unwrap().typical_power[0].seconds,
+        360,
+        "older than an analysis: recomputed with r3"
+    );
+    assert!(!store.baselines_owed().unwrap());
+}

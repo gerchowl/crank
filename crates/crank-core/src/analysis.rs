@@ -13,8 +13,11 @@
 //! a version bump or a rerun, never in a loop.
 //!
 //! After analyses, once nothing more is runnable, no ride is loaded and the backfill has drained,
-//! the derived baselines (§2.2.5) are recomputed from one input set (closed rides of the window with
-//! an `ok` analysis of this version) and replaced in one transaction.
+//! the derived baselines (§2.2.5) are recomputed (the analysis-derived ones from one input set:
+//! closed rides of the window with an `ok` analysis of this version) and replaced in one
+//! transaction. Owing them is remembered only in memory, so at start the worker also owes them
+//! when the store says they are stale ([`Store::baselines_owed`], #785): a process that quit
+//! before a deferred refresh leaves them owed to the next start.
 //!
 //! Known limits (ADR-0009 §2.2.7, amended #719): the pause for a loaded ride falls between rides,
 //! so an analysis already running when `ride_load` arrives finishes (a few ms). A ride whose record
@@ -105,7 +108,8 @@ enum Tier {
 struct Shared {
     store: Arc<Store>,
     queue: Mutex<Queue>,
-    /// Up while the worker has nothing runnable left and owes no baselines.
+    /// Up while the worker is idle: nothing runnable left and no baseline refresh it may run now.
+    /// A refresh deferred while a ride is loaded or the backfill is unfinished may still be owed.
     settled: watch::Sender<bool>,
 }
 impl Shared {
@@ -193,7 +197,8 @@ impl Executor {
     pub(crate) fn queued(&self, ride_id: &str) -> bool {
         self.shared.queue().queued(ride_id)
     }
-    /// Wait until nothing runnable is left and the baselines are current.
+    /// Wait until the worker is idle (see `Shared::settled`): a deferred baseline refresh may
+    /// still be owed.
     #[cfg(test)]
     pub(crate) async fn settled(&self) {
         let mut rx = self.shared.settled.subscribe();
@@ -242,6 +247,18 @@ async fn worker(shared: Weak<Shared>, wake: Arc<Notify>, mut loaded: watch::Rece
         }
         Ok(Err(error)) => tracing::warn!(%error, "the analysis backfill could not be listed"),
         Err(error) => tracing::warn!(%error, "listing the analysis backfill panicked"),
+    }
+    let Some(store) = shared.upgrade().map(|s| s.store.clone()) else {
+        return;
+    };
+    match tokio::task::spawn_blocking(move || store.baselines_owed()).await {
+        Ok(Ok(owed)) => {
+            if let Some(s) = shared.upgrade() {
+                s.queue().baselines_owed |= owed;
+            }
+        }
+        Ok(Err(error)) => tracing::warn!(%error, "whether the baselines are stale is unknown"),
+        Err(error) => tracing::warn!(%error, "checking the baselines panicked"),
     }
     loop {
         let Some(s) = shared.upgrade() else {
@@ -296,25 +313,38 @@ async fn run(s: &Shared, ride_id: String) {
     }
 }
 
-/// Store `write` for `ride_id`. An analysis the store refuses (a constraint, a value it cannot
-/// encode) is stored instead as `failed` with the refusal, so the ride is not re-analysed at every
-/// start; only when that write fails too (the store is unwritable, the ride gone or open) is
-/// nothing stored, and the ride stays `pending` until the next start's backfill (§2.2.7).
+/// Store `write` for `ride_id` (§2.2.7).
 fn store_outcome(store: &Store, ride_id: &str, write: &AnalysisWrite) -> Result<(), StoreError> {
-    let refused = match store.put_analysis(ride_id, write.clone(), crate::recorder::unix_now()) {
+    store_with(
+        |w| store.put_analysis(ride_id, w, crate::recorder::unix_now()),
+        ride_id,
+        write,
+    )
+}
+
+/// Store `write` for `ride_id` through `put`. An analysis the store refuses deterministically
+/// ([`StoreError::is_refusal`]: a constraint, a value it cannot encode) is stored instead as
+/// `failed` with the refusal, so the ride is not re-analysed at every start. Any other error (a
+/// full disk, an I/O error, a busy database, a stopped writer, the ride gone or open) stores
+/// nothing: a previous analysis stays as it was, and a ride with none stays `pending` until the
+/// next start's backfill (#784).
+fn store_with(
+    put: impl Fn(AnalysisWrite) -> Result<(), StoreError>,
+    ride_id: &str,
+    write: &AnalysisWrite,
+) -> Result<(), StoreError> {
+    let refused = match put(write.clone()) {
         Ok(()) => return Ok(()),
-        Err(e @ (StoreError::WorkerStopped | StoreError::ReadOnly)) => return Err(e),
-        Err(e) => e,
+        Err(e) if e.is_refusal() => e,
+        Err(e) => return Err(e),
     };
     if matches!(write, AnalysisWrite::Failed(_)) {
         return Err(refused);
     }
     tracing::warn!(ride_id, error = %refused, "the store refused the ride analysis");
-    store.put_analysis(
-        ride_id,
-        AnalysisWrite::Failed(format!("the store refused the analysis: {refused}")),
-        crate::recorder::unix_now(),
-    )
+    put(AnalysisWrite::Failed(format!(
+        "the store refused the analysis: {refused}"
+    )))
 }
 
 /// One ride's analysis, or why its record cannot be read.
@@ -406,8 +436,9 @@ async fn refresh_baselines(s: &Shared) {
     let done = tokio::task::spawn_blocking(move || {
         let now = crate::recorder::unix_now();
         let since = now - BASELINE_WINDOW_S;
-        // One input set for every baseline: rides with an `ok` analysis of this version
-        // (`Store::baseline_rides`); version-1 records add no steady ERG second (§2.3.2).
+        // One input set for the analysis-derived baselines: rides with an `ok` analysis of this
+        // version (`Store::baseline_rides`); version-1 records add no steady ERG second (§2.3.2).
+        // The usual τ reads the latest `recovery` fits.
         let steady: Vec<_> = store
             .baseline_rides(since, 2)?
             .iter()

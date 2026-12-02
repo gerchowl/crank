@@ -311,7 +311,8 @@ pub(crate) fn backlog(db: &Connection, version: u32) -> Result<Vec<String>, Stor
 
 /// The baseline input set (ADR-0009 §2.2.5, amended #719): closed rides started at or after
 /// `since` with an `ok` analysis of this build's version and a record of at least
-/// `record_version`, newest first. Every baseline reads this one set.
+/// `record_version`, newest first. Every analysis-derived baseline reads this one set (HR at power
+/// with `record_version` 2, the typical histograms with any); the usual τ reads `recovery`.
 pub(crate) fn baseline_rides(
     db: &Connection,
     since: i64,
@@ -394,6 +395,18 @@ pub(crate) fn put_baselines(
         }
     }
     Ok(())
+}
+
+/// See [`crate::Store::baselines_owed`].
+pub(crate) fn baselines_owed(db: &Connection) -> Result<bool, StoreError> {
+    Ok(db.query_row(
+        "SELECT EXISTS (SELECT 1 FROM athlete_baseline WHERE version <> ?1)
+         OR EXISTS (SELECT 1 FROM ride_analysis a JOIN ride r ON r.id = a.ride_id
+             WHERE r.ended_at IS NOT NULL AND a.status = 'ok' AND a.version = ?1
+             AND a.computed_at > COALESCE((SELECT MAX(computed_at) FROM athlete_baseline), ?2))",
+        params![ANALYSIS_VERSION, i64::MIN],
+        |r| r.get(0),
+    )?)
 }
 
 /// The `value_json` of a `typical_distribution` row.
