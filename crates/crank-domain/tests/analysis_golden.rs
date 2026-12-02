@@ -52,6 +52,8 @@ fn plan() -> Vec<FlatBlock> {
             power_to: w,
             phase,
             dur_range_s: None,
+            pinned_from: false,
+            pinned_to: false,
         });
     };
     add("warm", 600., 150., Phase::Warmup);

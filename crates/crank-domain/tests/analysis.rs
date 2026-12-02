@@ -750,6 +750,8 @@ fn intervals_per_block_with_pauses_on_target_and_end() {
         power_to: w,
         phase: Phase::Work,
         dur_range_s: None,
+        pinned_from: false,
+        pinned_to: false,
     };
     let mut s: Vec<RecordSecond> = (0..60)
         .map(|i| RecordSecond {
