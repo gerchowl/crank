@@ -492,9 +492,11 @@ async fn a_stored_workout_that_does_not_compile_is_an_error_row() {
     assert_eq!((broken.name.as_str(), broken.builtin), ("Broken", false));
     assert_eq!((broken.total_s, broken.tss), (None, None));
     let reason = broken.error.clone().expect("its reason");
-    assert!(
-        reason.contains("$gone") || reason.contains("gone"),
-        "{reason}"
+    // The app's design fixture shows this text (workoutsBackend.ts `BROKEN`).
+    assert_eq!(
+        reason,
+        "stored workout \"workout-broken\" does not compile: workout does not compile: \
+         Resolve: Unknown variable '$gone'"
     );
     let fine = list.iter().find(|w| w.id == ok).expect("listed");
     assert_eq!(fine.error, None);
