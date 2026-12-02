@@ -427,6 +427,39 @@ def _cut(old: State, new: State, name: str, exc: str) -> tuple[State, str]:
     return new, (name if material else exc)
 
 
+def stop_horizon(t: Tuning) -> int:
+    """The longest stop, in ticks, plus one (round 19, fix round 2): a_max/j_max to unwind the curvature, then from the
+    full falling rate, r↓/a_max + a_max/j_max. P9 judges a fall against the line within this many ticks of it (back or
+    ahead), and safe braking below looks this far ahead for the line's floor."""
+    return int(math.ceil((t.r_dn / t.a_max + 2 * t.a_max / t.j_max) / DT)) + 1
+
+
+def floor_envelope(segs: list[Seg], k: int, m: float, h: int, lead: bool) -> float:
+    """Safe braking below's floor (round 19, fix round 2, the f712e falsifier): the lowest value the line takes from
+    tick k over the next h ticks (stop_horizon: what P9 judges ahead), along the fall the command is in or aims at.
+    - Fix round 1 looked only as far as the probed stop itself lasts. A lead's first state, or a command below a falling
+      line, has a short stop that ends before the line comes down to it: the floor was the line in force, the state
+      was refused and the command braked to rest. It then closed on the falling line at r↓ − |s| (at the defaults, a
+      ramp at 0.95·r↓: 26 W above, 16.75 s off the line, against 9.9 W and 3.5 s in round 18; a jump up onto a ramp at
+      0.99·r↓ at (20, ×1, 2): 20.75 s against 2.25 s).
+    - Along the fall aimed at: in a lead (step 3) from the next piece, the one the command aims at, else from the
+      piece in force, through the pieces that fall (a fall into a jump down goes on past it: the chase of a line beyond
+      r↓ 2 ticks before a jump to 88 W lower, refused against the level before the jump, braked to rest and lagged
+      above the line after it, P7). The window ends with the first piece that does not fall (the level the fall ends
+      at), on its last tick before a jump (a held level is never left early for a jump: no lead into a jump). A later
+      fall, past a held level, is not the fall aimed at (b1: 11.8 W under a flat 545 W line, 2 s before the next fall,
+      at the defaults)."""
+    i = 1 if (lead and len(segs) > 1) else 0
+    end = k + h
+    while i + 1 < len(segs):
+        nxt = segs[i + 1]
+        if segs[i].s >= 0:              # a piece that does not fall (the fall's end): the window ends with it, before a jump
+            end = min(end, nxt.k0 if nxt.joined else nxt.k0 - 1)
+            break
+        i += 1
+    return min(line_at(segs, kk, m) for kk in range(k, max(end, k) + 1))
+
+
 class Easer:
     """crank's easer (round 19): the target frame, the limits, the closed-form trajectories and the cuts X2-X4.
 
@@ -553,22 +586,28 @@ class Easer:
         prof = slope_change(st.v, st.a, 0.0, t)
         dur = sum(d for d, _ in prof)
         n = int(math.ceil(dur / DT))
+        y_prev = st.y
         for i in range(1, n + 1):
-            y = profile_at(st.y, st.v, st.a, prof, min(i * DT, dur))[0]
+            y, v, _ = profile_at(st.y, st.v, st.a, prof, min(i * DT, dur))
             # The line may be passed by at most EPS/2, strictly inside X2's EPS, so a braking path
             # that is accepted can never be cut; the cap only by ROUND_SNAP, what step 8 snaps.
-            if y > min(line_at(segs, k + i, m) + EPS / 2, m + ROUND_SNAP):
+            # Only a step of the stop that rises (X2's: it ends higher, or still rising) is judged (fix round 2): once the
+            # stop falls or is at rest, a line falling past it is a lag (P10), not a rise above the plan.
+            if (y > y_prev + 1e-7 or v > 1e-9) and y > min(line_at(segs, k + i, m) + EPS / 2, m + ROUND_SNAP):
                 return False
+            y_prev = y
         return True
 
-    def _floor_ok(self, st: State, k: int, segs: list[Seg], m: float) -> bool:
-        """Safe braking below (round 19, fix round 1; the mirror of _brake_ok, on every state whose stop falls): True if
-        the stop from `st` (the state at tick k, closed form) stays at or above 0 W and at or above the line's lower
-        envelope over the stop (the lowest value the line known ahead takes from tick k until the stop is at rest), less
-        ε/2, wherever the stop falls. A falling command may lead below the line in force (into a fall, or a lower
-        piece), but never below every level the line reaches before it could be at rest: the f712d falsifier's short
-        falls (a lead onto a 1-tick ramp's falling line, which the command could not leave in time: 63.5 W under a flat
-        line at the defaults, 500 W at (50, ×3, 4)). ε/2 is strictly inside the check's ε (P9), as for _brake_ok."""
+    def _floor_ok(self, st: State, k: int, segs: list[Seg], m: float, lead: bool = False) -> bool:
+        """Safe braking below (round 19, fix rounds 1 and 2; the mirror of _brake_ok, on every state whose stop falls):
+        True if the stop from `st` (the state at tick k, closed form) stays at or above 0 W, and every fall of it ends at
+        or above the floor less ε/2. The floor is the line's lower envelope over the stop's horizon, along the line the
+        command is aiming at (floor_window), or the state itself where that is lower (a command below the line, rising
+        to it, is not under the plan by its own stop's dip back to where it was). A falling command may lead below the
+        line in force into the fall it aims at, never below the level that fall reaches before it could be at rest:
+        the f712d falsifier's short falls (a lead onto a 1-tick ramp's falling line, which the command could not leave
+        in time: 63.5 W under a flat line at the defaults, 500 W at (50, ×3, 4)). ε/2 is strictly inside the check's ε
+        (P9), as for _brake_ok."""
         prof = slope_change(st.v, st.a, 0.0, self.t)
         lo, hi = profile_extrema(st.y, st.v, st.a, prof)
         if lo < -1e-9:
@@ -578,13 +617,22 @@ class Easer:
         # The stop's falls: from the state down to its lowest point (a falling state), and from its peak down to its
         # rest point (a rising state whose curvature carries it past rest into a fall: v > 0, a < 0, v + a·|a|/(2j) < 0;
         # the ramp pair 75 → −37 W/s at (50, ×1, 4) dipped 10 W under the level its fall ended at, from a rise braking
-        # into a lead). A stop that never falls has nothing to bound; a fall's bottom must stay at or above the envelope.
+        # into a lead). A stop that never falls has nothing to bound; a fall's bottom must stay at or above the floor.
         bottoms = ([lo] if lo < st.y - 1e-9 else []) + ([y_end] if y_end < hi - 1e-9 else [])
         if not bottoms or not segs:
             return True
-        n = int(math.ceil(dur / DT))
-        envelope = min(line_at(segs, k + i, m) for i in range(n + 1))
-        return min(bottoms) >= envelope - EPS / 2
+        h = stop_horizon(self.t)
+        floor = floor_envelope(segs, k, m, h, lead)
+        if st.y < floor - EPS / 2 or st.y > line_at(segs, k, m) + EPS:
+            # Not leaving the line early, so judged as P9 judges, against everything the line reaches within H:
+            # - already under the floor (the line jumped up past the command, or an engagement or a cut left it below).
+            #   Held to the aimed floor, a command falling 70 W under a held level with a fall 2 s on could not fall at
+            #   all, braked to rest and lagged above that fall (P7);
+            # - above the line in force, landing on it from above (a downward step, a jump, a lag): held to the aimed
+            #   floor, a command 70 W above a fall that ends in a short rise before a jump down was braked by a stop
+            #   0.4 W under that V's bottom, and lagged above the fall after the jump (P7).
+            floor = min(line_at(segs, kk, m) for kk in range(k, k + h + 1))
+        return min(bottoms) >= floor - EPS / 2
 
     def step(self, st: State, k: int, segs: list[Seg], m: float, cut_before: bool) -> tuple[State, str]:
         """The command for tick k from the state at tick k - 1."""
@@ -668,7 +716,12 @@ class Easer:
                 # velocity cap; not later, or it would overshoot the vertex. The S-curve's duration is
                 # closed form.
                 s_dur = sum(d for d, _ in slope_change(st.v, st.a, nxt.s, t))
-                if (nxt.k0 - (k - 1)) * DT <= s_dur / 2 + DT + 1e-9:   # ties lead, whatever the floats
+                # Timed from the corner itself (fix round 2): where the next line meets the line in force. At a plan's
+                # vertex that is the next piece's first tick; where a falling ramp leaves a cap's clamp it lies up to a
+                # tick before it (the clamped line's first tick under M), and a lead timed from that tick started a
+                # tick late: near the rate it then closed at r↓ − |ŝ| (12 W above 2.75 s on at (15, ×4, 1)).
+                corner = nxt.k0 + (clamp(cur.at(nxt.k0), m) - nv) / ((nxt.s - s_cur) * DT) if nxt.s != s_cur else nxt.k0
+                if (min(corner, nxt.k0) - (k - 1)) * DT <= s_dur / 2 + DT + 1e-9:   # ties lead, whatever the floats
                     fs, c = nxt.s, nv - nxt.s * nxt.k0 * DT
                     vmax, vmin = cap_v() if within(s_cur) else (t.r_up, -t.r_dn)
         lead = fs != s_cur or c != r_k - s_cur * k * DT
@@ -731,7 +784,7 @@ class Easer:
         # The same for a fall towards 0 W: a falling step is taken only if its braking trajectory
         # stays at or above 0 W, nothing being below it.
         if (not brake and ((rises(nst, t) and not self._brake_ok(nst, k, segs, m))
-                           or not self._floor_ok(nst, k, segs, m))):
+                           or not self._floor_ok(nst, k, segs, m, self.frame is not None and self.frame[2]))):
             meet_nst = self._meet_below(st, nst, k, segs, m)
             if meet_nst is not None:
                 nst = meet_nst
@@ -932,6 +985,7 @@ class Report:
         self.recoveries = 0       # recoveries from X5 (an input not a number) whose landing was checked
         self.held_runs = 0        # X5 runs whose path was checked against the closed-form stop
         self.above_checked = 0    # downward steps whose time above the line was checked (P7, round 14)
+        self.fall_lag = 0         # vertices into a fall whose lag above the line was checked (P10, fix round 2)
         self.plans = 0
         self.ff_plans = 0         # plans with every input valid, held to P8 (never held, the status never raised)
         self.invalid_ticks = 0    # ticks with an input not a number (`erg_input_invalid` raised), every plan
@@ -1131,7 +1185,7 @@ def check_below(tr: Trace, t: Tuning, rep: Report, name: str) -> None:
     then eases out of its fall, under the plan, as P1 allows), on an engagement tick, during X5 (D4: the stop), or where
     an event, an engagement or the plan's end falls inside the window (the line ahead was not known)."""
     n = len(tr.y)
-    h = int(math.ceil((t.r_dn / t.a_max + 2 * t.a_max / t.j_max) / DT)) + 1
+    h = stop_horizon(t)
     for k in range(1, n):
         if (tr.unforeseen[k] or tr.reset[k] or tr.held[k] or k + h >= n or any(tr.events[k + 1:k + h + 1])
                 or any(tr.reset[k + 1:k + h + 1]) or not tr.y[k] < tr.y[k - 1] - 1e-9):
@@ -1140,6 +1194,74 @@ def check_below(tr: Trace, t: Tuning, rep: Report, name: str) -> None:
         if tr.y[k] < env - EPS - TOL:
             rep.fail(f"{name} k={k}: P9 fell to {tr.y[k]:.3f} W, {env - tr.y[k]:.3f} W under the line's lower envelope"
                      f" {env:.3f} W within {h} ticks")
+            return
+
+
+def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str) -> None:
+    """P10, no lag above a falling line (round 19, fix round 2; the f712e falsifier; P7's counterpart for a line that
+    starts to fall): at a vertex where the line's slope falls (s1 → s2 < s1, s2 < 0, strictly within the rates, joined),
+    the command, on the line in force and moving with it before the lead can start, is never more than the bound above
+    the line, and is at or below it (within ε) from the time bound on, until the fall's end could start easing out
+    (half a stop to rest plus a tick before the piece ends).
+    - A fall that starts or steepens (s1 ≤ 0): the lead centres the slope change Δs = s1 − s2 (time-optimal,
+      T = Δs/a_max + a_max/j_max at most) on the vertex, so the command lies above the new line by at most the area
+      between the corner and the change, Δs·T/8, plus ε; and it is on the new line within T of the vertex (T/2, plus a
+      tick of the lead's timing, plus the landing's tail).
+    - A reversal (s1 > 0): the command may not rise above the line (X2), so it may have to come to rest under the
+      vertex before it can fall; from the state before the vertex, it reaches slope s2 within
+      T' = |a0|/j_max + (|v0 − s2| + a0²/(2·j_max))/a_max + a_max/j_max, the line falling at most |s2|·T' past it
+      meanwhile, and it is at or below the line within ramp_bound (P7's, from that state).
+    Fix round 1 refused the lead's first state against the flat line in force and braked to rest: at the defaults,
+    a ramp at 0.95·r↓ was 26 W above the line and 16.75 s off it (bound 14.28 W). Not judged where the lead could not
+    start on the line, or an event, an engagement, X5 or an unforeseeable effect falls in the window."""
+    n = len(tr.y)
+    for kv in range(2, n):
+        k0, s2, last, jumped = tr.piece[kv]
+        if k0 != kv or jumped:
+            continue
+        p0, s1, _, _ = tr.piece[kv - 1]
+        if not (s2 < s1 and s2 < 0 and -t.r_dn < s2 and s1 < t.r_up):
+            continue
+        ds = s1 - s2
+        T = ds / t.a_max + t.a_max / t.j_max
+        ks = kv - (int(math.ceil(T / 2 / DT)) + 1)     # the earliest the lead starts (step 3)
+        if ks < 1 or p0 > ks - 1:
+            continue
+        j = ks - 1
+        if abs(tr.y[j] - tr.r[j]) > EPS or abs(tr.v[j] - s1) > 1e-6 or abs(tr.a[j]) > 1e-5:
+            continue
+        y0, v0, a0 = tr.y[kv - 1], tr.v[kv - 1], tr.a[kv - 1]
+        if s1 <= 0:
+            nt = int(math.ceil(T / DT)) + 1
+            mag = ds * T / 8 + EPS
+            kind = "a fall"
+        else:
+            nt = int(math.ceil(ramp_bound(t, (tr.r[kv] - s2 * DT) - y0, v0, a0, s2) / DT))
+            v_eff = abs(v0 - s2) + a0 * a0 / (2 * t.j_max)
+            mag = abs(s2) * (abs(a0) / t.j_max + v_eff / t.a_max + t.a_max / t.j_max) + EPS
+            kind = "a reversal"
+        ke = kv + nt
+        # The fall's end eases out early, above the falling line, at most half a stop to rest plus a tick before the
+        # piece ends, whatever follows (a gentler fall, a held line, a jump, 0 W, or a 1-tick piece then a jump): judged
+        # up to there. Where the trace ends first: not judged.
+        if last + 1 >= n:
+            continue
+        kz = last - (int(math.ceil((abs(s2) / t.a_max + t.a_max / t.j_max) / 2 / DT)) + 1)
+        if ke > kz:
+            continue
+        w = slice(ks, kz + 1)
+        if any(tr.events[w]) or any(tr.reset[w]) or any(tr.held[w]) or any(tr.unforeseen[w]):
+            continue
+        rep.fall_lag += 1
+        over = max(tr.y[i] - tr.r[i] for i in range(ks, kz + 1))
+        if over > mag + TOL:
+            rep.fail(f"{name} k={kv}: P10 {over:.2f} W above the line at {kind} ({s1:.2f} -> {s2:.2f} W/s), bound "
+                     f"{mag:.2f} W")
+            return
+        bad = [i for i in range(ke, kz + 1) if tr.y[i] > tr.r[i] + EPS + TOL]
+        if bad:
+            rep.fail(f"{name} k={kv}: P10 still {tr.y[bad[0]] - tr.r[bad[0]]:.2f} W above the line {(bad[0] - kv) * DT:.2f}"
+                     f" s after {kind} ({s1:.2f} -> {s2:.2f} W/s), bound {nt * DT:.2f} s")
             return
 
 
@@ -1341,6 +1463,7 @@ def check(tr: Trace, t: Tuning, rep: Report, name: str, y_start: float) -> None:
             rep.fail(f"{name} k={k}: X4 left a falling slope at 0 W")
     check_landing(tr, t, rep, name)
     check_below(tr, t, rep, name)
+    check_fall_lag(tr, t, rep, name)
     check_above(tr, t, rep, name)
     check_state(tr, t, rep, name)
     check_cap_floor(tr, t, rep, name)
@@ -1718,8 +1841,8 @@ GOLDEN = {
     'engagement above a rising ramp (50, x1.5, 1)': (9214.604031, 10, 21),
     'cap drop mid-fall': (32440.0, 30, 50),
     'skip mid-rise': (14775.0, 15, 35),
-    'fall -171.8 then -145.7 W/s (50, x4, 1.5)': (15612.06575, 32, 52),
-    'engaged on a short fall (40, x1.25, 2.75)': (37605.531345, 23, 31),
+    'fall -171.8 then -145.7 W/s (50, x4, 1.5)': (14198.054637, 33, 53),
+    'engaged on a short fall (40, x1.25, 2.75)': (37573.248257, 31, 37),
     'engaged just above a steep rise': (49669.341, 65, 66),
     'engaged just below a steep fall (50, x4, 1)': (3387.42123, 17, 37),
     'engaged 0.98 W above a gentle rise (8, x3, 1)': (28406.615467, 1, 21),
@@ -1730,38 +1853,45 @@ GOLDEN = {
     'X5 from tick 60 mid-fall, then a jump up': (70518.880803, 162, 162),
     'X5 from tick 100 mid-rise on a ramp': (62238.675566, 244, 244),
     'X5 from tick 26 while chasing a steep fall': (70884.375, 135, 135),
-    "PR #693 finding 1: a brake's tick, X2 at round 17 (30, x3, 1.5)": (36984.109757, 51, 70),
+    "PR #693 finding 1: a brake's tick, X2 at round 17 (30, x3, 1.5)": (36983.97972, 51, 70),
     "PR #693 finding 1: a brake's tick, X4 at round 17 (15, x4, 3)": (5170.582089, 47, 67),
     'PR #693 finding 2: a jump up while falling (10, x4, 1.5)': (91887.897677, 21, 41),
-    'round 18: a landing onto M, X3 at round 18 (50, x1.5, 2), 18585+12602': (262902.365243, 70, 111),
-    'round 18: a ramp near r↑ (40, x1.25, 2), 18585+16175': (58793.163312, 131, 191),
+    'round 18: a landing onto M, X3 at round 18 (50, x1.5, 2), 18585+12602': (262442.154961, 66, 110),
+    'round 18: a ramp near r↑ (40, x1.25, 2), 18585+16175': (58734.857944, 125, 185),
     'round 18: a ramp near r↓ (40, x1.25, 1), 18585+1882': (172022.56944, 170, 250),
     "PR #693 finding 1, the port's plan (50, x3, 1), seed 1996470693720483841": (61017.418442, 87, 154),
     "PR #693 finding 2, the port's plan (10, x4, 1.5), seed 4795051404215482607": (38322.078899, 21, 41),
     'fix 1: a slope at r↓ plus noise, then a skip (40, x3, 2), seed 105 plan 194': (693.858879, 18, 18),
-    'fix 1: a slope at r↓ plus noise (40, x2, 1), seed 108 plan 2789': (34847.004677, 72, 132),
+    'fix 1: a slope at r↓ plus noise (40, x2, 1), seed 108 plan 2789': (34844.139724, 70, 130),
     "fix 1: the lead's handover on the velocity boundary (8, x3, 3), seed 1001 plan 4468": (29465.94495, 194, 254),
     'fix 2: the plan that segfaulted Ruckig 0.19.4 (50, x4, 2.75)': (13011.49736, 47, 48),
     'fix 2: a rising ramp 2.6e-4 W/s inside r↑, Ruckig refused 54 ticks at 047fe9f (50, x3, 4), band 504#1412': (120686.415555, 115, 115),
     'fix 2: a rising ramp 9.6e-5 W/s inside r↑, after a fall (50, x4, 2.75)': (27056.7437, 64, 64),
-    'fix 2: a falling ramp 3.9e-4 W/s inside r↓, from an engagement (50, x4, 2.75)': (1582.925134, 12, 12),
+    'fix 2: a falling ramp 3.9e-4 W/s inside r↓, from an engagement (50, x4, 2.75)': (1548.735546, 12, 12),
     'f712c F1: a ramp 2e-4 W/s inside r↑ to 65 kW (50, x4, 2.75)': (170570914.278047, 5224, 5224),
     'f712c F2: 30 min of 20 s blocks, 300/150 W': (1585650.0, 2620, 4400),
     "f712c F3: the lead's capped velocity off the next slope (50, x1, 3)": (3194.093473, 19, 19),
     'f712c F4: ramps 1e-6 W/s apart, the defaults': (119309.690659, 10, 10),
     'f712c F5: a fall into a slope 1.5e-6 W/s away (5, x4, 4)': (106681.05466, 75, 75),
-    'f712d: a 1-tick fall at 0.99·r↓ to 540.1 W, the defaults (63.5 W under at a2e60d27)': (175010.018453, 11, 11),
-    'f712d: a 2-tick fall at 0.999·r↓ to 530.02 W, the defaults (sf2: 54 W under)': (173940.11329, 8, 8),
-    'f712d: a 1-tick fall at 0.5·r↓, the defaults (34 W under in rounds 18 and 19)': (175752.5, 3, 3),
-    'f712d: a 1-tick fall at 0.999·r↓ to 512.54 W (50, x3, 4) (sf6: down to 11.65 W)': (170768.215235, 13, 13),
-    'f712d: a 2-tick fall to 474 W (40, x4, 4) (down to 8.2 W in rounds 18 and 19)': (165546.697877, 20, 20),
-    'f712d: an 8-tick fall to 191.69 W, then 791.69 W (50, x4, 4) (138 W under in rounds 18 and 19)': (94761.217731, 68, 68),
-    "f712d CAP31#3541: the same with a cap of 299.89 W at tick 113 (X3's floor, 18.64 W, rounds 18 and 19)": (84553.97136, 35, 55),
+    'f712d: a 1-tick fall at 0.99·r↓ to 540.1 W, the defaults (63.5 W under at a2e60d27)': (174982.879458, 11, 11),
+    'f712d: a 2-tick fall at 0.999·r↓ to 530.02 W, the defaults (sf2: 54 W under)': (173903.100539, 14, 14),
+    'f712d: a 1-tick fall at 0.5·r↓, the defaults (34 W under in rounds 18 and 19)': (175747.5, 3, 3),
+    'f712d: a 1-tick fall at 0.999·r↓ to 512.54 W (50, x3, 4) (sf6: down to 11.65 W)': (170420.328496, 24, 24),
+    'f712d: a 2-tick fall to 474 W (40, x4, 4) (down to 8.2 W in rounds 18 and 19)': (164333.849907, 26, 26),
+    'f712d: an 8-tick fall to 191.69 W, then 791.69 W (50, x4, 4) (138 W under in rounds 18 and 19)': (95735.118497, 83, 83),
+    "f712d CAP31#3541: the same with a cap of 299.89 W at tick 113 (X3's floor, 18.64 W, rounds 18 and 19)": (84537.561463, 39, 59),
     'fix round 1: the ramp pair 75 -> -37 W/s (50, x1, 4) (a rise braking into a lead, 10 W under)': (260218.781813, 64, 64),
+    'f712e: a ramp 1000 -> 240 W at 0.95·r↓, the defaults (26.08 W above, 16.75 s off at 9c252603)': (257980.0, 14, 14),
+    'f712e: a ramp at -30 W/s (30, x2, 3) (13.2 W above, 5.5 s off at 9c252603)': (296300.0, 14, 14),
+    'f712e: a jump up onto a ramp at 0.99·r↓ (20, x1, 2) (20.75 s off at 9c252603)': (35828.1504, 9, 29),
+    'f712e: a 10-s ramp 550 -> 352 W (20, x1, 2) (10.75 s off at 9c252603)': (246939.0, 6, 6),
+    'f712e b1: a 1-tick fall to 545 W, 2 s held, then a 1-s fall to 450 W, the defaults (11.8 W under the held line)': (167794.705831, 22, 22),
+    'fix round 2: a reversal 25 -> -44.43 W/s (50, x1, 2) (39.5 W above while the brake probe judged its rest)': (33866.573202, 20, 20),
     'planned fall #29, offset not a number 29..68': (86708.234126, 103, 123),
     'planned fall #202, offset not a number 35..74': (45390.863494, 52, 72),
     'planned fall #358, offset not a number 65..67': (66150.415011, 71, 91),
-    'random 56000+87 (the lead from a moving state)': (165144.957611, 118, 158),
+    'random 56000+87 (the lead from a moving state)': (164853.475906, 119, 159),
+    'fix round 2: a held level 2 s before a jump down to 0 W (40, x4, 4) (284 W under it with the floor past the jump)': (105332.123745, 72, 92),
 }
 
 
@@ -2840,6 +2970,30 @@ FIX = {
     "fix round 1: the ramp pair 75 -> -37 W/s (50, x1, 4) (a rise braking into a lead, 10 W under)": (
         Tuning(50, 1.0, 4.0), [steady(1500, 5), ramp(1500, 2250, 10), ramp(2250, 2065, 5), steady(2065, 15)], [], None,
         dict(m0=4000.0)),
+    # f712e (the falsifier of PR #712 at 9c252603): leads into a fall refused. Fix round 1's floor looked only as far as
+    # the probed stop lasts, so a lead's first state, or a command below a falling line, was refused against the line
+    # in force and braked to rest, then closed at r↓ − |s| (fix round 2: floor_envelope; P10 checks them).
+    "f712e: a ramp 1000 -> 240 W at 0.95·r↓, the defaults (26.08 W above, 16.75 s off at 9c252603)": (
+        DEFAULT, [Block(160, 1000.0, 1000.0), Block(80, 1000.0, 240.0), Block(200, 240.0, 240.0)], [], None, {}),
+    "f712e: a ramp at -30 W/s (30, x2, 3) (13.2 W above, 5.5 s off at 9c252603)": (
+        Tuning(30, 2.0, 3.0), [Block(160, 1000.0, 1000.0), Block(80, 1000.0, 400.0), Block(200, 400.0, 400.0)], [], None,
+        {}),
+    "f712e: a jump up onto a ramp at 0.99·r↓ (20, x1, 2) (20.75 s off at 9c252603)": (
+        Tuning(20, 1.0, 2.0), [Block(40, 400.0, 400.0), Block(80, 420.0, 24.0), Block(80, 24.0, 24.0)], [], None, {}),
+    "f712e: a 10-s ramp 550 -> 352 W (20, x1, 2) (10.75 s off at 9c252603)": (
+        Tuning(20, 1.0, 2.0), [Block(160, 550.0, 550.0), Block(40, 550.0, 352.0), Block(400, 352.0, 352.0)], [], None,
+        {}),
+    "f712e b1: a 1-tick fall to 545 W, 2 s held, then a 1-s fall to 450 W, the defaults (11.8 W under the held line)": (
+        DEFAULT, [Block(160, 550.0, 550.0), Block(1, 550.0, 545.0), Block(8, 545.0, 545.0), Block(4, 545.0, 450.0),
+                  Block(160, 450.0, 450.0)], [], None, {}),
+    "fix round 2: a held level 2 s before a jump down to 0 W (40, x4, 4) (284 W under it with the floor past the jump)": (
+        Tuning(40, 4.0, 4.0), [Block(160, 550.0, 550.0), Block(1, 550.0, 550.0 - 0.99 * 160.0 * DT),
+                               Block(8, 550.0 - 0.99 * 160.0 * DT, 550.0 - 0.99 * 160.0 * DT), Block(80, 0.0, 0.0)],
+        [], None, {}),
+    "fix round 2: a reversal 25 -> -44.43 W/s (50, x1, 2) (39.5 W above while the brake probe judged its rest)": (
+        Tuning(50, 1.0, 2.0), [Block(40, 257.6088818948611, 507.6088818948611),
+                               Block(24, 507.6088818948611, 241.03025503592175),
+                               Block(40, 241.03025503592175, 241.03025503592175)], [], None, {}),
 }
 FINDINGS.update(FIX)
 GOLDEN_PLANS.update(FIX)
@@ -2867,6 +3021,37 @@ def randoms(rep: Report, n: int, report: bool, seed: int = 585):
 
 def cap_valid(x: float) -> bool:
     return not (math.isnan(x) or x == -math.inf)
+
+
+def fall_lag(rep: Report, report: bool):
+    """P10's own test (fix round 2, f712e): the falsifier's leads into a fall are judged and pass; the same traces with
+    the command held 1 s too long at the vertex (fix round 1's lag, by construction) fail; and the count of vertices
+    judged over the suite is reported."""
+    cases = [(name, spec) for name, spec in FIX.items() if name.startswith("f712e: a") and "jump" not in name]
+    for name, (t, blocks, events, origin, kw) in cases:
+        tr = run(blocks, events, t=t, origin=origin, **kw)
+        r1 = Report()
+        check_fall_lag(tr, t, r1, name)
+        if r1.fails or r1.fall_lag != 1:
+            rep.fail(f"P10 self-test: {name}: judged {r1.fall_lag}, {r1.fails[:1]}")
+        kv = next(k for k in range(1, len(tr.y)) if tr.piece[k][0] == k and tr.piece[k][1] < 0)
+        lag = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
+        lag.y = tr.y[:kv] + [tr.y[kv - 1]] * 4 + [y + (tr.y[kv - 1] - tr.y[kv + 3]) for y in tr.y[kv + 4:]]
+        r2 = Report()
+        check_fall_lag(lag, t, r2, name)
+        if not r2.fails:
+            rep.fail(f"P10 self-test: {name}: a command held 1 s at the vertex passes")
+        ds = tr.piece[kv - 1][1] - tr.piece[kv][1]
+        bump = 2 * ds * (ds / t.a_max + t.a_max / t.j_max) / 8
+        hi = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
+        hi.y = tr.y[:kv] + [tr.r[kv] + bump] + tr.y[kv + 1:]     # one tick twice the height bound above, then on time
+        r3 = Report()
+        check_fall_lag(hi, t, r3, name)
+        if not r3.fails:
+            rep.fail(f"P10 self-test: {name}: a command twice the height bound above the line passes")
+    if report:
+        print(f"P10 (fix round 2): {len(cases)} of f712e's leads into a fall judged and passing, each failing when held"
+              " 1 s at the vertex or twice the height bound above it")
 
 
 def above(rep: Report, report: bool):
@@ -3200,18 +3385,22 @@ def main(argv):
     invalid_falls(rep, report)
     cap_events(rep, report)
     above(rep, report)
+    fall_lag(rep, report)
     golden(rep, report)
     ramp_pairs(rep, report)
     invalid_random(rep, report, int(argv[argv.index("--invalid") + 1]) if "--invalid" in argv else 2000)
     held(rep, report)
     for seed in seeds:
         randoms(rep, n, report, seed)
+    if rep.fall_lag < 100:
+        rep.fail(f"P10 judged on only {rep.fall_lag} vertices over the suite (the check tests nothing)")
     if report:
         print("Named exceptions (ticks that break the curvature/jerk band): " +
               ", ".join(f"{k} {rep.cuts[k]} ticks, largest slope change {rep.worst.get(k, 0.0):.1f} W/s"
                         for k in ("X2", "X3", "X4")) + f"; X5 (an input not a number) {rep.cuts['X5']} ticks"
               f" ({rep.held_runs} runs checked against the stop, {rep.recoveries} landings after it checked);"
-              f" P7 on every line: {rep.above_checked} downward steps checked")
+              f" P7 on every line: {rep.above_checked} downward steps checked; P10: {rep.fall_lag} vertices into a fall"
+              " checked")
         print(f"P8: {rep.plans} plans, {rep.ff_plans} with every input valid (never held, the status never raised);"
               f" erg_input_invalid raised on {rep.invalid_ticks} ticks, each with an input not a number")
     if rep.fails:
