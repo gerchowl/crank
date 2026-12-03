@@ -1425,16 +1425,22 @@ trainer still holding crank's ERG target under a pedalling rider (the *observed 
 #### 6.1.1 The observe step
 
 - **Connect echo (driver).** The connect sequence of §4.4 becomes: connect → discover → subscribe `fec2` → read DIS
-  → **request page 71** → page 55 → request page 54 → `Link(Ready)`. The request is a page-70 request with
-  `times` = 1. It is sent up to 3 times, each waiting `T_echo_wait` = 0.3 s for the reply:
+  → **observe** (request page 71, collect page 25) → page 55 → request page 54 → `Link(Ready)`. The request is a
+  page-70 request with `times` = 1. It is sent up to 3 times, each waiting `T_echo_wait` = 0.3 s for the reply:
   - a reply arrives within 0.12 s when it arrives at all (#44 Part A, n = 317), so 0.3 s keeps margin;
-  - a request is lost independently with p ≈ 7.8 %, so three misses in a row have p ≈ 5×10⁻⁴;
-  - this adds at most 0.9 s to a reconnect.
+  - a request is lost independently with p ≈ 7.8 %, so three misses in a row have p ≈ 5×10⁻⁴.
 
-  The first reply (a `0x4E` copy is ignored) is reported once per connect, as the new
-  `TrainerEvent::ConnectEcho(Option<TrainerObservation>)`, on the event channel just before `Link(Ready)`. `None`
-  means no reply to any of the three requests. The driver still decides nothing and writes no control page; it
-  reports.
+  The observe step ends when it has the echo and at least one page 25, or after 3 × `T_echo_wait` = 0.9 s, whichever
+  is first. At check 5's floor of 2 page-25 samples a second, one arrives well inside that bound. The step adds at most
+  0.9 s to a reconnect.
+
+  The result is reported once per connect, on the event channel just before `Link(Ready)`, as the new
+  `TrainerEvent::ConnectEcho { echo: Option<TrainerObservation>, samples: Vec<TrainerSample> }`:
+  - `echo` is the first reply (a `0x4E` copy is ignored), or `None` when none of the three requests was answered;
+  - `samples` are the page-25 samples received in the step.
+
+  The driver still decides nothing and writes no control page; it reports. The connect samples only gate the window
+  below. They are not trainer samples of the new epoch, and they do not resume the ride (FM-STEADY-03 unchanged).
 - **Why before page 54 and page 55.** An unsupported request overwrites page 71's last-page byte (§4.2, #44 Part A).
   Whether a *supported* request (54) does is not established. Requesting page 71 first makes both irrelevant: nothing
   crank sends on the new link precedes the echo. Page 55 is not echoed and leaves byte 1 alone (Part A), but it goes
@@ -1445,17 +1451,28 @@ trainer still holding crank's ERG target under a pedalling rider (the *observed 
   P1 below, which means the fallback. Status `NotSupported`, `Fail`, `Rejected`, `Pending` and `Other` fail it too.
 - **Telemetry.** `TrainerSample` gains `fe_state: Option<FeState>` (page 16 and page 25 byte 7 high nibble; already
   decoded raw by `crank-fec`). It feeds P2 only.
-- **The observe window (engine).** It opens on the applied `Ready` (disconnect path) or on the first returning page
-  25 (silence path, §6.1.4). While it is open the engine sends **no** `SetMode`, not even `Erg { 0 }`. It closes:
+- **The observe window (engine).** On the disconnect path it opens on the applied `Ready`, but **only** when the
+  connect samples are not empty and every one of them passes P2 and P3. Otherwise there is no window: the engine
+  sends `Erg { 0 }` on the `Ready` tick, as today. On the silence path it opens on the first returning page 25
+  (§6.1.4). While it is open the engine sends **no** `SetMode`, not even `Erg { 0 }`. It closes:
   - with the fallback at once on the first sample that fails P2 or P3;
   - with a decision when it has 3 page-25 samples spanning ≥ 1 s (one sample or a burst never decides, as in §4.4.1);
   - with the fallback when it reaches `T_observe` = 8 ticks (2 s, `LOSS_TICKS`) without that.
 
   The window never adds torque. During it the trainer does exactly what it did during the gap. Any sample showing the
   rider below the re-engage cadence ends it at once with today's `Erg { 0 }`.
+- **What it postpones, against today.** Today `Erg { 0 }` goes out on the `Ready` tick of every reconnect.
+  - *Without pedalling evidence* (no connect sample at `reengage_rpm` or above), it still goes out on that tick. `Ready`
+    itself comes at most 0.9 s later, because of the observe step. In those 0.9 s the trainer stays in the state it
+    held throughout the gap, and the engine has no write path before `Ready` (pages 55 and 54 precede it today too).
+  - *With pedalling evidence* the window can hold `Erg { 0 }` back by up to `T_observe` (2 s) more. That is only
+    while every sample shows the rider at or above the re-engage cadence: a rider §7.4 already keeps under ERG, so
+    nothing the window holds back is a torque on a slow or still rider.
+
+  FMEA FM-STEADY-29 records both.
 - **"SetMode on every Ready", reconciled.** It still holds: the first control write of the epoch is the engine's
   `SetMode`, and it makes the following machine active (`Activate`, §4.4.1). The window only delays it, by at most
-  2 s. On the observed resume that `SetMode` is `Erg { T_echo }`, the value the trainer reports it holds. Re-sending
+  2 s, and only with pedalling evidence (above). On the observed resume that `SetMode` is `Erg { T_echo }`, the value the trainer reports it holds. Re-sending
   an unchanged page 49 is the keep-alive of §4.4 (idempotent, class "none" in §4.4.1's table), so it is no change at
   the trainer. On the fallback it is `Erg { 0 }`, as today.
 
@@ -1470,7 +1487,7 @@ holds:
 | P1 | **Echo.** The connect echo (silence path: the first page-71 reply in the window) names page 49 with status `Pass`, and its value on the 0.25 W grid equals a target the engine sent no earlier than the last `Delivered` page 49 before the loss | That is the set of values the trainer can hold: the last delivered one, or a newer one that reached the NEO while its acknowledgement was lost with the link |
 | P2 | **FE state.** Every page 16/25 in the window reports `IN_USE` | A trainer that reset or fell asleep reports `READY` or `ASLEEP` |
 | P3 | **Cadence.** Every page 25 in the window has cadence ≥ `reengage_rpm` (`ErgTuning`, default 45 rpm) | The cadence at which §7.4 already judges ERG safe to re-apply; below it the spiral of §7.4/§7.5 applies |
-| P4 | **Power.** ≥ 80 % of the window's page-25 power values are within ±max(10 %, 10 W) of `T_echo` **[11d]** | Check 7's "held" band. It is the clause that carries the safety argument (below), not the echo |
+| P4 | **Power.** ≥ 80 % of the window's page-25 power values are within ±max(10 %, 10 W) of `T_echo` **[11d]** | A band defined here, and the clause that carries the safety argument (below), not the echo. The share and the ±10 % are check 9's "followed" rule (≥ 80 % within ±10 %, `docs/hil/part-b.md`), which judges a trainer holding ERG from page 25 alone. The 10 W floor is new: below 100 W, ±10 % is narrower than the spread of single page-25 values, and 10 W is well under the 25 W that §7.10.4 allows the first second of an engagement. Check 11d may narrow the band, never widen it without an amendment |
 
 **The resumed state.** The easer restarts at `(y, v, a) = (T_echo, 0, 0)`, clamped to `[0, M]` like every origin
 (§7.10.3), and plans to the line in force by §7.10.2. There is no `Erg { 0 }` hold and no soft start: the 3 s window,
@@ -1538,10 +1555,22 @@ write. Today it uses that to write `Erg { 0 }` at once, and that write, not the 
 engine **keeps the last command**. It sends no new `SetMode`; the writer's keep-alive and the 1 s page-71 poll go on,
 and the following machine stays active.
 - **When the hold ends.** It ends `release_after_s` (`ErgTuning`, default 5 s, at most 8 s) after the last page-25
-  sample, whether or not the release is enabled. The engine then does what it does today on the silence tick: the
-  reset of §7.5 and `Erg { 0 }`. The return after that is the fallback (the trainer now echoes 0 W, so P1 fails).
+  sample, whether or not the release is enabled. What the engine sends then:
+  - *with the release off*, what it does today on the silence tick: the reset of §7.5 and `Erg { 0 }`;
+  - *with the release on*, the §7.4 release, which fires on that same tick (the held command is a target > 0, and no
+    cadence counts as 0): `Resistance { pct: 0 }`, with the release in force as §7.4 defines it.
+
+  Either way the return is the fallback: P0 fails on a release, and P1 fails on a 0 W echo.
+- **A dwell shorter than the silence.** `release_after_s` may be as low as 1 s, below the 2 s (`LOSS_TICKS`) after
+  which a silence is detected. The hold has then already ended when the silence tick fires, so there is no hold. With
+  the release on, it has released at `release_after_s` as today (no cadence counts as 0). With it off, the silence
+  tick sends `Erg { 0 }` as today.
 - **Samples return within the hold.** The window opens on the first returning page 25, and the predicate is judged
   with the first page-71 reply in the window as its echo. No reply within `T_observe` means the fallback.
+  - On this path P1 is no evidence. Through the hold the writer's keep-alive re-sends our own page 49, so the echo names
+    it whatever the trainer did. P1 then only excludes a foreign control page.
+  - The decision rests on P2 (FE state), P3 (cadence) and P4 (power within the band of the target the keep-alive held),
+    which are the safety argument of §6.1.2 anyway, and on the hold's bound for the time without samples.
 
 *Why this is safe.* With no samples, cadence counts as 0 (§7.4). A rider at 0 rpm is held under ERG for
 `release_after_s` before the release, by the rule the owner accepted in #589, bounded at 8 s by `ErgTuning::BOUNDS`.
@@ -1591,15 +1620,20 @@ The rider answers whether the resistance held through the drop. Two runs of the 
 
 What the result decides:
 - **Confirms**, for gap g: in both runs the echo is page 49 at 150 W with `Pass`, FE state `IN_USE`, P4 holds, and the
-  rider answers `held`. `T_gap_max` is the largest g confirmed together with every smaller g, measured as P0 defines
-  the gap. P4's band is kept, or narrowed to what the captures show plus margin.
+  rider answers `held`.
+  - `T_gap_max` is the largest g confirmed together with every smaller g, measured as P0 defines the gap. So a
+    result that is not monotone (2 s fails, 5 s holds) gives a `T_gap_max` below the smallest failing g. If 2 s
+    fails, there is no `T_gap_max`, and the observed resume does not ship.
+  - A g counts as confirmed only when **both** runs confirm it. Where the runs disagree, g is not confirmed. A third
+    run of that g may be asked; it confirms g only if it confirms and the disagreement has a cause in the capture
+    (e.g. an `unsure` answer, or a reconnect that never came).
+  - P4's band is kept, or narrowed to what the captures show plus margin.
 - **Refutes the premise:** no echo, the power-on echo `0x30`, or `READY` after every gap. The NEO resets its control on
   a BLE-only drop, so the observed resume would never fire on this trainer. This amendment is then withdrawn, and
   §6's text stays.
 - **Shows a stale echo:** page 49 at 150 W echoed, while P2 or P4 fails or the rider answers `dropped`. The echo is
   not evidence on the NEO. FM-STEADY-28 is real, and the predicate keeps P4 as its safety clause; the section is
   amended with the numbers before step 3.
-- **Mixed by gap length** (holds at short gaps and not at long ones): `T_gap_max` is the longest gap that held.
 
 #### 6.1.7 Implementation sequence (tracked on #801; sub-issues filed when this is accepted)
 

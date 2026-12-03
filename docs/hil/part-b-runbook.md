@@ -261,10 +261,13 @@ as you see it.
 ### Check 11d: Bluetooth off while pedalling (proposed, #801; not in `hil_fec` yet)
 
 Only once ADR-0002 §6.1 is accepted and `hil_fec check11d` exists. Run it with the trainer **plugged in**, after the
-11c run (plug it back in first), with the same `--out`, twice.
+11c run (plug it back in first). It is run twice, and **every run, a restart included, writes into its own new
+`--out` directory**: the capture is `check11d.fecap`, created with `File::create_new`, so a directory that already
+holds one is refused (as for every check, above). Check 11d reads no other check's capture, so nothing needs to be
+copied into the new directory.
 
 ```sh
-"$H" check11d --out "$OUT"
+"$H" check11d --out "$OUT/11d-run1"   # second run: "$OUT/11d-run2"; a restart: the next unused name
 ```
 
 1. Type **`y`** and Enter when asked, then ride at about 90 rpm through the 150 W soft start and 30 s.
@@ -272,8 +275,9 @@ Only once ADR-0002 §6.1 is accepted and `hil_fec check11d` exists. Run it with 
    5 s, 15 s and 40 s, with a cue before each. Do not touch the Mac.
 3. After each reconnect, when asked *Did the resistance stay the same while Bluetooth was off?*, type **`held`**,
    **`dropped`** or **`unsure`** and Enter, still pedalling.
-4. If you slow down while it reconnects, the run releases the trainer and stops: start it again.
-5. The run ends released. The second run uses a new `--out` directory (the capture is `create_new`).
+4. If you slow down while it reconnects, the run releases the trainer and stops: start it again into a **new**
+   `--out` directory (`11d-run1b`, …), never the one it stopped in.
+5. The run ends released. Then the second run, into `"$OUT/11d-run2"`.
 
 ## 4. Afterwards
 

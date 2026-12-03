@@ -934,7 +934,8 @@ guard = "ADR-0002 §6.1.1, §6.1.2 (#801, proposed)"
 status = "missing"
 test = "missing"
 issue = 801
-wanted.trainer = "the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
+note = "Against today the first Erg{0} after a reconnect can come later: by at most 0.9 s (the observe step precedes Ready) when no connect sample shows cadence ≥ reengage_rpm, since no window opens then; by up to T_observe = 2 s more only while every sample shows cadence ≥ reengage_rpm (ADR-0002 §6.1.1). The trainer keeps its gap state meanwhile; no write path exists before Ready"
+wanted.trainer = "no connect sample at or above reengage_rpm: no window, Erg{0} on the Ready tick; otherwise the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
 wanted.engine = "trainer resume path soft_start reason cadence"
 wanted.ui = "trainerResume path soft_start; state paused trainer_lost until cadence>0"
 
@@ -950,7 +951,7 @@ guard = "ADR-0002 §6.1.4, §7.4 (#801, proposed)"
 status = "missing"
 test = "missing"
 issue = 801
-wanted.trainer = "last command held at most release_after_s (≤ 8 s) after the last page 25, whatever release_enabled; then Erg{0} and the §7.5 reset; the return is the fallback engagement"
+wanted.trainer = "last command held at most release_after_s (≤ 8 s) after the last page 25, whatever release_enabled; then the §7.4 release Resistance{0} (release on) or Erg{0} and the §7.5 reset (release off); no hold when release_after_s < 2 s; the return is the fallback engagement"
 wanted.engine = "paused(trainer_lost) from the silence tick; trainer resume path soft_start reason hold_expired"
 wanted.ui = "state.kind=paused reason trainer_lost; trainerResume path soft_start"
 

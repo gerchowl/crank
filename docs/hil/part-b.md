@@ -620,7 +620,7 @@ without it (`blueutil not found`): the harness must time the gap itself. The tra
      `# check11d <us> 01 <g>`);
    - after g s, `blueutil --power 1` (stamped `02`), then a scan and a connect;
    - then the observe step of ADR-0002 §6.1.1, before any write: up to three page-70 requests for page 71, each
-     awaited 0.3 s (stamped `03` with the reply, or `04` for none);
+     awaited 0.3 s, collecting page 25 meanwhile (stamped `03` with the reply, or `04` for none);
    - 3 s with no write, reading page 25 and page 16;
    - a page-70 request for page 54 and then one for page 71 (the overwrite question of §4.2).
 3. The harness judges the §6.1.2 predicate live, with `T_gap_max` unbounded and `reengage_rpm` = 45.
@@ -648,13 +648,13 @@ ends released.
 - the rider's answer;
 - `54 overwrites 71`: `yes` (the last-page byte reads `0x36`), `no` (it still reads `0x31`), or `unknown` (no reply).
 
-**What it decides** (ADR-0002 §6.1.6):
+**What it decides** (ADR-0002 §6.1.6): a g is confirmed only when both runs confirm it.
 
 | Outcome over both runs | Decision |
 |---|---|
 | A gap g with echo page 49 at 150 W `Pass`, FE state `IN_USE`, P4 holding and `held`, in both runs | the NEO holds ERG through a BLE-only drop of g s; `T_gap_max` = the largest g confirmed together with every smaller g |
 | No echo, echo `0x30`, or FE state `READY` after every gap | the NEO resets its control on a link drop; §6.1 is withdrawn |
 | Echo page 49 at 150 W while P2 or P4 fails, or the answer is `dropped` | a stale echo exists on the NEO (FMEA FM-STEADY-28); §6.1 is amended with the numbers before the engine work |
-| Holds for short gaps only | `T_gap_max` is the longest gap that held |
+| Not monotone (e.g. 2 s fails, 5 s holds), or the two runs disagree on a g | `T_gap_max` stays below the smallest g not confirmed in both runs; none if 2 s is not confirmed (ADR-0002 §6.1.6) |
 
 `unsure` answers and gaps without a reconnect decide nothing for their g.
