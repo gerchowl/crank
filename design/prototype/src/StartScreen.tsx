@@ -9,8 +9,8 @@ import { retryBoot, type Boot } from "./boot";
 
 /** The boot status line appears only when a boot outlasts the launch motion budget (BRAND.md §Motion). */
 export const STATUS_AFTER_MS = 1200;
-/** Cross-fade to the destination (BRAND.md §Start screen, hand-off). */
-export const HANDOFF_MS = 200;
+/** Cross-fade to the destination (BRAND.md §Start screen, hand-off; #798). */
+export const HANDOFF_MS = 500;
 
 // Colours stay CSS custom properties (start.css): the wordmark paints with roles, not hex.
 const COLOURS = { ink: "var(--start-ink)", accent: "var(--start-accent)" };

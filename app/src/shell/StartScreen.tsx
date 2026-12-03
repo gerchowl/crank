@@ -1,14 +1,18 @@
-// Cold-start screen and hand-off (BRAND.md §Start screen, §F · Spin-up; #88, #552). Its launch motion is F · Spin-up:
-// the brand spike's pure `frame(t)` (design/brand/src/spin.ts, the same code the prototype paints), driven per
-// animation frame from the clock, from the first frame, whatever the boot does. It is never restarted ("Try again"
-// keeps the one motion going) and runs on at 1:1 under the hand-off fade. The markup at rest is the settled wordmark
+// Cold-start screen and hand-off (BRAND.md §Start screen, §F · Spin-up; #88, #552, #798). Its launch motion is
+// F · Spin-up: the brand spike's pure `frame(t)` (design/brand/src/spin.ts, the same code the prototype paints), driven
+// per animation frame from the clock, from the first frame, whatever the boot does. It is never restarted ("Try again"
+// keeps the one motion going) and runs on under the hand-off fade. The markup at rest is the settled wordmark
 // (A · Slice), so under prefers-reduced-motion nothing is driven and the final frame is what shows.
 //
+// The rider may skip it (#798): while the motion runs and the screen is not leaving, a click, tap or key fast-forwards
+// it (`fastForward`: the rest runs to rest over SPIN.ff), and a second one during that run releases the hand-off at
+// once, the run going on under the fade. Neither input, nor the rest of its gesture, reaches the app (`swallow`).
+//
 // When the hand-off begins is the shell's (App.tsx): at once when the core is ready, except on the first launch of a
-// build, which waits for the motion to end (`onMotionEnd`). The moment it begins (`leaving`) the destination
-// (rendered underneath by the shell) is focused, this screen turns inert and fades over HANDOFF_MS, or is removed at
-// once under reduced motion. The slow-boot status line is inserted by a timer from the boot attempt, so a fast boot
-// never shows it and a screen reader never hears it. The build's version string sits at the bottom right.
+// build, which waits for the motion to end or be skipped (`onMotionEnd`). The moment it begins (`leaving`) the
+// destination (rendered underneath by the shell) is focused, this screen turns inert and fades over HANDOFF_MS, or is
+// removed at once under reduced motion. The slow-boot status line is inserted by a timer from the boot attempt, so a
+// fast boot never shows it and a screen reader never hears it. The build's version string sits at the bottom right.
 import {
   useEffect,
   useLayoutEffect,
@@ -16,7 +20,12 @@ import {
   useState,
   type CSSProperties,
 } from "react";
-import { SPIN, frame, paint } from "../../../design/brand/src/spin.ts";
+import {
+  SPIN,
+  fastForward,
+  frame,
+  paint,
+} from "../../../design/brand/src/spin.ts";
 import {
   CONCEPTS,
   focusShift,
@@ -26,10 +35,12 @@ import type { ThemeMode } from "../theme";
 
 /** The boot status line appears only when a boot outlasts this (BRAND.md §Motion budget). */
 export const STATUS_AFTER_MS = 1200;
-/** Cross-fade to the destination. */
-export const HANDOFF_MS = 200;
+/** Cross-fade to the destination (#798). */
+export const HANDOFF_MS = 500;
 /** F · Spin-up's length: at rest on the wordmark from here (BRAND.md §F · Spin-up, Timing). */
 export const MOTION_MS = SPIN.end;
+/** A skipped motion's run to rest (BRAND.md §F · Spin-up, Skip). */
+export const FAST_FORWARD_MS = SPIN.ff;
 
 export type Boot =
   | { phase: "booting"; attempt: number }
@@ -67,19 +78,25 @@ export function StartScreen({
   leaving: boolean;
   onRetry: () => void;
   onGone: () => void;
-  /** F · Spin-up has reached its rest (never called under reduced motion: there is no motion). */
+  /** F · Spin-up has reached its rest, or the rider skipped it; called once (never under reduced motion: there is
+   *  no motion). */
   onMotionEnd: () => void;
 }) {
   const art = useRef<HTMLDivElement>(null);
   const motionEnd = useRef(onMotionEnd);
+  // Whether an input is the rider's skip: not once the hand-off has begun (the destination is live and takes it), nor
+  // on a failed boot (the alert and its Try again take it).
+  const skippable = useRef(false);
   useLayoutEffect(() => {
     motionEnd.current = onMotionEnd;
+    skippable.current = !leaving && boot.phase !== "failed";
   });
   const [slowAttempt, setSlowAttempt] = useState(0);
   const attempt = boot.phase === "booting" ? boot.attempt : 0;
 
-  // The motion, once per mount: t is the time since the first frame, capped at the rest. `data-t` reports the
-  // painted t (tests). Painted before the first paint, so the settled wordmark never flashes first.
+  // The motion, once per mount: t follows the clock from the first frame, or after a skip the fast-forward from where
+  // it was, capped at the rest. `data-t` reports the painted t (tests). Painted before the first paint, so the
+  // settled wordmark never flashes first.
   useLayoutEffect(() => {
     const wrap = art.current;
     const drawing = wrap?.querySelector("svg");
@@ -89,31 +106,58 @@ export function StartScreen({
       wrap.dataset.t = String(Math.round(t));
     };
     const t0 = performance.now();
+    let at = (now: number) => Math.min(now - t0, SPIN.end);
     let raf = 0;
     let ended = false;
-    const end = () => {
-      if (ended) return;
-      ended = true;
-      cancelAnimationFrame(raf);
-      draw(SPIN.end);
+    let released = false;
+    let skips = 0;
+    let bound: ReturnType<typeof setTimeout>;
+    const release = () => {
+      if (released) return;
+      released = true;
       motionEnd.current();
     };
+    const stop = () => {
+      ended = true;
+      cancelAnimationFrame(raf);
+      clearTimeout(bound);
+      for (const type of SKIP_INPUTS)
+        document.removeEventListener(type, skip, true);
+    };
+    const end = () => {
+      if (ended) return;
+      stop();
+      draw(SPIN.end);
+      release();
+    };
     const tick = () => {
-      const t = Math.min(performance.now() - t0, SPIN.end);
+      const t = at(performance.now());
       if (t >= SPIN.end) return end();
       draw(t);
       raf = requestAnimationFrame(tick);
     };
+    // A webview that launches hidden may pause animation frames (WKWebView does): the clock, not the frames, bounds
+    // the motion, so it is at rest and the hand-off free at its end whether or not a frame was painted.
+    bound = setTimeout(end, SPIN.end);
+    // The rider's skip: the first input fast-forwards from the current t, a second one (during that run) releases the
+    // hand-off at once. A click with no pointer press before it (assistive technology's activation) counts too; a
+    // pointer's own click is part of its swallowed gesture and never gets here.
+    const skip = (e: Event) => {
+      if (!skippable.current || (e instanceof KeyboardEvent && e.repeat))
+        return;
+      swallow(e);
+      if (skips++) return release();
+      const now = performance.now();
+      const from = at(now);
+      at = (x) => fastForward(from, x - now);
+      clearTimeout(bound);
+      bound = setTimeout(end, SPIN.ff);
+    };
+    // Capture on the document: before the app's own listeners (React's root, the `?` key), after `swallow`'s.
+    for (const type of SKIP_INPUTS) document.addEventListener(type, skip, true);
     draw(0);
     raf = requestAnimationFrame(tick);
-    // A webview that launches hidden may pause animation frames (WKWebView does): the clock, not the frames, bounds
-    // the hold, so the motion is at rest and the hand-off free at SPIN.end whether or not a frame was painted.
-    const bound = setTimeout(end, SPIN.end);
-    return () => {
-      ended = true;
-      cancelAnimationFrame(raf);
-      clearTimeout(bound);
-    };
+    return stop;
   }, []);
 
   useEffect(() => {
@@ -172,4 +216,53 @@ export function StartScreen({
       {build !== null && <p className="start-build">{build}</p>}
     </section>
   );
+}
+
+/** The rider's skip inputs: a press (mouse, touch, pen), a key, or a click with no press (assistive technology). */
+const SKIP_INPUTS = ["pointerdown", "keydown", "click"] as const;
+/** Pointer events that belong to a press already taken, and the keyboard events of a key already taken. */
+const POINTER_REST = [
+  "pointerup",
+  "pointercancel",
+  "mousedown",
+  "mouseup",
+  "click",
+  "auxclick",
+  "dblclick",
+  "contextmenu",
+];
+const KEY_REST = ["keydown", "keypress", "keyup"];
+
+/**
+ * Takes the rider's skip input away from the app (#798): the event itself, and the rest of its gesture — a press's
+ * release and click (which land on the destination once the hand-off has begun underneath), a key's repeats and its
+ * release — until the gesture ends. Listened for on the window in the capture phase, so the app's listeners (React's
+ * root, the document's `?` key) never see them. This outlives the start screen: a press held through the fade is
+ * still swallowed when it is let go. A key with ⌘ or Ctrl keeps its default (the platform's shortcuts).
+ */
+function swallow(e: Event) {
+  const key = e instanceof KeyboardEvent ? e : null;
+  if (!key?.metaKey && !key?.ctrlKey) e.preventDefault();
+  e.stopImmediatePropagation();
+  if (e.type === "click") return;
+  const types = key ? KEY_REST : POINTER_REST;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    for (const type of types) removeEventListener(type, take, true);
+    removeEventListener("blur", finish);
+  };
+  const take = (x: Event) => {
+    if (key && (x as KeyboardEvent).code !== key.code) return; // another key: its own input
+    x.preventDefault();
+    x.stopImmediatePropagation();
+    // A release ends the gesture; its click (and a double click's) follows in the same task.
+    if (x.type === "keyup") finish();
+    else if (x.type === "pointerup" || x.type === "pointercancel")
+      setTimeout(finish, 0);
+  };
+  for (const type of types) addEventListener(type, take, true);
+  // The gesture ended outside the window.
+  addEventListener("blur", finish);
 }

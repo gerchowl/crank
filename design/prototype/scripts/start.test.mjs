@@ -4,16 +4,19 @@
 // the start screen is inert and cross-fades out, F's motion running on at 1:1 under the fade — for a boot at
 // 100 / 149 / 151 / 300 ms alike (no snap, no rush, no freeze); a slow boot plays through and rests on the
 // wordmark; reduced motion shows the static wordmark, pixel-identical to A · Slice, and removes the screen at
-// once; the status line is timed from boot (1.2 s) with and without reduced motion; the motion stays inside
-// the 1.2 s budget and its settled frame is A's; a failed boot shows the alert at once while the motion plays
+// once; the status line is timed from boot (1.2 s) with and without reduced motion; the motion is at rest by
+// SPIN.end (~4 s, #798) and its settled frame is A's; a failed boot shows the alert at once while the motion plays
 // through and rests, and Try again does not restart it; the ring's slit never shows as a hairline (#142);
 // a failed boot says what broke, what the app does and what to do (DESIGN P6).
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chromium } from "playwright";
+import { SPIN } from "../../brand/src/spin.ts";
 import { svg } from "../../brand/src/wordmark.ts";
 import { SPIN_MODULE, openStart } from "./start-page.mjs";
 
+/** The hand-off fade (src/StartScreen.tsx HANDOFF_MS; that module is React, so it is not imported here). */
+const HANDOFF = 500;
 /** A · Slice as the start screen paints it: the settled frame must equal it. */
 const A_SVG = svg("slice", { ink: "var(--start-ink)", accent: "var(--start-accent)" }, "start");
 
@@ -99,18 +102,21 @@ try {
         const hist = await page.getByRole("button", { name: "History" }).boundingBox();
         await page.mouse.click(hist.x + hist.width / 2, hist.y + hist.height / 2);
         check(`${tag}: destination takes a click during the fade`, (await page.getByRole("button", { name: "History" }).getAttribute("aria-current")) === "page");
-        // the 200 ms cross-fade: half-way it is visibly translucent, then the screen is gone
+        // the cross-fade: half-way it is visibly translucent, then the screen is gone
         const fade = async (at) =>
-          page.evaluate((t) => {
-            const a = document.getAnimations().find((x) => x.effect?.target?.classList.contains("start"));
-            if (!a) return null;
-            a.currentTime = t;
-            if (t >= 200) a.finish(); // a paused animation never "finishes" by itself
-            return { dur: a.effect.getComputedTiming().duration, opacity: Number(getComputedStyle(document.querySelector(".start")).opacity) };
-          }, at);
-        const half = await fade(100);
-        check(`${tag}: 200 ms linear cross-fade`, half?.dur === 200 && Math.abs(half.opacity - 0.5) < 0.01, JSON.stringify(half));
-        await fade(200);
+          page.evaluate(
+            ({ t, end }) => {
+              const a = document.getAnimations().find((x) => x.effect?.target?.classList.contains("start"));
+              if (!a) return null;
+              a.currentTime = t;
+              if (t >= end) a.finish(); // a paused animation never "finishes" by itself
+              return { dur: a.effect.getComputedTiming().duration, opacity: Number(getComputedStyle(document.querySelector(".start")).opacity) };
+            },
+            { t: at, end: HANDOFF },
+          );
+        const half = await fade(HANDOFF / 2);
+        check(`${tag}: ${HANDOFF} ms linear cross-fade`, half?.dur === HANDOFF && Math.abs(half.opacity - 0.5) < 0.01, JSON.stringify(half));
+        await fade(HANDOFF);
         // (waitForFunction polls on rAF, which the fake clock holds: poll from here, in real time)
         let gone = false;
         for (let i = 0; i < 40 && !gone; i++) {
@@ -134,7 +140,7 @@ try {
         let m = await motion(page);
         check(`${tag}: starts at t = 0 with the mark spinning, the word not yet shown`, m.t === 0 && m.rest === false, JSON.stringify(m));
         const seen = [];
-        for (let t = 0; t <= 1200 && seen.length < 100; t += 16) {
+        for (let t = 0; t <= SPIN.end + 200; t += 16) {
           await page.clock.runFor(16);
           m = await motion(page);
           seen.push(m);
@@ -142,14 +148,16 @@ try {
         }
         const first = seen.findIndex((x) => x.rest);
         const at = first < 0 ? Infinity : seen[first].t;
-        check(`${tag}: launch motion at rest by ≤ 1.1 s (budget 1.2 s)`, at <= 1100, `${at} ms`);
+        check(`${tag}: launch motion at rest by SPIN.end, within the owner's 3–5 s (#798)`, at <= SPIN.end && SPIN.end >= 3000 && SPIN.end <= 5000, `${at} ms`);
         check(`${tag}: motion is monotonic, painted t never goes back`, seen.every((x, i) => i === 0 || x.t >= seen[i - 1].t));
       }
-      // the settled frame (and reduced motion) is A · Slice, pixel for pixel
-      await page.clock.runFor(60); // still before the 1.2 s status line
-      const settled = await page.screenshot();
+      // the settled frame (and reduced motion) is A · Slice, pixel for pixel: the wordmark alone (on a slow boot the
+      // status line is up by now, fading in on the document's real-time clock)
+      await page.clock.runFor(60);
+      const wordmark = page.locator(".start .wm");
+      const settled = await wordmark.screenshot();
       await page.evaluate((a) => (document.querySelector(".start .wm").innerHTML = a), A_SVG);
-      const slice = await page.screenshot();
+      const slice = await wordmark.screenshot();
       check(`${tag}: settled frame is A · Slice, pixel-identical`, settled.equals(slice));
       await close();
     }
@@ -188,15 +196,15 @@ try {
 
   // 4c. slow boot (b): the sequence plays through and rests on the wordmark, never held, never gated on ready
   {
-    const { page, close } = await open("boot=5000&theme=dark");
+    const { page, close } = await open("boot=99999&theme=dark");
     await page.waitForSelector(".start svg");
     await page.clock.runFor(700);
     check("slow boot: mid-motion at 700 ms (not waiting for the core)", (await motion(page)).rest === false);
-    await page.clock.runFor(500);
+    await page.clock.runFor(SPIN.end - 700 + 20);
     const m = await motion(page);
     check("slow boot: rests on the wordmark with the screen still up", m.rest === true && (await state(page)).start, JSON.stringify(m));
     await page.clock.runFor(2000);
-    check("slow boot: stays at rest until the core is ready (no loop, no hold)", (await motion(page)).rest === true && (await motion(page)).t === 1080);
+    check("slow boot: stays at rest until the core is ready (no loop, no hold)", (await motion(page)).rest === true && (await motion(page)).t === SPIN.end);
     await close();
   }
 
@@ -214,7 +222,8 @@ try {
     const tag = `${width}×${height} ${theme}`;
     for (const k of [12, 24, 36]) {
       const series = [];
-      for (let t = 420; t <= 466; t++) {
+      // from the start of the glide until 10 ms after the faces are 1 px apart
+      for (let t = SPIN.morph[0], after = 0; t <= SPIN.morph[1] && after < 10; t++) {
         // paint t, and report where face vertex pair k sits on the screen and how far apart the faces are (px)
         const at = await page.evaluate(
           ({ t, k }) => {
@@ -255,6 +264,7 @@ try {
           return Math.max(...rows.map((v) => Math.abs(v - ref))) / 255;
         }, shot.toString("base64"));
         series.push({ t, gap: at.gap, dip });
+        if (at.gap >= 1) after++;
       }
       const hair = series.filter((x) => x.gap < 1 && x.dip > 0.02);
       check(`slit ${tag} @${k}: no hairline while the faces are < 1 px apart`, hair.length === 0, hair.length ? `t=${hair[0].t} ms: gap ${hair[0].gap.toFixed(2)} px, dip ${hair[0].dip.toFixed(2)}` : "");
@@ -274,7 +284,9 @@ try {
     await page.clock.runFor(600);
     const s = await state(page);
     check("failure: error replaces the status line", s.status === null && s.alert !== null);
-    check("failure: F's motion is not cut — it played through and rests on the wordmark", (await motion(page)).rest === true);
+    check("failure: F's motion is not cut — it is still running", (await motion(page)).rest === false);
+    await page.clock.runFor(SPIN.end - 2100 + 20);
+    check("failure: F's motion plays through and rests on the wordmark", (await motion(page)).rest === true);
     check("failure: says what broke", /ride core didn’t come up/.test(s.alert ?? ""));
     check("failure: says what the app did", /not touched/.test(s.alert ?? ""));
     check("failure: says what to do", /Try again/.test(s.alert ?? "") && /quit and reopen/.test(s.alert ?? ""));
@@ -283,7 +295,7 @@ try {
     // right after the click, and a frame or two later: a restarted motion would be back at t ≈ 0 (not at rest)
     await page.clock.runFor(34);
     const kept = await motion(page);
-    check("failure: Try again does not restart the motion (t stays at 1080, at rest)", kept.rest === true && kept.t === 1080, JSON.stringify(kept));
+    check(`failure: Try again does not restart the motion (t stays at ${SPIN.end}, at rest)`, kept.rest === true && kept.t === SPIN.end, JSON.stringify(kept));
     await page.clock.runFor(1190 - 34);
     let r = await state(page);
     check("failure: Try again starts a fresh boot with its own status clock (none before 1.2 s)", r.alert === null && r.status === null);
@@ -299,13 +311,13 @@ try {
     await page.clock.runFor(310);
     const at = await motion(page);
     const s = await state(page);
-    check("failure mid-motion: alert shown at once, motion still running", s.alert !== null && at.rest === false && at.t > 0 && at.t < 1080, JSON.stringify(at));
+    check("failure mid-motion: alert shown at once, motion still running", s.alert !== null && at.rest === false && at.t > 0 && at.t < SPIN.end, JSON.stringify(at));
     await page.clock.runFor(96);
     const later = await motion(page);
     check("failure mid-motion: painted t keeps advancing 1:1 past the failure (not cut, not frozen)", later.t - at.t >= 80 && later.t - at.t <= 112, `${at.t} → ${later.t}`);
-    await page.clock.runFor(900);
+    await page.clock.runFor(SPIN.end - 406 + 20);
     const end = await motion(page);
-    check("failure mid-motion: plays through and rests on the wordmark, alert still up", end.rest === true && end.t === 1080 && (await state(page)).alert !== null, JSON.stringify(end));
+    check("failure mid-motion: plays through and rests on the wordmark, alert still up", end.rest === true && end.t === SPIN.end && (await state(page)).alert !== null, JSON.stringify(end));
     await close();
   }
   {

@@ -2,7 +2,7 @@
 // size and theme, the overview sheet, frames of each launch motion, the slow-boot and hand-off states of A, and
 // the size-proof sheets of the exported assets. Static shots use reduced motion, which is the final frame by
 // construction; timers run on Playwright's fake clock, so boot timing is deterministic. Fails on page errors,
-// overflow, a wordmark leaving the window, motion over 1.2 s, wrong boot-status or hand-off behaviour, and any
+// overflow, a wordmark leaving the window, A's motion over 1.2 s or F's outside 3–5 s, wrong boot-status or hand-off behaviour, and any
 // size-sheet item not rendered at its stated width. F · Spin-up (#83) adds its storyboard, small-size strip,
 // boot behaviours and the A-vs-F sheet, and fails unless its final frame is pixel-identical to A at rest.
 import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
@@ -23,7 +23,11 @@ const SIZES = [
 const THEMES = ["dark", "light"] as const;
 const FRAMES = [0, 150, 300, 500, 750, 1200]; // ms; 1200 = the motion budget, everything at rest
 const ids = Object.keys(CONCEPTS);
-const STORY = Array.from({ length: 13 }, (_, i) => i * 100); // F's storyboard: every 100 ms, 0 … 1200
+/** F's storyboard: every 250 ms from 0 to one step past the rest (#798: ~4 s). */
+const STEP = 250;
+const STORY = Array.from({ length: Math.floor(SPIN.end / STEP) + 2 }, (_, i) => i * STEP);
+/** The hand-off fade (src/main.ts HANDOFF_MS; main.ts paints the DOM, so it is not imported here). */
+const FADE = 500;
 const spinOut = `${out}spin/`;
 
 for (const dir of [out, spinOut]) {
@@ -45,9 +49,12 @@ const pad = (t: number) => String(t).padStart(4, "0");
 /** F's storyboard frames by `${w}x${h}.${theme}`, reused by the A-vs-F sheet. */
 const spinFrames = new Map<string, { label: string; png: Buffer }[]>();
 
-// F's budget, from its own timing table: everything at rest by SPIN.end ≤ 1100 ms (headroom under the 1.2 s budget).
+// F's length, from its own timing table: everything at rest by SPIN.end, which is the owner's 3–5 s (#798); the
+// fast-forward is the issue's ≈ 250–300 ms.
 const spinEnds = [...LETTER_START.map((s) => s + SPIN.letter), SPIN.slice[0] + SPIN.slice[1], SPIN.morph[1]];
-if (SPIN.end > 1100 || Math.max(...spinEnds) > SPIN.end) failures.push(`spin: motion ends at ${Math.max(...spinEnds)} ms (end ${SPIN.end}, target 1100)`);
+if (SPIN.end < 3000 || SPIN.end > 5000 || Math.max(...spinEnds) > SPIN.end)
+  failures.push(`spin: motion ends at ${Math.max(...spinEnds)} ms (end ${SPIN.end}, owner's range 3000–5000)`);
+if (SPIN.ff < 250 || SPIN.ff > 300) failures.push(`spin: fast-forward ${SPIN.ff} ms (≈ 250–300)`);
 console.log(`  spin: R A N K start at ${LETTER_START.join(" / ")} ms; at rest by ${Math.max(...spinEnds)} ms`);
 
 /** `paused`: the fake clock moves only by `runFor` (installed clocks otherwise also flow in real time).
@@ -161,7 +168,7 @@ async function bootAndHandOff() {
         if (!s.start) failures.push(`handoff.${tag}: no cross-fade`);
         await page.evaluate(() => {
           // CSS launch motion runs on the document timeline, not the fake clock: put it where it was frozen
-          // (ready at 600 ms), then show the 200 ms cross-fade half-way.
+          // (ready at 600 ms), then show the cross-fade 100 ms in.
           const start = document.querySelector(".start")!;
           const fade = start.getAnimations();
           for (const a of start.getAnimations({ subtree: true })) {
@@ -178,7 +185,7 @@ async function bootAndHandOff() {
   console.log("  slice.slow-boot.*.png, slice.handoff-100ms.*.png");
 }
 
-/** F every 100 ms at both window sizes and themes (?t= renders the frozen frame), its storyboard sheets, and
+/** F every STEP ms at both window sizes and themes (?t= renders the frozen frame), its storyboard sheets, and
  *  the landing check: the driven final frame and F under reduced motion must equal A at rest, pixel for pixel. */
 async function spinStoryboards() {
   for (const [width, height] of SIZES) {
@@ -196,13 +203,13 @@ async function spinStoryboards() {
       spinFrames.set(size, frames);
       const a = shots.get(`slice.${size}`)!;
       for (const [what, png] of [
-        ["final frame (t = 1200)", frames.at(-1)!.png],
+        [`final frame (t = ${STORY.at(-1)})`, frames.at(-1)!.png],
         ["reduced-motion frame", shots.get(`spin.${size}`)!],
       ] as const) {
         const d = await pixelDiff(a, png);
         if (d !== 0) failures.push(`spin.${size}: ${what} differs from A at rest in ${d} px`);
       }
-      await sheet(`${out}spin.storyboard.${size}.png`, `F · Spin-up — ${width}×${height}, ${theme}, every 100 ms`, theme, 4, 320, frames);
+      await sheet(`${out}spin.storyboard.${size}.png`, `F · Spin-up — ${width}×${height}, ${theme}, every ${STEP} ms`, theme, 4, 320, frames);
       console.log(`  spin/spin.${size}.*ms.png (${frames.length}), spin.storyboard.${size}.png`);
     }
     await ctx.close();
@@ -210,7 +217,7 @@ async function spinStoryboards() {
 }
 
 /** Pin a hand-off frame to its nominal time before a screenshot: F's frame at `t` and the fade's opacity at `fade`
- *  (0 … 1 into the 200 ms). The page paints from performance.now(), which Playwright's fake clock reports with ±1 ms
+ *  (0 … 1 into the FADE). The page paints from performance.now(), which Playwright's fake clock reports with ±1 ms
  *  of real-time jitter after a paused install, so the painted t and fade phase differ by a frame from run to run
  *  (#189); the assertions read the page's own state first, the PNG shows the exact nominal frame. Nothing runs
  *  after this: the fake clock only moves with runFor. */
@@ -228,7 +235,7 @@ async function pin(page: Page, t: number, fade: number) {
 }
 
 /** F's boot behaviours on the fake clock (BRAND.md §F · Spin-up → Boot): (a) on ready the motion runs on at 1:1
- *  under the 200 ms hand-off fade (early readiness: `spinEarly`); (b) a slow boot plays through and rests,
+ *  under the hand-off fade (early readiness: `spinEarly`); (b) a slow boot plays through and rests,
  *  status at 1.2 s; (b′, ?hold) the closed ring holds until ready. Destination live + focused and the
  *  start screen inert as every hand-off begins; under reduced motion: no motion, status at 1.2 s, removed at once. */
 async function spinBoot() {
@@ -262,19 +269,20 @@ async function spinBoot() {
         return s;
       };
 
-      // (b) slow boot: plays through, rests settled; the status line comes from the boot timer at 1.2 s.
+      // (b) slow boot: the status line comes from the boot timer at 1.2 s, mid-motion; it plays through and rests.
       let p = await page(`spin-slow.${tag}`, `theme=${theme}`);
-      await p.clock.runFor(SPIN.end - 60);
+      await p.clock.runFor(1150);
       let s = await state(p);
-      if (reducedMotion === "reduce" ? s.t !== null : s.t === null || s.t < SPIN.end - 80 || s.t >= SPIN.end) fail(`painted t = ${s.t} at ${SPIN.end - 60} ms`);
-      await p.clock.runFor(1150 - (SPIN.end - 60));
-      s = await state(p);
       if (s.status) fail("status before 1.2 s");
-      if (reducedMotion === "no-preference" && s.t !== SPIN.end) fail(`not settled at 1150 ms (t = ${s.t})`);
       await p.clock.runFor(100);
       s = await state(p);
       if (!s.status) fail("no status after 1.2 s");
-      if (reducedMotion === "no-preference" && s.t !== SPIN.end) fail(`not at rest at 1250 ms (t = ${s.t})`);
+      await p.clock.runFor(SPIN.end - 60 - 1250);
+      s = await state(p);
+      if (reducedMotion === "reduce" ? s.t !== null : s.t === null || s.t < SPIN.end - 80 || s.t >= SPIN.end) fail(`painted t = ${s.t} at ${SPIN.end - 60} ms`);
+      await p.clock.runFor(120);
+      s = await state(p);
+      if (reducedMotion === "no-preference" && s.t !== SPIN.end) fail(`not at rest at ${SPIN.end + 60} ms (t = ${s.t})`);
       await p.close();
 
       // (a) ready at 600 ms: runs on at 1:1 under the fade (removed at once under reduced motion).
@@ -288,12 +296,12 @@ async function spinBoot() {
       }
       await p.clock.runFor(100);
       s = await state(p);
-      if (s.t === null || Math.abs(s.t - 700) > 17 || s.opacity === null || s.opacity < 0.4 || s.opacity > 0.6)
-        fail(`100 ms into the hand-off: t = ${s.t}, opacity = ${s.opacity} (expected ≈ 700, half faded)`);
-      await pin(p, 700, 0.5);
+      if (s.t === null || Math.abs(s.t - 700) > 17 || s.opacity === null || Math.abs(s.opacity - (1 - 100 / FADE)) > 0.1)
+        fail(`100 ms into the hand-off: t = ${s.t}, opacity = ${s.opacity} (expected ≈ 700, ≈ ${1 - 100 / FADE})`);
+      await pin(p, 700, 100 / FADE);
       await p.screenshot({ path: `${out}spin.handoff-100ms.1440x900.${theme}.png` });
-      await p.clock.runFor(120);
-      if (await p.locator(".start").count()) fail("start screen still there 220 ms after ready");
+      await p.clock.runFor(FADE - 100 + 20);
+      if (await p.locator(".start").count()) fail(`start screen still there ${FADE + 20} ms after ready`);
       await p.close();
 
       // (b′) ?hold: the closed ring holds (t stays at SPIN.up) past 1.2 s; on ready it runs on under the fade.
@@ -306,8 +314,8 @@ async function spinBoot() {
       await p.screenshot({ path: `${out}spin.hold.1440x900.${theme}.png` });
       await p.clock.runFor(100);
       await handOffBegins(p, "hold, ready at 2 s", true);
-      await p.clock.runFor(220);
-      if (await p.locator(".start").count()) fail("hold: start screen still there 220 ms after ready");
+      await p.clock.runFor(FADE + 20);
+      if (await p.locator(".start").count()) fail(`hold: start screen still there ${FADE + 20} ms after ready`);
       await p.close();
     }
     await ctx.close();
@@ -315,13 +323,13 @@ async function spinBoot() {
   console.log("  spin.handoff-100ms.*.png, spin.hold.*.png (boot behaviours checked)");
 }
 
-/** Early readiness (BRAND.md §F · Spin-up → Boot): ready at 149 / 151 / 300 / 450 ms — either side of round 1's
- *  150 ms cut, mid spin-up, the ring closing — at both sizes and themes, real-time frames 0 / 50 / 100 / 150 ms
+/** Early readiness (BRAND.md §F · Spin-up → Boot): ready at 149 / 151 / 700 / 1350 ms — either side of round 1's
+ *  150 ms cut, mid spin-up, the ring closing — at both sizes and themes, real-time frames 0 / ¼ / ½ / ¾ of the way
  *  into the hand-off. Fails unless the destination is live + focused at once, t runs on at 1:1 (no snap, no
- *  fast-forward), the fade is linear, the screen is gone after 200 ms, and 149 vs 151 differ only by 2 ms of motion. */
+ *  fast-forward), the fade is linear, the screen is gone after the fade, and 149 vs 151 differ only by 2 ms of motion. */
 async function spinEarly() {
-  const READY = [149, 151, 300, 450];
-  const AFTER = [0, 50, 100, 150];
+  const READY = [149, 151, 700, 1350];
+  const AFTER = [0, FADE / 4, FADE / 2, (3 * FADE) / 4];
   for (const [width, height] of SIZES) {
     const ctx = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1, reducedMotion: "no-preference" });
     for (const theme of THEMES) {
@@ -348,29 +356,29 @@ async function spinEarly() {
           });
           if (!s.live || !s.inert) fail(`ready ${r} ms, +${a} ms: destination not live + focused or start screen not inert`);
           // rAF on the fake clock paints every ~16 ms: the painted t trails the clock by less than a frame.
-          if (a > 0 && (Math.abs(s.t - (r + a)) > 17 || s.opacity === null || Math.abs(s.opacity - (1 - a / 200)) > 0.1))
-            fail(`ready ${r} ms, +${a} ms: t = ${s.t} (expected ≈ ${r + a}), opacity = ${s.opacity} (expected ≈ ${1 - a / 200})`);
-          await pin(p, r + a, a / 200);
+          if (a > 0 && (Math.abs(s.t - (r + a)) > 17 || s.opacity === null || Math.abs(s.opacity - (1 - a / FADE)) > 0.1))
+            fail(`ready ${r} ms, +${a} ms: t = ${s.t} (expected ≈ ${r + a}), opacity = ${s.opacity} (expected ≈ ${1 - a / FADE})`);
+          await pin(p, r + a, a / FADE);
           const png = await p.screenshot();
-          if (a === 100) mid.set(r, png);
+          if (a === FADE / 2) mid.set(r, png);
           cells.push({ label: `ready ${r} ms · +${a} ms`, png });
         }
-        await p.clock.runFor(220 - elapsed);
-        if (await p.locator(".start").count()) fail(`ready ${r} ms: start screen still there after 220 ms`);
+        await p.clock.runFor(FADE + 20 - elapsed);
+        if (await p.locator(".start").count()) fail(`ready ${r} ms: start screen still there after ${FADE + 20} ms`);
         await p.close();
       }
-      // No threshold: a boot at 149 ms and one at 151 ms look alike 100 ms into the hand-off — < 1 % of pixels
+      // No threshold: a boot at 149 ms and one at 151 ms look alike half-way into the hand-off — < 1 % of pixels
       // differ visibly (> 16/255; the fade's rAF phase alone shifts every pixel by a level or two).
       const d = await pixelDiff(mid.get(149)!, mid.get(151)!, 16);
-      if (d < 0 || d > 0.01 * width * height) fail(`ready 149 vs 151 ms differ in ${d} px at +100 ms`);
-      await sheet(`${out}spin.early-handoff.${size}.png`, `F · Spin-up — core ready early: 0 / 50 / 100 / 150 ms into the 200 ms hand-off, ${width}×${height}, ${theme}`, theme, 4, 300, cells);
+      if (d < 0 || d > 0.01 * width * height) fail(`ready 149 vs 151 ms differ in ${d} px at +${FADE / 2} ms`);
+      await sheet(`${out}spin.early-handoff.${size}.png`, `F · Spin-up — core ready early: ${AFTER.join(" / ")} ms into the ${FADE} ms hand-off, ${width}×${height}, ${theme}`, theme, 4, 300, cells);
       console.log(`  spin.early-handoff.${size}.png (149 vs 151 ms: ${d} px differ)`);
     }
     await ctx.close();
   }
 }
 
-/** Small sizes: F at the full form's floor — wordmark 160 px wide (BRAND.md §Sizes) — every 100 ms, at 2×. */
+/** Small sizes: F at the full form's floor — wordmark 160 px wide (BRAND.md §Sizes) — every STEP ms, at 2×. */
 async function spinSmall(theme: (typeof THEMES)[number]) {
   const ctx = await browser.newContext({ viewport: { width: 280, height: 160 }, deviceScaleFactor: 2, reducedMotion: "no-preference" });
   const frames: { label: string; png: Buffer }[] = [];
@@ -381,11 +389,11 @@ async function spinSmall(theme: (typeof THEMES)[number]) {
     await page.close();
   }
   await ctx.close();
-  await sheet(`${out}spin.small.${theme}.png`, `F · Spin-up at the full form's floor: wordmark 160 px wide, 2×, every 100 ms — ${theme}`, theme, 5, 280, frames, 2);
+  await sheet(`${out}spin.small.${theme}.png`, `F · Spin-up at the full form's floor: wordmark 160 px wide, 2×, every ${STEP} ms — ${theme}`, theme, 5, 280, frames, 2);
   console.log(`  spin.small.${theme}.png`);
 }
 
-/** The review sheet: A · Slice and F · Spin-up side by side at 1440×900, every 100 ms (A's CSS motion is set
+/** The review sheet: A · Slice and F · Spin-up side by side at 1440×900, every STEP ms (A's CSS motion is set
  *  to each instant like the motion.* frames; F's frames are the storyboard's). */
 async function compareSheet(theme: (typeof THEMES)[number]) {
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, reducedMotion: "no-preference" });
@@ -404,7 +412,7 @@ async function compareSheet(theme: (typeof THEMES)[number]) {
     await page.close();
   }
   await ctx.close();
-  await sheet(`${out}compare.slice-vs-spin.${theme}.png`, `A · Slice (left) vs F · Spin-up (right) — 1440×900, ${theme}, every 100 ms`, theme, 2, 560, cells);
+  await sheet(`${out}compare.slice-vs-spin.${theme}.png`, `A · Slice (left) vs F · Spin-up (right) — 1440×900, ${theme}, every ${STEP} ms`, theme, 2, 560, cells);
   console.log(`  compare.slice-vs-spin.${theme}.png`);
 }
 

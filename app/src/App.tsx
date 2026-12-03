@@ -79,8 +79,9 @@ function useBoot(wait: WaitForCore, read: ReadBuild) {
 
 /**
  * The once-per-version spin-up (#552, BRAND.md §Start screen): the first launch of a build holds the hand-off until
- * F · Spin-up has played through; once it has, that build is recorded as seen and later launches hand off the moment
- * the core is ready. Reduced motion has no motion to wait for: never held, nothing recorded.
+ * F · Spin-up has played through, or the rider skipped it (#798); once it has, that build is recorded as seen and later
+ * launches hand off the moment the core is ready. Reduced motion has no motion to wait for: never held, nothing
+ * recorded.
  */
 function useSpinup(build: string | null) {
   const [reduced] = useState(reducedMotion);
