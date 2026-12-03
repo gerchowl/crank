@@ -906,6 +906,55 @@ wanted.engine = "Load refused InvalidInput; ride_load refused Storage naming the
 wanted.ui = "the load error names the stored setting"
 
 [[row]]
+id = "FM-STEADY-28"
+phase = "steady"
+severity = "S1"
+failure_mode = "Observed resume on a stale echo: page 71 still names our page 49 but the trainer is not in ERG"
+cause = "BLE-only drop; the NEO leaves ERG (standalone mode) without a new control page, so its last-page echo is stale"
+fault_plan = "new SimFault: Dropout whose reconnect echoes the pre-loss page 49 while the sim applies another mode (#801)"
+detection = "resume predicate P2 (FE state) and P4 (power within ±max(10 %, 10 W) of the echo) over the observe window"
+guard = "ADR-0002 §6.1.2 (#801, proposed; HIL check 11d)"
+status = "missing"
+test = "missing"
+issue = 801
+note = "ADR-0002 §6.1 is proposed; HIL check 11d decides whether the NEO shows a stale echo at all"
+wanted.trainer = "no SetMode while the observe window is open; Erg{T_echo} only when P0–P4 hold (a change of at most max(10 %, 10 W) of T_echo at cadence ≥ reengage_rpm); otherwise Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement"
+wanted.engine = "paused(trainer_lost) until the re-applied mode and cadence>0; one trainer resume log line with path and reason"
+wanted.ui = "trainerResume {path, gapS, reason}; trainerFollowing unknown→checking→following"
+
+[[row]]
+id = "FM-STEADY-29"
+phase = "steady"
+severity = "S1"
+failure_mode = "Observed resume on a rider who slowed or stopped during the gap"
+cause = "the trainer still holds the ERG target after a BLE drop while the rider's cadence fell"
+fault_plan = "Dropout{at, down} with CadenceStall during the gap; reconnect echoes the pre-loss target (#801)"
+detection = "resume predicate P3 on every page 25 of the observe window"
+guard = "ADR-0002 §6.1.1, §6.1.2 (#801, proposed)"
+status = "missing"
+test = "missing"
+issue = 801
+wanted.trainer = "the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
+wanted.engine = "trainer resume path soft_start reason cadence"
+wanted.ui = "trainerResume path soft_start; state paused trainer_lost until cadence>0"
+
+[[row]]
+id = "FM-STEADY-30"
+phase = "steady"
+severity = "S1"
+failure_mode = "Silence hold keeps the ERG target on a rider who stopped while page 25 was silent"
+cause = "8-tick page-25 silence with the link still Ready; the engine keeps the last command (silence hold)"
+fault_plan = "silent dropout (page 25 stops, link stays Ready) with the rider stopping; also with release_enabled = false (#801)"
+detection = "silence hold bound: release_after_s after the last page-25 sample"
+guard = "ADR-0002 §6.1.4, §7.4 (#801, proposed)"
+status = "missing"
+test = "missing"
+issue = 801
+wanted.trainer = "last command held at most release_after_s (≤ 8 s) after the last page 25, whatever release_enabled; then Erg{0} and the §7.5 reset; the return is the fallback engagement"
+wanted.engine = "paused(trainer_lost) from the silence tick; trainer resume path soft_start reason hold_expired"
+wanted.ui = "state.kind=paused reason trainer_lost; trainerResume path soft_start"
+
+[[row]]
 id = "FM-REL-01"
 phase = "released"
 severity = "S1"

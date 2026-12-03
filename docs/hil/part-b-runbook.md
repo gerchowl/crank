@@ -258,6 +258,23 @@ out)**, and stay off the pedals.
 The times are counted from the start cue, so they include the moment the cue takes to reach you: start as soon
 as you see it.
 
+### Check 11d: Bluetooth off while pedalling (proposed, #801; not in `hil_fec` yet)
+
+Only once ADR-0002 §6.1 is accepted and `hil_fec check11d` exists. Run it with the trainer **plugged in**, after the
+11c run (plug it back in first), with the same `--out`, twice.
+
+```sh
+"$H" check11d --out "$OUT"
+```
+
+1. Type **`y`** and Enter when asked, then ride at about 90 rpm through the 150 W soft start and 30 s.
+2. Keep riding at about 90 rpm **the whole time**. The harness turns the Mac's Bluetooth off by itself for 2 s, then
+   5 s, 15 s and 40 s, with a cue before each. Do not touch the Mac.
+3. After each reconnect, when asked *Did the resistance stay the same while Bluetooth was off?*, type **`held`**,
+   **`dropped`** or **`unsure`** and Enter, still pedalling.
+4. If you slow down while it reconnects, the run releases the trainer and stops: start it again.
+5. The run ends released. The second run uses a new `--out` directory (the capture is `create_new`).
+
 ## 4. Afterwards
 
 Tell the architect "done", with notes, the version · build string from step 1 of section 2, and the `$OUT` and
