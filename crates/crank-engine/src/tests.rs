@@ -212,6 +212,7 @@ impl Rig {
                 event_count,
                 status: TrainerStatus::default(),
                 target_limit: TargetLimit::AtTarget,
+                fe_state: None,
             }))
             .unwrap();
     }

@@ -1104,7 +1104,10 @@ impl Engine {
                     s.observations.insert((at, s.observed), obs);
                 }
             }
-            // Delivery and faults are not following inputs (ADR-0002 §4.4.1).
+            // Delivery and faults are not following inputs (ADR-0002 §4.4.1). Neither is
+            // `ConnectEcho`, the connect's observe step (ADR-0002 §6.1.1): it is for the
+            // observed resume's window, not implemented yet (#807), so until then every
+            // reconnect takes today's path (§6.1.3's fallback) and the report is ignored.
             _ => {}
         }
     }

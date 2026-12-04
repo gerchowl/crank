@@ -1,9 +1,9 @@
 //! Notification mapping without synthesis, deduplication or following policy.
 use crank_devices::{
-    MonoTime, ObservationSource, ObservedControl, TargetLimit, TrainerEvent, TrainerObservation,
-    TrainerSample, TrainerStatus,
+    FeState, MonoTime, ObservationSource, ObservedControl, TargetLimit, TrainerEvent,
+    TrainerObservation, TrainerSample, TrainerStatus,
 };
-use crank_fec::{Page, decode};
+use crank_fec::{CommandStatus, Page, decode};
 
 pub(crate) fn echo(page: u8, e: [u8; 4]) -> ObservedControl {
     match page {
@@ -23,6 +23,16 @@ pub(crate) fn echo(page: u8, e: [u8; 4]) -> ObservedControl {
         other => ObservedControl::NotControl(other),
     }
 }
+/// The observation of one page-71 reply.
+pub(crate) fn echo_observation(at: MonoTime, p: CommandStatus) -> TrainerObservation {
+    TrainerObservation {
+        at,
+        source: ObservationSource::Page71Echo,
+        control: Some(echo(p.last_page, p.echo)),
+        status: Some(p.status.into()),
+        target_limit: None,
+    }
+}
 pub(crate) fn receive(at: MonoTime, bytes: &[u8]) -> Vec<TrainerEvent> {
     let page = match decode(bytes) {
         Ok(frame) => frame.page,
@@ -38,18 +48,14 @@ pub(crate) fn receive(at: MonoTime, bytes: &[u8]) -> Vec<TrainerEvent> {
         event_count: None,
         status: TrainerStatus::default(),
         target_limit: TargetLimit::Undetermined,
+        fe_state: None,
     };
     match page {
-        Page::CommandStatus(p) => vec![TrainerEvent::Observed(TrainerObservation {
-            at,
-            source: ObservationSource::Page71Echo,
-            control: Some(echo(p.last_page, p.echo)),
-            status: Some(p.status.into()),
-            target_limit: None,
-        })],
+        Page::CommandStatus(p) => vec![TrainerEvent::Observed(echo_observation(at, p))],
         Page::GeneralFe(p) => {
             sample.speed_mps = p.speed_mps;
             sample.distance_m = Some(f32::from(p.distance_m));
+            sample.fe_state = Some(FeState::from(p.state));
             vec![TrainerEvent::Sample(sample)]
         }
         Page::Trainer(p) => {
@@ -59,6 +65,7 @@ pub(crate) fn receive(at: MonoTime, bytes: &[u8]) -> Vec<TrainerEvent> {
             sample.event_count = Some(p.event_count);
             sample.status = TrainerStatus::from_raw(p.status);
             sample.target_limit = p.target_limit.into();
+            sample.fe_state = Some(FeState::from(p.state));
             vec![
                 TrainerEvent::Sample(sample),
                 TrainerEvent::Observed(TrainerObservation {

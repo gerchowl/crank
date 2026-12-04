@@ -412,6 +412,8 @@ one tick of single-page delay remains inside the control latency budget.
 - **Connect sequence:** connect → discover → subscribe `fec2` → read DIS → page 55 (rider config) →
   request page 54 (capabilities) → `TrainerLink` returned with `Link(Ready)` → engine sets the mode. The
   driver never chooses a control mode itself; restoring control is always the engine's `SetMode`.
+  (Amendment #801, §6.1.1, implemented by #805: an observe step, at most three page-70 requests for page 71 and the
+  page 25s that arrive, goes before page 55, and its `ConnectEcho` is emitted just before `Link(Ready)`.)
 
 **Amendment (#610): phase-locked page-71 request. Status: proposed, pending the `hil_fec phase`
 sweep.** Production still runs the free 1 s `T_poll` grid above. PR 2 of #610 implements this once
@@ -1030,7 +1032,7 @@ nothing:
 - no page-70 request (polls run only while a controlled mode is active, §4.4);
 - no page-55 re-send, and no keep-alive (there is no current control page to keep alive).
 
-The connect handshake's page 55 and page-70 request for page 54 are the only writes of a warm period. They are
+The connect handshake's page 55 and page-70 requests (for page 71, at most three, §6.1.1, then for page 54) are the only writes of a warm period. They are
 configuration and a request, not control. In particular, **page 48 at 0 % is not written**. Writing it would make
 `warm` a controlled state with an owner of control, a keep-alive and an active trainer-following machine, which is
 exactly what "connected ≠ controlling" excludes. It would also protect nothing:
@@ -1324,7 +1326,7 @@ cold warm-up per phase. No timing is derived from the UI.
   disconnected, the write log has nothing after `Ready`, and shutdown returns within 3 s even when one disconnect
   hangs (bounded by `DISCONNECT_TIMEOUT`).
 - **Nothing is written while warm.** A recording fake transport under the real FE-C driver is held `warm` for 10 min
-  of virtual time. Its write log holds only the connect's page 55 and the page-70 request for page 54. The first
+  of virtual time. Its write log holds only the connect's page 55 and its page-70 requests (for page 71, §6.1.1, and for page 54). The first
   control page is the session's first `SetMode`. At core level, no `TrainerCommand` reaches the control channel
   before the handover.
 - **Handover.** The engine's following machine activates on the handed-over `Ready` link without a new `Link` event.

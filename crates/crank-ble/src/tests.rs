@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 mod ble147;
+mod connect_echo;
 mod end_to_end;
 
 fn frame(page: [u8; 8]) -> Vec<u8> {
@@ -24,6 +25,11 @@ fn frame(page: [u8; 8]) -> Vec<u8> {
     frame.push(frame.iter().fold(0, |xor, b| xor ^ b));
     frame
 }
+/// A connect over [`Fake`], which sends no page 25, runs its observe step to the 0.9 s bound
+/// (ADR-0002 §6.1.1): every later write and wake is that much later than before #805.
+const OBSERVE_US: u64 = crate::driver::ECHO_REQUESTS * crate::driver::ECHO_WAIT_US;
+/// Page 71 as a NEO reports it before any control page: page 48 at 0 %.
+const POWER_ON_ECHO: [u8; 8] = [71, 48, 0, 0, 0xff, 0xff, 0xff, 0];
 fn reply(control: [u8; 13], status: u8) -> Vec<u8> {
     frame([
         71,
@@ -256,6 +262,8 @@ struct Fake {
     /// The next `connect` is connected to the peripheral but hangs at this setup stage.
     hang_connect: Mutex<Option<&'static str>>,
     hung_at: Mutex<Vec<&'static str>>,
+    /// This many page-70 requests for page 71 go unanswered (a lost request, ADR-0002 §6.1.1).
+    lost_echoes: AtomicUsize,
 }
 impl Fake {
     fn new(clock: Arc<dyn Clock>) -> Arc<Self> {
@@ -279,6 +287,7 @@ impl Fake {
             disconnect_gate: tokio::sync::Semaphore::new(0),
             hang_connect: Mutex::default(),
             hung_at: Mutex::default(),
+            lost_echoes: AtomicUsize::new(0),
         })
     }
 }
@@ -325,7 +334,18 @@ impl FecTransport for Arc<Fake> {
                     let [lo, hi] = fake.max_resistance_n.load(Ordering::SeqCst).to_le_bytes();
                     Some(frame([54, 255, 255, 255, 255, lo, hi, 7]))
                 } else if bytes[4] == 70 && bytes[10] == 71 {
-                    fake.last.lock().unwrap().map(|last| reply(last, 0))
+                    let lost = fake
+                        .lost_echoes
+                        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                        .is_ok();
+                    // Before any control page the NEO reports its power-on state: page 48
+                    // at 0 %, echo `FF FF FF 00` (#44 Part A, ADR-0002 §4.4).
+                    (!lost).then(|| {
+                        fake.last
+                            .lock()
+                            .unwrap()
+                            .map_or_else(|| frame(POWER_ON_ECHO), |last| reply(last, 0))
+                    })
                 } else {
                     *fake.last.lock().unwrap() = Some(bytes);
                     None
@@ -405,7 +425,7 @@ async fn faithful_sim_transport_alternates_echoes_and_respects_four_hz() {
             .iter()
             .map(|(_, p)| p[4])
             .collect::<Vec<_>>(),
-        [55, 70]
+        [70, 55, 70]
     );
     link.control
         .send(TrainerCommand::SetMode {
@@ -423,7 +443,7 @@ async fn faithful_sim_transport_alternates_echoes_and_respects_four_hz() {
     }
     let controls: Vec<_> = writes
         .iter()
-        .skip(4)
+        .skip(5)
         .filter(|(_, p)| p[4] == 50 || p[4] == 51)
         .collect();
     for pair in controls.windows(2) {
@@ -908,14 +928,14 @@ async fn startup_capture_fault_is_nonfatal_and_rx_capture_keeps_arrival_time() {
         .connect(&DeviceRef("fake".into()), rider())
         .await
         .unwrap();
-    assert_eq!(fake.writes.lock().unwrap().len(), 2);
+    assert_eq!(fake.writes.lock().unwrap().len(), 3);
     let mut faults = 0;
     while let Ok(event) = link.events.try_recv() {
         if matches!(event, TrainerEvent::Fault(DeviceError::Capture(_))) {
             faults += 1;
         }
     }
-    assert_eq!(faults, 3); // page 55, request 54, reply 54
+    assert_eq!(faults, 5); // request 71, reply 71, page 55, request 54, reply 54
     link.control.send(TrainerCommand::Disconnect).await.unwrap();
     tick().await;
 }
@@ -1296,7 +1316,7 @@ async fn always_early_clock_yields_to_other_tasks_and_cancellation() {
     settle().await;
     let wakes = clock.wakes.load(Ordering::SeqCst);
     assert!((1..100).contains(&wakes));
-    assert_eq!(fake.writes.lock().unwrap().len(), 2);
+    assert_eq!(fake.writes.lock().unwrap().len(), 3);
     clock.enabled.store(false, Ordering::SeqCst);
     link.control.send(TrainerCommand::Disconnect).await.unwrap();
     tick().await;
@@ -1334,7 +1354,10 @@ async fn capture_accepts_rx_arriving_before_tx_but_processed_after_it() {
     let (written_at, tx) = *fake.writes.lock().unwrap().last().unwrap();
     assert_eq!(tx[4], 49);
     assert!(written_at.0 > arrival.0);
-    assert_eq!((arrival.0, written_at.0), (250_000, 500_000));
+    assert_eq!(
+        (arrival.0, written_at.0),
+        (OBSERVE_US + 250_000, OBSERVE_US + 500_000)
+    );
     let before = std::fs::read_to_string(&path).unwrap();
     assert!(
         before
@@ -1423,7 +1446,7 @@ async fn always_early_spacing_sleep_yields_after_a_late_write() {
     tokio::time::advance(Duration::from_millis(270)).await;
     settle().await;
     let last_write = fake.writes.lock().unwrap().last().unwrap().0.0;
-    assert_eq!(last_write, 520_000);
+    assert_eq!(last_write, OBSERVE_US + 520_000);
     link.control
         .send(TrainerCommand::SetMode {
             mode: ControlMode::Erg { target_w: 200 },
@@ -1440,7 +1463,7 @@ async fn always_early_spacing_sleep_yields_after_a_late_write() {
         last_write + 250_000
     );
     assert!((1..100).contains(&clock.wakes.load(Ordering::SeqCst)));
-    assert_eq!(fake.writes.lock().unwrap().len(), 3);
+    assert_eq!(fake.writes.lock().unwrap().len(), 4);
     clock.enabled.store(false, Ordering::SeqCst);
     tokio::time::advance(Duration::from_millis(20)).await;
     settle().await;

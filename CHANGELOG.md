@@ -10,6 +10,12 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- The FE-C connect sequence observes the trainer before writing anything (ADR-0002 §6.1.1, step 1 of #801): it requests
+  page 71 (a page-70 request, sent at most three times, 0.3 s apart) and collects page 25 for at most 0.9 s, before
+  page 55 and the page-54 request, and reports the result as `TrainerEvent::ConnectEcho { echo, samples }` just before
+  `Link(Ready)` (`echo: None` after three unanswered requests). `TrainerSample` gains `fe_state` (page 16 and page 25
+  FE state). A connect takes up to 0.9 s longer; the engine ignores the report until the observed resume (#807)
+  ([#805](https://github.com/gerchowl/crank/issues/805))
 - The workout editor shows and edits variables and auto ramps (ADR-0008 §2.5, §2.12, DESIGN §5.7): the outline's
   first rows are the declarations under a Variables heading ("$thr = 95 %", "$rest = $on / 2 · 2:00"), a bound field
   reads "On · $on (4:00) · $thr (95 %)" and an auto ramp "ramp auto → 75 %"; a variable's form edits its value (one

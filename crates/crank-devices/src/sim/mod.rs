@@ -42,8 +42,8 @@ pub use self::core::{DT, Drive, HrReading, SimCore, SimRider, Tick};
 pub use self::rng::Rng;
 
 use crate::{
-    Clock, DeviceError, DeviceInfo, DeviceRef, DriverKind, HeartRateDriver, HeartRateLink, HrEvent,
-    HrSample, LinkState, MonoTime, ObservationSource, ObservedControl, ProtocolErrorKind,
+    Clock, DeviceError, DeviceInfo, DeviceRef, DriverKind, FeState, HeartRateDriver, HeartRateLink,
+    HrEvent, HrSample, LinkState, MonoTime, ObservationSource, ObservedControl, ProtocolErrorKind,
     RiderConfig, TargetLimit, TrainerCaps, TrainerCommand, TrainerDriver, TrainerEvent,
     TrainerLink, TrainerObservation, TrainerSample, TrainerStatus,
     phase::{self, ConnectPhase, Via},
@@ -682,6 +682,10 @@ impl World {
                 event_count: None,
                 status: TrainerStatus::default(),
                 target_limit: TargetLimit::Undetermined,
+                // The simulator emits telemetry only while the rider pedals, so its trainer
+                // is always in use. A power-cycled trainer's `READY` belongs to the sim
+                // dropout fault plans of the observed resume (#807, ADR-0002 §6.1.3).
+                fe_state: Some(FeState::InUse),
             };
             if page16 {
                 sample.speed_mps = Some(to_f32(s / 3.6));
