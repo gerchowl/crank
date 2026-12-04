@@ -29,16 +29,16 @@ you trust; not Zwift-cartoon, not gamer-neon (DESIGN.md, PR #49). It must sit wi
 | `docs/design/brand/motion.<concept>.<t>ms.png` | launch motion frames at 0 / 150 / 300 / 500 / 750 / 1200 ms |
 | `docs/design/brand/<b–e concept>.*.png`, `overview.*.png` | the rejected concepts, kept as the record |
 | `design/brand/src/spin.ts`, `scripts/spin.ts` → `src/spin-art.ts` | **F · Spin-up** (#83): motion as a pure function of time + its build-time geometry (GENERATED) — see "F · Spin-up" |
-| `docs/design/brand/spin/spin.<w>x<h>.<theme>.<t>ms.png`, `spin.storyboard.*.png` | F every 100 ms, 0–1200 ms, both sizes and themes; the storyboard sheets |
-| `docs/design/brand/compare.slice-vs-spin.{dark,light}.png` | **A vs F side by side**, 1440×900, every 100 ms |
+| `docs/design/brand/spin/spin.<w>x<h>.<theme>.<t>ms.png`, `spin.storyboard.*.png` | F every 250 ms, 0–4250 ms, both sizes and themes; the storyboard sheets |
+| `docs/design/brand/compare.slice-vs-spin.{dark,light}.png` | **A vs F side by side**, 1440×900, every 250 ms |
 | `docs/design/brand/spin.{1440x900,1024x768}.*.png` | F under reduced motion (= A at rest, checked pixel for pixel) |
 | `docs/design/brand/spin.handoff-100ms.*`, `spin.hold.*`, `spin.small.*` | F 100 ms into a hand-off; the `?hold` variant at 1.9 s; F at a 160 px wordmark |
-| `docs/design/brand/spin.early-handoff.<w>x<h>.<theme>.png` | F handed off at readiness 149 / 151 / 300 / 450 ms, 0–150 ms into the fade |
+| `docs/design/brand/spin.early-handoff.<w>x<h>.<theme>.png` | F handed off at readiness 149 / 151 / 700 / 1350 ms, 0–375 ms into the fade |
 | `docs/design/brand/spin*.mp4` | F in real time (60 fps, both themes) and at 4× slow motion (both themes; `pnpm video`, needs ffmpeg) |
 
 `pnpm -C design/brand screens` regenerates the outlines, re-exports the assets and renders every PNG (Vite +
 Playwright, timers on Playwright's fake clock). It fails on: page errors; overflow; a wordmark leaving the
-window; launch motion over 1.2 s; the boot status showing before 1.2 s or missing after it (with and without
+window; A's launch motion over 1.2 s, F's outside the owner's 3–5 s or a fast-forward outside 250–300 ms; the boot status showing before 1.2 s or missing after it (with and without
 reduced motion); a destination that is not on top and focused as the hand-off begins; the start screen not
 removed at once under reduced motion; any size-sheet item not rendered at its stated size. `pnpm export`
 refuses to write an asset containing `clipPath`, `mask` or an `id`. Known gap: A–E's `motion.*` frames are not byte-stable
@@ -165,17 +165,37 @@ interrupted ride). Never on window re-open, wake from sleep, navigation, or afte
 - **Hand-off, the moment the core is ready:** the destination (Onboarding on first run, the Resume sheet after
   an interrupted ride — DESIGN §6.6 — otherwise Today) is rendered **underneath, live and focused at once**;
   the start screen becomes `inert` (no input), freezes its launch motion where it is, and fades out over
-  **200 ms**. Under `prefers-reduced-motion` it is **removed at once** (no fade). (F supersedes the freeze: its motion
+  **500 ms** (#798; 200 ms before). The fade's length has one source, `HANDOFF_MS` in `StartScreen.tsx`, which sets
+  it as `--handoff` for the CSS transition (`shell.css`). Under `prefers-reduced-motion` it is **removed at once**
+  (no fade, by design: a fade is motion; the CSS transition is `none` there too). (F supersedes the freeze: its motion
   runs on at 1:1 under the fade, "Boot behaviours" (a).)
 - **Held once per version (#552).** When this build's version string (below) differs from the one whose launch
-  motion last played through, the hand-off waits for the motion to come to rest: **1080 ms** from its first frame
-  (F · Spin-up, Timing), then hands off as above. The string is recorded as "seen" once the motion has played
-  through, in the app's **local settings** (the webview's storage, beside the theme, until the persistence primitive
+  motion last played through, the hand-off waits for the motion to come to rest: **4000 ms** from its first frame
+  (F · Spin-up, Timing), or less if the rider skips it (below), then hands off as above. The string is recorded as
+  "seen" once the motion has played through or been skipped, in the app's **local settings** (the webview's storage, beside the theme, until the persistence primitive
   #90), **not the store**, so it does not sync between machines. Every later launch of that build is not held. Under
   reduced motion there is no motion to wait for: the settled wordmark shows at once and is **never held** (nothing is
   recorded). **"Try again" never restarts the motion**: a ready after a retry waits only for the one motion still
   running. A boot that **fails** during the held motion shows its alert **at once**, as below (P6), never after
   the motion.
+- **Skip (#798, owner request 2026-12-03).** While F runs and the hand-off has not begun — the held first launch
+  of a build, or a boot still under way — a **click, tap or any key** fast-forwards it: the rest of the sequence runs
+  to rest from the current frame along `glide` over **280 ms** (`SPIN.ff`, `fastForward` in `src/spin.ts`; eased,
+  no jump cut, every frame still `frame(t)`), then the hand-off follows as usual. A **second input** during that run
+  releases the hand-off **at once**: the fade begins, the run going on under it. Neither input reaches the app: the
+  event and the rest of its gesture (a press's release and click, a key's repeats and release) are taken before the
+  app's listeners until the gesture ends, even when it ends after the start screen is gone, so a skip never clicks
+  through onto the destination. The end of a gesture may never arrive (macOS WebKit sends no key-up for a key let go
+  while ⌘ is down, nor a pointer-up for a button let go outside the window), so the first event that cannot belong
+  to it also ends it and goes on to the app: a new press or a click with no press, after a pointer; a fresh press of
+  the same key or a modifier let go, after a key; the window losing focus, after either. Nothing else is ever taken.
+  **A bare modifier** (⌘, ⇧, ⌥, ⌃…) **or a ⌘/Ctrl shortcut** (⌘Q, ⌘W…) **is not a skip**: it reaches the app and
+  the platform untouched. A screen reader hears the screen described as "Press any key or click to skip." while it is
+  skippable (visually hidden text, `aria-describedby`; nothing drawn). **Not
+  skippable:** once the hand-off has begun (the destination takes input; on a later launch that is at once), on a
+  failed boot (input is the alert's and its Try again), and under reduced motion (no motion). A skip never hastens
+  the core: if it is not ready, the screen rests on the wordmark until it is. In the app
+  (`app/src/shell/StartScreen.tsx`); the prototype does not have it yet ([#800](https://github.com/gerchowl/crank/issues/800)).
 - **Slow boot:** the status line ("Starting crank…", `--muted`, `role="status"`) is **inserted by a boot
   timer at 1.2 s** — timed from boot, not from the motion, and the same under reduced motion. A fast boot
   never shows it, and a screen reader never announces it. A boot *failure* becomes an error in that line per
@@ -211,14 +231,14 @@ The spike demonstrates all of this: `?concept=slice&ready=<ms>` simulates the co
 A's launch motion, kept as the record; the adopted launch motion is **F · Spin-up** (below). One curve: **settle** = `cubic-bezier(0.16, 1, 0.3, 1)` (fast start, long decelerating tail, no overshoot).
 Every keyframe states only its `from`; the resting state is the element's own style, so
 **`prefers-reduced-motion: reduce` = `animation: none` = the final frame**. Budget **≤ 1.2 s**, enforced by
-`pnpm screens`.
+`pnpm screens` (A's; F's length is its own, ~4 s since #798 — see "F · Spin-up", Timing).
 
 | Element (A · Slice) | From | Duration | Delay | Ends |
 | --- | --- | --- | --- | --- |
 | each letter (C→K) | −60 units x, opacity 0 | 520 ms settle | 45 ms × index | 700 ms |
 | lower / upper speed line | hidden by `clip-path: inset(0 0 0 100%)`, revealed right → left (drawn out behind the word) | 700 ms settle | 150 / 230 ms | 930 ms |
 | status line (slow boot only) | opacity 0, on insertion at 1.2 s | 300 ms linear | — | — |
-| hand-off | start screen opacity 1 → 0, over the live destination | 200 ms linear | when the core is ready (on a build's first launch, not before F is at rest, #552) | — |
+| hand-off | start screen opacity 1 → 0, over the live destination | 500 ms linear (#798) | when the core is ready (on a build's first launch, not before F is at rest, #552) | — |
 
 The lines are revealed with a clip, not `scaleX`, so the 50° chamfer never changes angle mid-draw. The other
 concepts' motions (B–E) are recorded in `src/style.css` and their `motion.*` frames.
@@ -281,38 +301,52 @@ only. Findings and their resolution:
 | 2 | MAJOR (astra): early hand-offs need visual proof — no snap or rushed morph over the destination | Round 1 cut to the wordmark at ≤ 150 ms and fast-forwarded later (a snap at 149 ms, a rush at 151 ms). Now the motion **runs on at 1:1 under the 200 ms fade** for every readiness. `spin.early-handoff.*` shows ready at 149 / 151 / 300 / 450 ms, both sizes and themes; `screens` checks t runs at 1:1, the fade is linear, the screen is gone after 200 ms and 149 vs 151 ms differ visibly in < 1 % of pixels |
 | 3 | MINOR (opus): 1–2 px step on the O at 3 o'clock, 450–500 ms (the overlapped faces crossed) | The ring's two faces start **collinear** on one radius and part without crossing; the zero-width slit is closed by a stroke in the shape's colour (6 units → 0 over the first 10 % of the glide) — ~~superseded by [#142](https://github.com/gerchowl/crank/issues/142): the stroke ended before the faces were a pixel apart; see "Ring → C"~~ |
 | 4 | MINOR (both): ghost arms + pedal eyes beyond the ring; 3 ghosts read as fan blades / a ship's wheel | Ghosts are clipped to the ring's outer radius, **2** of them (opacity 0.35 / 0.15, lag ≤ 60°); the crank's own pedal end beyond the ring blurs out first (gone by 60 % speed), so no translucent bead |
-| 5 | MINOR (opus): 20 ms headroom under the budget | At rest by **1080 ms**; `screens` now fails above **1100 ms** |
+| 5 | MINOR (opus): 20 ms headroom under the budget | At rest by **1080 ms**; `screens` now fails above **1100 ms** (superseded by #798: ~4 s, see Timing) |
 
 ### Timing (ms from the first frame; `SPIN` in `src/spin.ts`)
 
 | Phase | Start → end | Curve | What moves |
 | --- | --- | --- | --- |
-| spin-up | 0 → 420 | constant angular acceleration | crank turns clockwise (forward pedalling, drive side); trails grow; tip blurs out by 60 % speed, arms from 45 % |
-| ring closed | 420 | — | trails (2 × 186°) cover the gap: a solid O; arms gone |
-| glide + open | 420 → 760 | `glide` cubic-bezier(0.3, 0, 0, 1) | ring → C outline, centre → C's place, 1.5 H → cap height, brass → ink (Oklab) |
-| R A N K | 635 / 670 / 705 / 740, 260 ms each | `settle` (A's) | uncut, from −60 units, opacity 0 — R only once the ring has cleared it |
-| slice | 780 → 1080 | `settle` | front x = f − y/tan 50° from right of all ink to the chamfer line (f = left − lead): cuts open behind it, then the speed lines draw out behind it |
-| at rest | **1080** (target ≤ 1100, checked) | — | the DOM is A's paths only |
+| spin-up | 0 → 1400 | constant angular acceleration | crank turns clockwise (forward pedalling, drive side), three turns; trails grow; tip blurs out by 60 % speed, arms from 45 % |
+| ring closed | 1400 → 1700 | — | trails (2 × 186°) cover the gap: a solid O, spinning at ω_max (a steady ring); arms gone |
+| glide + open | 1700 → 2700 | `glide` cubic-bezier(0.3, 0, 0, 1) | ring → C outline, centre → C's place, 1.5 H → cap height, brass → ink (Oklab) |
+| R A N K | 2330 / 2440 / 2550 / 2660, 700 ms each | `settle` (A's) | uncut, from −60 units, opacity 0 — R only once the ring has cleared it |
+| slice | 3000 → 4000 | `settle` | front x = f − y/tan 50° from right of all ink to the chamfer line (f = left − lead): cuts open behind it, then the speed lines draw out behind it |
+| at rest | **4000** (owner: 3–5 s, checked) | — | the DOM is A's paths only |
+| fast-forward (the rider's skip) | current t → 4000 over **280 ms** | `glide` | the rest of the sequence above, `frame(t)` for every t on the way (§Start screen, Skip) |
+
+**Retimed, not slowed (#798).** Until #798 F ran in 1080 ms (spin-up 420, glide 420–760, slice 780–1080) under a
+1.2 s budget; the owner asked for ~4 s (3–5 s). A slowed playback would keep every proportion and stretch the
+blur with it: a 1.8-turn crank crawling with a 200 ms smear behind it. Instead each phase gets the time it reads
+best at, and the physics stays true to the speed actually turned: the spin-up takes 1.4 s for **three** turns (a
+wind-up you can follow, not a flick), ω_max and τ are set together so the trail still spans exactly the speed's
+blur (sweep = ω_max · τ) and the ring still closes at full speed; the closed O gets a **300 ms beat** before it moves
+(the owner's "until it becomes a circle"); the glide gets a full second, so the ring travelling into the C's place
+and opening reads as one move; the letters come out over 700 ms, 110 ms apart; the slice takes a second, its
+`settle` tail landing on the chamfers. Readiness never waits for it after the first launch of a build (Boot
+behaviours (a)), and the rider can skip it (§Start screen, Skip).
 
 ### Physics and rendering
 
-- **Angular acceleration:** θ(t) = ½ α t² from rest, α = ω_max / 420 ms = 7 380 °/s² (20.5 rev/s²);
-  ω_max = 3 100 °/s (8.6 rev/s). About **1.8 revolutions** in the spin-up — enough turns to read as a
-  crank wound up under constant torque, not a dial flicking once. Speed s = ω/ω_max rises linearly.
+- **Angular acceleration:** θ(t) = ½ α t² from rest, α = ω_max / 1400 ms = 1 107 °/s² (3.1 rev/s²);
+  ω_max = sweep / τ = 1 550 °/s (4.3 rev/s). **Three revolutions** in the spin-up — enough turns to read as a
+  crank wound up under constant torque, not a dial flicking once (1.8 in 420 ms before #798). Speed
+  s = ω/ω_max rises linearly.
 - **Motion blur = arc trails, no raster blur.** Each arm drags a trail through the ring band (radii
-  287.5–412.5, the C's stroke) spanning ω·τ behind it, τ = **60 ms** persistence, capped at **186°**: two
+  287.5–412.5, the C's stroke) spanning ω·τ behind it, τ = **120 ms** persistence (60 ms before #798, with twice
+  the speed), capped at **186°**: two
   arms 180° apart close the ring exactly at ω_max; the 6° overlap is between the two *trails* (abutting sector
   edges would conflate to a hairline of their own) — the ring→C faces are a separate seam, closed below. Each
   trail is **4 nested sectors** (the nearest lag covered by all four, the oldest by one) of opacity
   0.3 + 0.7 s², so it is stepped and fades with lag at low speed and saturates to solid brass at ω_max.
-  τ is 3.6 frames at 60 Hz and every frame's step (≤ 52°) lies inside the trail: **no wagon-wheel strobe**.
+  τ is 7.2 frames at 60 Hz and every frame's step (≤ 26°) lies inside the trail: **no wagon-wheel strobe**.
 - **Arms:** two ghost copies of the crank inside the ring (lags up to 60°, opacity 0.35 / 0.15 × s) blur
   the arms; arms and ghosts fade with 1 − ((s − 0.45)/0.55)², gone at ω_max: at full speed a crank *is* a
   steady blur. The crank is split at the ring's outer radius; its tip (pedal end + eye), the fastest point,
   fades out between 30 % and 60 % speed. Until ω_max each trail stops short of the next arm's by 180° − sweep
-  (a dark wedge ahead of every arm that narrows to nothing at 420 ms): it rotates, so it crosses 3 o'clock for
-  a millisecond or two at ~400 ms. That is the blur closing, not a seam, and is by design.
-- **Ring → C:** the ring (as placed at 420 ms) and the C are each a 616-vertex outline in four matched
+  (a dark wedge ahead of every arm that narrows to nothing at 1400 ms): it rotates, so it crosses 3 o'clock for
+  a few milliseconds shortly before 1400 ms. That is the blur closing, not a seam, and is by design.
+- **Ring → C:** the ring (as placed at 1400 ms) and the C are each a 616-vertex outline in four matched
   runs — outer arc (320), top terminal face (48), inner arc (200), bottom terminal face (48). Both ring
   faces start on the 3 o'clock radius and part into the C's opening. **The slit between them** is filled in the
   shape's colour (`morph.seam`, stroked `SEAM_PX + 1` = 2 px so it overlaps each face rather than abutting it)
@@ -335,17 +369,17 @@ only. Findings and their resolution:
 
 | Boot | Behaviour (checked on the fake clock) |
 | --- | --- |
-| (a) ready during the motion — any time, including the first frames | hand-off as A: destination live + focused at once, start screen `inert`, 200 ms linear fade; F's motion **runs on at its own pace** under the fade — no freeze (a frozen blur reads as a glitch), no cut, no fast-forward (round 1's snap at ≤ 150 ms and rush after it were conspicuous over the live destination) |
+| (a) ready during the motion — any time, including the first frames | hand-off as A: destination live + focused at once, start screen `inert`, 500 ms linear fade; F's motion **runs on at its own pace** under the fade — no freeze (a frozen blur reads as a glitch), no cut, no fast-forward (round 1's snap at ≤ 150 ms and rush after it were conspicuous over the live destination) |
 | (b) slow boot — **default** | the sequence plays through and **rests** on the wordmark (as A); status line from the boot timer at 1.2 s; fade on ready |
 | (b′) slow boot, `?hold` (record only) | the spin **sustains at ω_max** (no further acceleration) until ready — at full speed that is the steady closed ring; status at 1.2 s; on ready it runs on under the fade. Not ported (#138) |
-| (c) first launch of a build — **held once per version** (#552) | as (a) or (b), except the hand-off waits for the rest at **1080 ms**: ready earlier, the destination stays unrendered and the screen live until then, then hand-off as (a) with the motion already at rest; recorded as seen once played through, so the next launch is (a)/(b) |
+| (c) first launch of a build — **held once per version** (#552) | as (a) or (b), except the hand-off waits for the rest at **4000 ms** (or the rider's skip, §Start screen): ready earlier, the destination stays unrendered and the screen live until then, then hand-off as (a) with the motion already at rest; recorded as seen once played through or skipped, so the next launch is (a)/(b) |
 | reduced motion | no motion, no script: the markup at rest is the wordmark; status at 1.2 s; removed at once on ready; **never held** |
 | boot failure | as "Boot failure" above: the alert replaces the status at once — also during a held motion (c), never after it; F's motion is not cut — it plays through and rests on the wordmark; "Try again" does not restart it. Wired in `design/prototype` (#138) and the app (#552) |
 
 **Why (b) and not (b′) as default** (confirmed by both reviews). A held spin is a progress spinner, which
 the start screen rules out ("no progress bar"); and since the hand-off begins the moment the core is
-ready, a morph gated on readiness could only ever play inside the 200 ms fade — on every boot slower than
-420 ms the rider would never see the C form at its designed pace.
+ready, a morph gated on readiness could only ever play inside the hand-off fade — on every boot slower than
+the spin-up the rider would never see the C form at its designed pace.
 
 ### Small sizes
 
@@ -357,12 +391,12 @@ band under ~6 px closes into a blob). Static size rules are A's, unchanged.
 
 ### Review guide (round 2)
 
-1. `compare.slice-vs-spin.dark.png` / `.light.png` — the two launches side by side every 100 ms.
+1. `compare.slice-vs-spin.dark.png` / `.light.png` — the two launches side by side every 250 ms.
 2. `spin.slowmo-4x.1440x900.dark.mp4` and `.light.mp4` (the light theme was not reviewed in round 2, #142), then
-   `spin.1440x900.dark.mp4` — the slice through the uncut word at 780–1080 ms (finding 1), the clean O and the
-   slit at 420–480 ms (3; closed until the faces are 1 px apart, then only widening, #142), the two ghosts at
-   200–400 ms (4).
-3. `spin.early-handoff.{1440x900,1024x768}.{dark,light}.png` — readiness at 149 / 151 / 300 / 450 ms (2).
+   `spin.1440x900.dark.mp4` — the slice through the uncut word at 3000–4000 ms (finding 1), the clean O and the
+   slit at 1400–1900 ms (3; closed until the faces are 1 px apart, then only widening, #142), the two ghosts at
+   600–1300 ms (4). (Times since #798.)
+3. `spin.early-handoff.{1440x900,1024x768}.{dark,light}.png` — readiness at 149 / 151 / 700 / 1350 ms (2).
 4. `spin.storyboard.*`, `spin.small.*`, `spin.handoff-100ms.*`, `spin.hold.*`.
 
 Reproduce: `pnpm -C design/brand screens` (checks + all PNGs); videos with

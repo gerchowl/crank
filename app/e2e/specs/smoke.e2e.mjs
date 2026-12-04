@@ -4,18 +4,22 @@
 import { readFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { browser, $, expect } from "@wdio/globals";
+import { SPIN } from "../../../design/brand/src/spin.ts";
 
 const outDir = process.env.CRANK_E2E_OUT ?? "e2e-out";
 
 describe("crank shell", () => {
   it("launches and renders the shell", async () => {
     await expect(browser).toHaveTitle("crank");
-    await expect($("nav[aria-label='Places']")).toBeDisplayed();
+    // The destination renders when the hand-off begins: on the first launch of a build string only once the spin-up
+    // has played through (#552), SPIN.end ms (~4 s since #798) on top of the boot. The wait is the runner's default
+    // (the boot's allowance) plus that hold, so it holds on either launch.
+    const handoff = { wait: browser.options.waitforTimeout + SPIN.end };
+    await expect($("nav[aria-label='Places']")).toBeDisplayed(handoff);
     await expect($("h1")).toHaveText("Today");
-    // The first launch of a build string plays the spin-up (#552) and fades the start screen over the destination,
-    // which is already in the DOM underneath; later launches hand off at once. Both end with the start screen
-    // removed from the DOM (App.tsx `onGone`): wait for that, so every screenshot below shows the shell alone,
-    // whatever this host's WebKit storage says about the build (#677).
+    // Then the start screen fades over the destination, which is already in the DOM underneath (HANDOFF_MS, well
+    // inside the default wait). It ends removed from the DOM (App.tsx `onGone`): wait for that, so every screenshot
+    // below shows the shell alone, whatever this host's WebKit storage says about the build (#677).
     await $("section[aria-label='crank is starting']").waitForExist({
       reverse: true,
     });

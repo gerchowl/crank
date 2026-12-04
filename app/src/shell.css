@@ -290,9 +290,10 @@ main.mode {
 .start[inert] {
   pointer-events: none;
 }
+/* The hand-off fade: its length is HANDOFF_MS, set as --handoff by StartScreen.tsx (one source, #798; no copy here). */
 .start[data-leaving] {
   opacity: 0;
-  transition: opacity 200ms linear;
+  transition: opacity var(--handoff, 0ms) linear;
 }
 /* F · Spin-up's drawing (BRAND.md §Layout): the mark spins up beyond the letters' box, so the SVG draws outside its
    viewBox; --focus-shift (StartScreen.tsx, from the brand code) centres the letters' optical centre. */
@@ -346,6 +347,7 @@ main.mode {
 .start-retry:focus-visible {
   outline-color: var(--start-accent);
 }
+/* Reduced motion has no fade: StartScreen.tsx removes the screen at once (BRAND.md §Start screen, hand-off). */
 @media (prefers-reduced-motion: reduce) {
   .start[data-leaving] {
     transition: none;

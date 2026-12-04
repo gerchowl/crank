@@ -9,7 +9,8 @@ import { CONCEPTS, svg, type ConceptId, type Paint } from "./wordmark.ts";
 
 /** Boot status appears only when boot outlasts the launch motion budget — also under reduced motion. */
 export const STATUS_AFTER_MS = 1200;
-export const HANDOFF_MS = 200;
+/** Cross-fade to the destination (#798; the app's `HANDOFF_MS`). */
+export const HANDOFF_MS = 500;
 
 const q = new URLSearchParams(location.search);
 const theme = q.get("theme") === "light" ? "light" : "dark";
@@ -97,7 +98,7 @@ function spinUp(start: HTMLElement) {
 }
 
 /** Core ready: the destination is live and focused at once; the start screen stops taking input and fades out
- *  over 200 ms (removed at once under reduced motion). A freezes its motion where it is; F lets it run on at
+ *  over HANDOFF_MS (removed at once under reduced motion). A freezes its motion where it is; F lets it run on at
  *  its own pace under the fade (a frozen blur reads as a glitch; a snap or a rush is conspicuous). */
 function handOff(start: HTMLElement, status: ReturnType<typeof setTimeout>, spin: ReturnType<typeof spinUp>) {
   clearTimeout(status);

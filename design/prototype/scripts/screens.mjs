@@ -20,6 +20,7 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { createServer } from "vite";
 import { chromium } from "playwright";
+import { SPIN } from "../../brand/src/spin.ts";
 import { openStart, paintAt } from "./start-page.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -187,8 +188,9 @@ try {
 
 /** The cold-start screen, every state at each size and theme (BRAND.md §Start screen; checks in start.test.mjs). */
 async function startScreens() {
-  // ms into F's launch motion: spin-up, the ring closed and gliding, the word out and the slice running, at rest
-  const MOTION_FRAMES = [0, 300, 450, 600, 750, 900, 1080];
+  // ms into F's launch motion (BRAND.md §F · Spin-up, Timing): spin-up, the ring closed, gliding, landed with the word
+  // coming out, the slice running, at rest
+  const MOTION_FRAMES = [0, 700, 1400, 2200, 2700, 3300, SPIN.end];
   const STATES = [
     ...MOTION_FRAMES.map((t) => ({ id: `start-motion-${String(t).padStart(4, "0")}ms`, query: "boot=5000", async prepare(page) { await paintAt(page, t); } })),
     { id: "start-reduced-motion", query: "boot=5000", reducedMotion: "reduce", async prepare() {} },

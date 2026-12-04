@@ -15,26 +15,30 @@ const DEG = Math.PI / 180;
 
 /** Timing (ms from the first frame) and physics. BRAND.md §F · Spin-up explains every number. */
 export const SPIN = {
-  /** Constant angular acceleration from rest until `up`: ω reaches ω_max and the sweep closes the ring. */
-  up: 420,
-  /** Trail persistence: an arm's trail spans ω·τ behind it (τ > one 60 Hz frame, so no wagon-wheel strobe). */
-  tau: 60,
+  /** Constant angular acceleration from rest until `up`: ω reaches ω_max and the sweep closes the ring (#798: three
+   *  turns over 1.4 s, a crank wound up, then a beat of the closed ring before it glides). */
+  up: 1400,
+  /** Trail persistence: an arm's trail spans ω·τ behind it (τ > one 60 Hz frame, so no wagon-wheel strobe). With
+   *  `sweep` it sets ω_max = sweep / τ, so the blur always matches the speed actually turned (not a slowed video). */
+  tau: 120,
   /** Trail sweep at ω_max (°): two arms 180° apart close the ring; the 6° overlap leaves no seam. */
   sweep: 186,
   /** Trail steps per arm (nested sectors); ghost copies of the crank (opacity at full blur) and their lag span. */
   steps: 4,
   ghosts: [0.35, 0.15],
   ghostSpan: 60,
-  /** Ring glides into the C's place and opens into it (`glide` curve). */
-  morph: [420, 760] as const,
-  /** C first, then R A N K out of it, left → right: R once the ring has cleared it, the rest 35 ms apart. */
-  letter: 260,
-  stagger: 35,
+  /** Ring glides into the C's place and opens into it (`glide` curve), after 300 ms of the closed ring. */
+  morph: [1700, 2700] as const,
+  /** C first, then R A N K out of it, left → right: R once the ring has cleared it, the rest `stagger` apart. */
+  letter: 700,
+  stagger: 110,
   /** The slice: a front on the 50° crank axis runs right → left through the uncut word, opening the two cuts
    *  behind it, and on along the speed lines until it lies on their chamfers (start, duration; `settle`). */
-  slice: [780, 300] as const,
-  /** Everything at rest: the settled wordmark. Target ≤ 1100 ms, under the 1.2 s launch budget. */
-  end: 1080,
+  slice: [3000, 1000] as const,
+  /** Everything at rest: the settled wordmark. ~4 s (owner, #798: 3–5 s, checked by `pnpm screens`). */
+  end: 4000,
+  /** Fast-forward (#798): on the rider's input the rest of the motion runs to `end` over this long (`fastForward`). */
+  ff: 280,
   /** The mark's size at the start: ring outer diameter = 1.5 H, centred on the letters. */
   scale: (1.5 * H) / 825,
 };
@@ -78,6 +82,13 @@ export const settle = bezier(0.16, 1, 0.3, 1);
 export const glide = bezier(0.3, 0, 0, 1);
 const clamp = (x: number) => Math.min(1, Math.max(0, x));
 const progress = (t: number, start: number, dur: number) => clamp((t - start) / dur);
+
+/** The fast-forward (#798): the motion's t, `dt` ms after the rider asked to skip at t = `from`. The rest of the
+ *  sequence runs to `end` along `glide` over `SPIN.ff` — from the current frame, eased out of it and landing without
+ *  overshoot, so there is no jump cut. Every frame is still `frame(t)`, so the landing is A at rest, exactly. */
+export function fastForward(from: number, dt: number) {
+  return from + (SPIN.end - from) * glide(progress(dt, 0, SPIN.ff));
+}
 
 /** Crank angle (°, clockwise = forward pedalling seen from the drive side) and speed ω/ω_max. */
 export function spinAt(t: number) {

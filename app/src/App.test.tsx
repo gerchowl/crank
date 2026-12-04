@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import {
   act,
   cleanup,
@@ -25,8 +26,16 @@ import { installDevices } from "./views/devicesBackend";
 import { install as installToday } from "./views/todayBackend";
 import { markSeen, seenBuild } from "./build";
 import { installUi } from "./stream/uiBackend";
-import { HANDOFF_MS, MOTION_MS, STATUS_AFTER_MS } from "./shell/StartScreen";
+import {
+  FAST_FORWARD_MS,
+  HANDOFF_MS,
+  MOTION_MS,
+  STATUS_AFTER_MS,
+} from "./shell/StartScreen";
 import { reloadTheme } from "./theme";
+
+/** The shell's stylesheet: vitest loads no CSS, so a test that needs the cascade adds it. */
+const shellCss = readFileSync(`${import.meta.dirname}/shell.css`, "utf8");
 
 type Listener = () => void;
 /** A controllable matchMedia: dark/reduced are mutable, change listeners fire on `setDark`. */
@@ -458,6 +467,346 @@ describe("once-per-version spin-up (#552)", () => {
     expect(screen.getByRole("alert").textContent).toMatch(
       /didn’t come up: command app_build not found/,
     );
+  });
+});
+
+describe("skipping the spin-up (#798)", () => {
+  // A gesture a test leaves open (a press never let go) ends with the window's focus, as it does in the app.
+  afterEach(() => {
+    window.dispatchEvent(new Event("blur"));
+  });
+  const starting = () => screen.queryByLabelText("crank is starting");
+  const paintedT = () =>
+    Number(
+      starting()?.querySelector<HTMLElement>(".start-wordmark")?.dataset.t,
+    );
+  const FRAME = 16;
+  /** Today with one button that counts its clicks: anything reaching the app underneath shows here. */
+  const tapped = vi.fn();
+  const views: ViewRegistry = {
+    today: () => (
+      <button type="button" onClick={tapped}>
+        Ride this
+      </button>
+    ),
+    workouts: () => null,
+    history: () => null,
+    settings: () => null,
+    ride: () => null,
+    onboarding: () => null,
+    resume: () => null,
+  };
+  /** A whole mouse click or tap on `el`, as the browser sends it (a press's click counts it: `detail` 1). */
+  const press = (el: Element, pointerType = "mouse") => {
+    fireEvent.pointerDown(el, { pointerType });
+    fireEvent.mouseDown(el);
+    fireEvent.pointerUp(el, { pointerType });
+    fireEvent.mouseUp(el);
+    fireEvent.click(el, { detail: 1 });
+  };
+  /** The first launch of this build (held), with the core ready at once, `at` ms into the motion. */
+  const firstLaunch = async (at: number) => {
+    localStorage.clear();
+    tapped.mockClear();
+    vi.useFakeTimers();
+    render(<App readBuild={readBuild} views={views} />);
+    await act(() => vi.advanceTimersByTimeAsync(at));
+    expect(screen.queryByRole("main")).toBeNull();
+  };
+
+  test("the motion is ~4 s (owner: 3–5 s) and the fade 500 ms", () => {
+    expect(MOTION_MS).toBeGreaterThanOrEqual(3000);
+    expect(MOTION_MS).toBeLessThanOrEqual(5000);
+    expect(HANDOFF_MS).toBe(500);
+    expect(FAST_FORWARD_MS).toBeGreaterThanOrEqual(250);
+    expect(FAST_FORWARD_MS).toBeLessThanOrEqual(300);
+  });
+
+  const inputs: [string, () => void][] = [
+    ["a click", () => press(starting()!)],
+    ["a tap", () => press(starting()!, "touch")],
+    [
+      "a key",
+      () => {
+        fireEvent.keyDown(document.body, { key: "a", code: "KeyA" });
+        fireEvent.keyUp(document.body, { key: "a", code: "KeyA" });
+      },
+    ],
+    // Assistive technology activates with a click and no press before it.
+    ["a bare click", () => fireEvent.click(starting()!)],
+  ];
+  test.each(inputs)(
+    "%s fast-forwards: an eased run to rest over FAST_FORWARD_MS, then the hand-off and the fade",
+    async (_, input) => {
+      await firstLaunch(1000);
+      const from = paintedT();
+      act(input);
+      // Frame by frame: from the current frame (no jump cut), always onwards, at rest only at the end of the run.
+      const seen = [from];
+      for (let w = FRAME; w < FAST_FORWARD_MS; w += FRAME) {
+        await act(() => vi.advanceTimersByTimeAsync(FRAME));
+        seen.push(paintedT());
+      }
+      expect(seen.every((t, i) => i === 0 || t >= seen[i - 1]!)).toBe(true);
+      expect(seen[1]! - from).toBeLessThan((MOTION_MS - from) / 10);
+      expect(seen.at(-1)!).toBeLessThan(MOTION_MS);
+      expect(screen.queryByRole("main")).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(FRAME));
+      expect(paintedT()).toBe(MOTION_MS);
+      expect(document.activeElement).toBe(screen.getByRole("main"));
+      expect(seenBuild()).toBe(BUILD);
+      await act(() => vi.advanceTimersByTimeAsync(HANDOFF_MS - 1));
+      expect(starting()).not.toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(1));
+      expect(starting()).toBeNull();
+      expect(tapped).not.toHaveBeenCalled();
+    },
+  );
+
+  test("paused animation frames still bring a fast-forward to rest on the clock", async () => {
+    await firstLaunch(1000);
+    const raf = vi
+      .spyOn(window, "requestAnimationFrame")
+      .mockImplementation(() => 0);
+    try {
+      act(() => press(starting()!));
+      await act(() => vi.advanceTimersByTimeAsync(FAST_FORWARD_MS));
+      expect(paintedT()).toBe(MOTION_MS);
+      expect(document.activeElement).toBe(screen.getByRole("main"));
+    } finally {
+      raf.mockRestore();
+    }
+  });
+
+  test("a second input during the fast-forward skips to the fade, the run going on under it", async () => {
+    await firstLaunch(1000);
+    act(() => press(starting()!));
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    act(() => press(starting()!));
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    expect(starting()?.hasAttribute("inert")).toBe(true);
+    expect(seenBuild()).toBe(BUILD);
+    const t = paintedT();
+    expect(t).toBeLessThan(MOTION_MS);
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    expect(paintedT()).toBeGreaterThan(t);
+    await act(() => vi.advanceTimersByTimeAsync(HANDOFF_MS - FRAME));
+    expect(starting()).toBeNull();
+    expect(tapped).not.toHaveBeenCalled();
+  });
+
+  test("no click-through: the rest of a skipping press, held through the fade, never reaches the app", async () => {
+    await firstLaunch(1000);
+    act(() => press(starting()!));
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    // The second press releases the hand-off on its way down: Today is live underneath before it is let go.
+    fireEvent.pointerDown(starting()!);
+    await act(() => vi.advanceTimersByTimeAsync(HANDOFF_MS));
+    expect(starting()).toBeNull();
+    const button = screen.getByRole("button", { name: "Ride this" });
+    fireEvent.pointerUp(button);
+    fireEvent.mouseUp(button);
+    fireEvent.click(button, { detail: 1 });
+    fireEvent.doubleClick(button, { detail: 2 });
+    expect(tapped).not.toHaveBeenCalled();
+    // The gesture is over: the next click is the rider's, on Today.
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    press(button);
+    expect(tapped).toHaveBeenCalledTimes(1);
+  });
+
+  test("no click-through by key: a skipping key's repeats and release never reach the app", async () => {
+    await firstLaunch(1000);
+    const key = { key: "?", code: "Slash", shiftKey: true };
+    fireEvent.keyDown(document.body, key);
+    // `?` opens the keys dialog (App.tsx): the skip took it.
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.keyDown(document.body, { ...key, repeat: true });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Still held: a second key skips to the fade, and the held `?` keeps repeating over the live destination.
+    fireEvent.keyDown(document.body, { key: "Enter", code: "Enter" });
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(document.activeElement).toBe(screen.getByRole("main"));
+    fireEvent.keyDown(document.activeElement!, { ...key, repeat: true });
+    fireEvent.keyUp(document.activeElement!, key);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    // Released: the next `?` is the rider's.
+    fireEvent.keyDown(document.activeElement!, key);
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
+  /** The length of the transition the stylesheet gives `el`, in ms, its custom properties resolved (jsdom leaves a
+   *  `var()` unresolved in a computed value, a browser does not). */
+  const transitionMs = (el: Element) => {
+    const cs = getComputedStyle(el);
+    const value = cs.transition.replace(
+      /var\((--[\w-]+)(?:,\s*([^)]*))?\)/g,
+      (_, name: string, fallback?: string) =>
+        cs.getPropertyValue(name).trim() || (fallback ?? "").trim(),
+    );
+    const m = /(\d+(?:\.\d+)?)(ms|s)\b/.exec(value);
+    return m ? Number(m[1]) * (m[2] === "s" ? 1000 : 1) : 0;
+  };
+
+  test("the fade is HANDOFF_MS: the leaving screen's CSS transition is the constant, not a copy of it", async () => {
+    const sheet = document.createElement("style");
+    sheet.textContent = shellCss;
+    document.head.append(sheet);
+    try {
+      await firstLaunch(1000);
+      act(() => press(starting()!));
+      await act(() => vi.advanceTimersByTimeAsync(FAST_FORWARD_MS));
+      const el = starting()!;
+      expect(el.hasAttribute("data-leaving")).toBe(true);
+      expect(getComputedStyle(el).opacity).toBe("0");
+      expect(transitionMs(el)).toBe(HANDOFF_MS);
+    } finally {
+      sheet.remove();
+    }
+  });
+
+  test("a skipping press never seen to end (let go outside the window) takes nothing from the app after it", async () => {
+    await firstLaunch(1000);
+    fireEvent.pointerDown(starting()!);
+    fireEvent.mouseDown(starting()!);
+    // At rest, then the hand-off (begun when React commits the end of the motion) and its fade.
+    await act(() => vi.advanceTimersByTimeAsync(FAST_FORWARD_MS));
+    await act(() => vi.advanceTimersByTimeAsync(HANDOFF_MS));
+    expect(starting()).toBeNull();
+    const button = screen.getByRole("button", { name: "Ride this" });
+    // A click with no press (a key on the button, assistive technology) is the rider's…
+    fireEvent.click(button);
+    expect(tapped).toHaveBeenCalledTimes(1);
+    // …and so is the next press, all of it.
+    press(button);
+    expect(tapped).toHaveBeenCalledTimes(2);
+  });
+
+  test.each([
+    ["with ⌘ let go", true],
+    ["with no release seen at all", false],
+  ])(
+    "a skipping key never seen to end (let go while ⌘ is down) takes nothing from the app after it: %s",
+    async (_, metaUp) => {
+      await firstLaunch(1000);
+      const key = { key: "?", code: "Slash", shiftKey: true };
+      fireEvent.keyDown(document.body, key);
+      // ⌘ goes down while `?` is held: macOS WebKit sends no key-up for a key released then.
+      fireEvent.keyDown(document.body, {
+        key: "Meta",
+        code: "MetaLeft",
+        metaKey: true,
+        shiftKey: true,
+      });
+      if (metaUp)
+        fireEvent.keyUp(document.body, {
+          key: "Meta",
+          code: "MetaLeft",
+          shiftKey: true,
+        });
+      await act(() => vi.advanceTimersByTimeAsync(FAST_FORWARD_MS));
+      await act(() => vi.advanceTimersByTimeAsync(HANDOFF_MS));
+      expect(starting()).toBeNull();
+      fireEvent.keyDown(document.activeElement!, key);
+      expect(screen.getByRole("dialog")).toBeTruthy();
+    },
+  );
+
+  test.each([
+    ["a bare ⌘", { key: "Meta", code: "MetaLeft", metaKey: true }],
+    ["a bare ⇧", { key: "Shift", code: "ShiftLeft", shiftKey: true }],
+    ["a bare ⌥", { key: "Alt", code: "AltLeft", altKey: true }],
+    ["a bare ⌃", { key: "Control", code: "ControlLeft", ctrlKey: true }],
+    ["⌘Q", { key: "q", code: "KeyQ", metaKey: true }],
+    ["⌃C", { key: "c", code: "KeyC", ctrlKey: true }],
+  ])(
+    "%s is not a skip: it reaches the app and the platform untouched, and the motion runs on",
+    async (_, init) => {
+      await firstLaunch(1000);
+      const heard = vi.fn();
+      window.addEventListener("keydown", heard);
+      try {
+        const t = paintedT();
+        expect(fireEvent.keyDown(document.body, init)).toBe(true); // its default is not prevented
+        fireEvent.keyUp(document.body, init);
+        expect(heard).toHaveBeenCalledTimes(1);
+        await act(() => vi.advanceTimersByTimeAsync(FRAME));
+        expect(paintedT() - t).toBeLessThanOrEqual(2 * FRAME);
+        expect(screen.queryByRole("main")).toBeNull();
+      } finally {
+        window.removeEventListener("keydown", heard);
+      }
+    },
+  );
+
+  test("a screen reader hears it can skip, while it can; the hint is not drawn", async () => {
+    const hint = () => {
+      const id = starting()?.getAttribute("aria-describedby");
+      return id ? document.getElementById(id) : null;
+    };
+    await firstLaunch(1000);
+    expect(hint()?.textContent).toBe("Press any key or click to skip.");
+    expect(hint()?.classList.contains("sr-only")).toBe(true);
+    act(() => press(starting()!));
+    await act(() => vi.advanceTimersByTimeAsync(FAST_FORWARD_MS));
+    expect(starting()?.hasAttribute("data-leaving")).toBe(true);
+    expect(hint()).toBeNull();
+    cleanup();
+    // At rest on a slow boot there is nothing to skip.
+    localStorage.clear();
+    render(
+      <App readBuild={readBuild} waitForCore={() => new Promise(() => {})} />,
+    );
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    expect(hint()).not.toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(MOTION_MS));
+    expect(starting()).not.toBeNull();
+    expect(hint()).toBeNull();
+  });
+
+  test("once the hand-off has begun the destination takes input: a later launch is not skippable", async () => {
+    tapped.mockClear();
+    vi.useFakeTimers();
+    render(<App readBuild={readBuild} views={views} />);
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    expect(starting()?.hasAttribute("inert")).toBe(true);
+    const t = paintedT();
+    press(screen.getByRole("button", { name: "Ride this" }));
+    expect(tapped).toHaveBeenCalledTimes(1);
+    // The motion runs on at its own pace under the fade.
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    expect(paintedT() - t).toBeLessThanOrEqual(2 * FRAME);
+  });
+
+  test("on a failed boot input is the alert's: Try again works and nothing is skipped", async () => {
+    localStorage.clear();
+    vi.useFakeTimers();
+    let calls = 0;
+    const wait = () =>
+      ++calls === 1
+        ? Promise.reject(new Error("the store is locked"))
+        : new Promise<void>(() => {});
+    render(<App readBuild={readBuild} waitForCore={wait} />);
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(starting()?.hasAttribute("aria-describedby")).toBe(false); // no skip hint
+    const t = paintedT();
+    act(() => press(screen.getByRole("button", { name: "Try again" })));
+    expect(calls).toBe(2);
+    await act(() => vi.advanceTimersByTimeAsync(FRAME));
+    expect(paintedT() - t).toBeLessThanOrEqual(2 * FRAME);
+  });
+
+  test("reduced motion: nothing to skip, input goes to the app", async () => {
+    localStorage.clear();
+    tapped.mockClear();
+    stubMedia({ dark: true, reduced: true });
+    vi.useFakeTimers();
+    render(<App readBuild={readBuild} views={views} />);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(starting()).toBeNull();
+    press(screen.getByRole("button", { name: "Ride this" }));
+    expect(tapped).toHaveBeenCalledTimes(1);
   });
 });
 
