@@ -913,7 +913,7 @@ failure_mode = "Observed resume on a stale echo: page 71 still names our page 49
 cause = "BLE-only drop; the NEO leaves ERG (standalone mode) without a new control page, so its last-page echo is stale"
 fault_plan = "new SimFault: Dropout whose reconnect echoes the pre-loss page 49 while the sim applies another mode (#801)"
 detection = "resume predicate P2 (FE state) and P4 (power within ±max(10 %, 10 W) of the echo) over the observe window"
-guard = "ADR-0002 §6.1.2 (#801, proposed; HIL check 11d)"
+guard = "ADR-0002 §6.1.2 (#801; HIL check 11d)"
 status = "missing"
 test = "missing"
 issue = 801
@@ -930,12 +930,12 @@ failure_mode = "Observed resume on a rider who slowed or stopped during the gap"
 cause = "the trainer still holds the ERG target after a BLE drop while the rider's cadence fell"
 fault_plan = "Dropout{at, down} with CadenceStall during the gap; reconnect echoes the pre-loss target (#801)"
 detection = "resume predicate P3 on every page 25 of the observe window"
-guard = "ADR-0002 §6.1.1, §6.1.2 (#801, proposed)"
+guard = "ADR-0002 §6.1.1, §6.1.2 (#801)"
 status = "missing"
 test = "missing"
 issue = 801
-note = "Against today the first Erg{0} after a reconnect can come later: by at most 0.9 s (the observe step precedes Ready) when no connect sample shows cadence ≥ reengage_rpm, since no window opens then; by up to T_observe = 2 s more only while every sample shows cadence ≥ reengage_rpm (ADR-0002 §6.1.1). The trainer keeps its gap state meanwhile; no write path exists before Ready"
-wanted.trainer = "no connect sample at or above reengage_rpm: no window, Erg{0} on the Ready tick; otherwise the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
+note = "Against today the first Erg{0} after a reconnect can come later: by at most 0.9 s (the observe step precedes Ready) when the connect samples are empty or one fails P2 (FE state IN_USE) or P3 (cadence ≥ reengage_rpm), since no window opens then; by up to T_observe = 2 s more only while every sample shows cadence ≥ reengage_rpm (ADR-0002 §6.1.1). The trainer keeps its gap state meanwhile; no write path exists before Ready"
+wanted.trainer = "no connect samples, or one failing P2 or P3: no window, Erg{0} on the Ready tick; otherwise the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
 wanted.engine = "trainer resume path soft_start reason cadence"
 wanted.ui = "trainerResume path soft_start; state paused trainer_lost until cadence>0"
 
@@ -947,7 +947,7 @@ failure_mode = "Silence hold keeps the ERG target on a rider who stopped while p
 cause = "8-tick page-25 silence with the link still Ready; the engine keeps the last command (silence hold)"
 fault_plan = "silent dropout (page 25 stops, link stays Ready) with the rider stopping; also with release_enabled = false (#801)"
 detection = "silence hold bound: release_after_s after the last page-25 sample"
-guard = "ADR-0002 §6.1.4, §7.4 (#801, proposed)"
+guard = "ADR-0002 §6.1.4, §7.4 (#801)"
 status = "missing"
 test = "missing"
 issue = 801

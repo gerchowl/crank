@@ -1,8 +1,8 @@
 # ADR-0002: Bluetooth stack and Trainer abstraction (FE-C first)
 
-- **Status:** Proposed, Amended (#54, #250, #264, #266, #435, #588, #589, #585); amendment #801 proposed (§6.1)
+- **Status:** Proposed, Amended (#54, #250, #264, #266, #435, #588, #589, #585); amendment #801 accepted 2026-12-04 (§6.1)
 - **Date:** 2026-10-13
-- **Issue:** #27 (decides the design questions of #23); amendment #54 (trainer-following state machine, §4.4.1); amendment #435 (connection lifecycle, §5.1); amendment #585 (eased ERG target, §7.10); amendment #610 (phase-locked page-71 request, §4.4, proposed); amendment #801 (observed resume after a link drop, §6.1, proposed)
+- **Issue:** #27 (decides the design questions of #23); amendment #54 (trainer-following state machine, §4.4.1); amendment #435 (connection lifecycle, §5.1); amendment #585 (eased ERG target, §7.10); amendment #610 (phase-locked page-71 request, §4.4, proposed); amendment #801 (observed resume after a link drop, §6.1, accepted 2026-12-04)
 - **Related:** ADR-0001 (crate layout, clock, testing), `spec/TRAINER-BLE.md`
 
 ## 1. Context
@@ -1381,7 +1381,7 @@ warm.
   54, then emits `Link(Ready)`; (2) on `Ready` the engine issues `SetMode` with the current mode (in ERG via
   the soft start of §7, because the trainer may have been in its standalone mode while disconnected,
   measured in HIL check 11); this `SetMode` makes the following machine active again (`Activate`, §4.4.1), and
-  observations before it are ignored; (3) the ride resumes when cadence > 0 (ADR-0001 §5). Until the first pedalling sample the re-issued mode is `Erg { target_w: 0 }`, then the soft start of §7.5 runs from the current 3 s power (#231). (Proposed #801, §6.1: the engine first observes the trainer's state and resumes from it when it shows the ERG target held under a pedalling rider; otherwise this step applies unchanged.) The driver never re-sends
+  observations before it are ignored; (3) the ride resumes when cadence > 0 (ADR-0001 §5). Until the first pedalling sample the re-issued mode is `Erg { target_w: 0 }`, then the soft start of §7.5 runs from the current 3 s power (#231). (Amendment #801, §6.1, accepted 2026-12-04: the engine first observes the trainer's state and resumes from it when it shows the ERG target held under a pedalling rider; otherwise this step applies unchanged.) The driver never re-sends
   a control mode on its own, so there is exactly one owner of control state.
 - **Implementation (#147):** `crank_ble::Reconnecting` / `ReconnectingHr` wrap any driver and keep the
   consumer's channels across losses. The first connect is not retried (its error reaches the UI). The
@@ -1400,11 +1400,15 @@ warm.
 - **Packet loss without disconnect:** handled by accumulated power (§5); single missing pages are not a
   dropout.
 
-### 6.1 Amendment (#801): observed resume after a link drop. Status: proposed
+### 6.1 Amendment (#801): observed resume after a link drop. Status: accepted (owner, 2026-12-04)
 
-*Amends §6 "On reconnect" step 2, §7.5's reset rule for a loss and §7.10.3 for the engagement after one. Pending
-owner approval. The engine part (steps 3–4 of the sequence below) waits, in addition, for HIL check 11d, which
-decides the assumptions marked **[11d]**.*
+*Amends §6 "On reconnect" step 2, §7.5's reset rule for a loss and §7.10.3 for the engagement after one. The engine
+part (steps 3–4 of the sequence below) waits for HIL check 11d, which decides the assumptions marked **[11d]**.*
+
+*Owner's rulings (2026-12-04, PR #802):*
+- *"Approve, merge": this section is accepted as the design. The engine part still waits for check 11d, as above.*
+- *"Hold up to 8 s": the §6.1.4 silence hold (the last command kept for at most `release_after_s`, ≤ 8 s, after the
+  last sample) is accepted as written.*
 
 **Why.** Today every link transition and every 8-tick silence resets the engagement: `Erg { 0 }` until a pedalling
 sample, then the §7.10.3 engagement from the 3 s power (about 8 s to 137 W). The reason is §6's "the trainer may
@@ -1462,11 +1466,11 @@ trainer still holding crank's ERG target under a pedalling rider (the *observed 
   The window never adds torque. During it the trainer does exactly what it did during the gap. Any sample showing the
   rider below the re-engage cadence ends it at once with today's `Erg { 0 }`.
 - **What it postpones, against today.** Today `Erg { 0 }` goes out on the `Ready` tick of every reconnect.
-  - *Without pedalling evidence* (no connect sample at `reengage_rpm` or above), it still goes out on that tick. `Ready`
+  - *Without pedalling evidence* (no connect samples, or one that fails P2 or P3), it still goes out on that tick. `Ready`
     itself comes at most 0.9 s later, because of the observe step. In those 0.9 s the trainer stays in the state it
     held throughout the gap, and the engine has no write path before `Ready` (pages 55 and 54 precede it today too).
-  - *With pedalling evidence* the window can hold `Erg { 0 }` back by up to `T_observe` (2 s) more. That is only
-    while every sample shows the rider at or above the re-engage cadence: a rider §7.4 already keeps under ERG, so
+  - *With pedalling evidence* (every connect sample passes P2 and P3) the window can hold `Erg { 0 }` back by up to
+    `T_observe` (2 s) more. That is only while every sample shows the rider at or above the re-engage cadence: a rider §7.4 already keeps under ERG, so
     nothing the window holds back is a torque on a slow or still rider.
 
   FMEA FM-STEADY-29 records both.
@@ -1525,7 +1529,7 @@ cycle, another central) early, but the bound does not rest on them.
 
 #### 6.1.3 The fallback, and the FMEA
 
-Any failed clause, a closed window without a decision, or `ConnectEcho(None)` gives the fallback: the engine sends
+Any failed clause, a closed window without a decision, or a `ConnectEcho` with `echo: None` gives the fallback: the engine sends
 `Erg { 0 }` until the first pedalling sample of the epoch, then the §7.10.3 engagement from the 3 s power. This is
 today's text, word for word. Every existing row holds:
 - **FM-START-02** (ride start: no trainer loss, so P0 fails);
@@ -1635,7 +1639,7 @@ What the result decides:
   not evidence on the NEO. FM-STEADY-28 is real, and the predicate keeps P4 as its safety clause; the section is
   amended with the numbers before step 3.
 
-#### 6.1.7 Implementation sequence (tracked on #801; sub-issues filed when this is accepted)
+#### 6.1.7 Implementation sequence (tracked on #801; sub-issues filed by the architect on acceptance)
 
 1. `crank-fec`/`crank-devices`/`crank-ble`: `fe_state` on `TrainerSample`, `ConnectEcho`, and the connect sequence of
    §6.1.1. Driver tests: the order of writes, three requests at most, `None` after three misses, no control page
@@ -3052,7 +3056,7 @@ The Settings rows (rise, fall factor, ease) are #595, beside the release rows.
   - Results go to `docs/hil/<date>-fec.md`; any contradiction with this ADR amends it before #43 merges.
 - Later sessions only when a change touches device behaviour; each is requested as one batch with a time
   estimate.
-- **Check 11d** (#801, proposed with §6.1): BLE-only drops of 2, 5, 15 and 40 s while pedalling in ERG; decides
+- **Check 11d** (#801, with §6.1, accepted 2026-12-04): BLE-only drops of 2, 5, 15 and 40 s while pedalling in ERG; decides
   whether the NEO holds its ERG target through such a drop and sets `T_gap_max` (§6.1.6).
 
 ## 10. Alternatives considered (summary)

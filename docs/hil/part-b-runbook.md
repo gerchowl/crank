@@ -258,7 +258,7 @@ out)**, and stay off the pedals.
 The times are counted from the start cue, so they include the moment the cue takes to reach you: start as soon
 as you see it.
 
-### Check 11d: Bluetooth off while pedalling (proposed, #801; not in `hil_fec` yet)
+### Check 11d: Bluetooth off while pedalling (#801; not in `hil_fec` yet)
 
 Only once ADR-0002 §6.1 is accepted and `hil_fec check11d` exists. Run it with the trainer **plugged in**, after the
 11c run (plug it back in first). It is run twice, and **every run, a restart included, writes into its own new
@@ -278,6 +278,8 @@ copied into the new directory.
 4. If you slow down while it reconnects, the run releases the trainer and stops: start it again into a **new**
    `--out` directory (`11d-run1b`, …), never the one it stopped in.
 5. The run ends released. Then the second run, into `"$OUT/11d-run2"`.
+6. Only if the architect asks (the two runs disagreed on a gap, part B "What it decides"): a third run, into
+   `"$OUT/11d-run3"`.
 
 ## 4. Afterwards
 
