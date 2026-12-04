@@ -165,7 +165,9 @@ interrupted ride). Never on window re-open, wake from sleep, navigation, or afte
 - **Hand-off, the moment the core is ready:** the destination (Onboarding on first run, the Resume sheet after
   an interrupted ride — DESIGN §6.6 — otherwise Today) is rendered **underneath, live and focused at once**;
   the start screen becomes `inert` (no input), freezes its launch motion where it is, and fades out over
-  **500 ms** (#798; 200 ms before). Under `prefers-reduced-motion` it is **removed at once** (no fade). (F supersedes the freeze: its motion
+  **500 ms** (#798; 200 ms before). The fade's length has one source, `HANDOFF_MS` in `StartScreen.tsx`, which sets
+  it as `--handoff` for the CSS transition (`shell.css`). Under `prefers-reduced-motion` it is **removed at once**
+  (no fade, by design: a fade is motion; the CSS transition is `none` there too). (F supersedes the freeze: its motion
   runs on at 1:1 under the fade, "Boot behaviours" (a).)
 - **Held once per version (#552).** When this build's version string (below) differs from the one whose launch
   motion last played through, the hand-off waits for the motion to come to rest: **4000 ms** from its first frame
@@ -183,7 +185,13 @@ interrupted ride). Never on window re-open, wake from sleep, navigation, or afte
   releases the hand-off **at once**: the fade begins, the run going on under it. Neither input reaches the app: the
   event and the rest of its gesture (a press's release and click, a key's repeats and release) are taken before the
   app's listeners until the gesture ends, even when it ends after the start screen is gone, so a skip never clicks
-  through onto the destination. Keys with ⌘ or Ctrl keep their default (the platform's shortcuts). **Not
+  through onto the destination. The end of a gesture may never arrive (macOS WebKit sends no key-up for a key let go
+  while ⌘ is down, nor a pointer-up for a button let go outside the window), so the first event that cannot belong
+  to it also ends it and goes on to the app: a new press or a click with no press, after a pointer; a fresh press of
+  the same key or a modifier let go, after a key; the window losing focus, after either. Nothing else is ever taken.
+  **A bare modifier** (⌘, ⇧, ⌥, ⌃…) **or a ⌘/Ctrl shortcut** (⌘Q, ⌘W…) **is not a skip**: it reaches the app and
+  the platform untouched. A screen reader hears the screen described as "Press any key or click to skip." while it is
+  skippable (visually hidden text, `aria-describedby`; nothing drawn). **Not
   skippable:** once the hand-off has begun (the destination takes input; on a later launch that is at once), on a
   failed boot (input is the alert's and its Try again), and under reduced motion (no motion). A skip never hastens
   the core: if it is not ready, the screen rests on the wordmark until it is. In the app

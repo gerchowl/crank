@@ -993,7 +993,8 @@ sizing (#52), remote test (#53).
   first frame and rests on the wordmark whatever the boot does — never gated on readiness, ~~never held~~ **held
   once per version** (#552; the `?hold` variant, a spin sustained until ready, stays a record in design/brand only),
   never restarted by "Try again". Ready at any time: the destination is live and focused at once, the start screen
-  is inert and cross-fades out over 500 ms (#798) while the motion runs on at 1:1 (no cut at ≤ 150 ms, no rush after it).
+  is inert and cross-fades out over 500 ms (#798; `HANDOFF_MS` is the CSS transition's only source, via `--handoff`)
+  while the motion runs on at 1:1 (no cut at ≤ 150 ms, no rush after it).
   **Held once per version (#552, owner decision 2026-11-08):** on the first launch after an install or update (the
   build's version string differs from the one whose motion last played through) the hand-off waits until the
   motion is at rest, **4000 ms** from its first frame (~4 s since #798; BRAND.md §F · Spin-up, Timing), so the rider sees it in full
@@ -1005,7 +1006,10 @@ sizing (#52), remote test (#53).
   end. **Skip (#798):** while the motion runs and the hand-off has not begun, a click, tap or any key fast-forwards it
   to rest from the current frame over 280 ms (eased, no jump cut), then the hand-off follows; a second input during
   that run starts the fade at once. Neither input, nor the rest of its gesture, reaches the app underneath (no
-  click-through onto Today). A skip counts as played. Not skippable once the hand-off has begun, on a failed boot, or
+  click-through onto Today), and a gesture whose end is never seen (⌘ held, a button let go outside the window) ends at
+  the first event that cannot belong to it, so nothing later is taken. A bare modifier or a ⌘/Ctrl shortcut is not a
+  skip. A screen reader hears "Press any key or click to skip." while it can (visually hidden, `aria-describedby`).
+  A skip counts as played. Not skippable once the hand-off has begun, on a failed boot, or
   under reduced motion (BRAND.md §Start screen, Skip; the prototype has not ported it, #800). The settled frame is
   A · Slice's, pixel for pixel. Status line at 1.2 s from boot;
   a failed boot replaces it with the alert (P6). The build's version string, `<version> · <rev>` (e.g.
@@ -1015,7 +1019,8 @@ sizing (#52), remote test (#53).
   `frame(t)` and `app/src/App.test.tsx` checks the hold on a fake clock: the first launch holds until the motion
   ends, the second does not, a version change holds again, reduced motion never holds, a failed boot during the
   hold shows the alert; and the skip: a click, tap, key or bare click fast-forwards, a second input skips to the fade,
-  the fade is 500 ms, nothing clicks through. The design harness has the `start-slow` and `start-failed` fixtures.
+  the leaving screen's CSS transition is `HANDOFF_MS` (500 ms), nothing clicks through, a gesture never seen to end
+  takes nothing after it, a bare modifier or shortcut is no skip, and the screen-reader hint. The design harness has the `start-slow` and `start-failed` fixtures.
 - Interactive: `pnpm -C design/prototype dev` (real-time mock with sound; `?speed=10` or `60` for a faster
   ride; `?first=1` starts in onboarding).
 - Scenes: `?scene=<id>&theme=dark|light` builds a seeded mock (seed 42) on a virtual clock, advances it to the

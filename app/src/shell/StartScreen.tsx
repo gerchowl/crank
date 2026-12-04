@@ -6,12 +6,14 @@
 //
 // The rider may skip it (#798): while the motion runs and the screen is not leaving, a click, tap or key fast-forwards
 // it (`fastForward`: the rest runs to rest over SPIN.ff), and a second one during that run releases the hand-off at
-// once, the run going on under the fade. Neither input, nor the rest of its gesture, reaches the app (`swallow`).
+// once, the run going on under the fade. Neither input, nor the rest of its gesture, reaches the app (`swallow`). A
+// bare modifier or a ⌘/Ctrl shortcut is not a skip: it reaches the app and the platform untouched. A screen reader
+// hears that it can skip (the hint is not drawn).
 //
 // When the hand-off begins is the shell's (App.tsx): at once when the core is ready, except on the first launch of a
 // build, which waits for the motion to end or be skipped (`onMotionEnd`). The moment it begins (`leaving`) the
-// destination (rendered underneath by the shell) is focused, this screen turns inert and fades over HANDOFF_MS, or is
-// removed at once under reduced motion. The slow-boot status line is inserted by a timer from the boot attempt, so a
+// destination (rendered underneath by the shell) is focused, this screen turns inert and fades over HANDOFF_MS (the CSS
+// transition reads it from `--handoff`, set here: one source), or is removed at once under reduced motion (no fade). The slow-boot status line is inserted by a timer from the boot attempt, so a
 // fast boot never shows it and a screen reader never hears it. The build's version string sits at the bottom right.
 import {
   useEffect,
@@ -60,6 +62,9 @@ const WORDMARK = svg("spin", COLOURS, "start", ' data-graphic=""');
 const CENTRE = {
   "--focus-shift": `${focusShift(CONCEPTS.spin.build(COLOURS, "start"))}%`,
 } as CSSProperties;
+/** The hand-off fade's length for shell.css (`.start[data-leaving]`): HANDOFF_MS is its only source. */
+const FADE = { "--handoff": `${HANDOFF_MS}ms` } as CSSProperties;
+const HINT_ID = "start-skip-hint";
 
 export function StartScreen({
   boot,
@@ -92,6 +97,8 @@ export function StartScreen({
     skippable.current = !leaving && boot.phase !== "failed";
   });
   const [slowAttempt, setSlowAttempt] = useState(0);
+  // The motion is running (so skippable): never under reduced motion, until it is at rest.
+  const [moving, setMoving] = useState(() => !reducedMotion());
   const attempt = boot.phase === "booting" ? boot.attempt : 0;
 
   // The motion, once per mount: t follows the clock from the first frame, or after a skip the fast-forward from where
@@ -128,6 +135,7 @@ export function StartScreen({
       if (ended) return;
       stop();
       draw(SPIN.end);
+      setMoving(false);
       release();
     };
     const tick = () => {
@@ -143,8 +151,8 @@ export function StartScreen({
     // hand-off at once. A click with no pointer press before it (assistive technology's activation) counts too; a
     // pointer's own click is part of its swallowed gesture and never gets here.
     const skip = (e: Event) => {
-      if (!skippable.current || (e instanceof KeyboardEvent && e.repeat))
-        return;
+      if (!skippable.current) return;
+      if (e instanceof KeyboardEvent && (e.repeat || !skipKey(e))) return;
       swallow(e);
       if (skips++) return release();
       const now = performance.now();
@@ -174,13 +182,16 @@ export function StartScreen({
     return () => clearTimeout(t);
   }, [leaving, onGone]);
 
+  const hint = moving && !leaving && boot.phase !== "failed";
   return (
     <section
       className="start"
       data-mode={mode}
       aria-label="crank is starting"
+      aria-describedby={hint ? HINT_ID : undefined}
       inert={leaving}
       data-leaving={leaving ? "" : undefined}
+      style={FADE}
     >
       <div
         ref={art}
@@ -190,6 +201,11 @@ export function StartScreen({
         style={CENTRE}
         dangerouslySetInnerHTML={{ __html: WORDMARK }}
       />
+      {hint && (
+        <p id={HINT_ID} className="sr-only">
+          Press any key or click to skip.
+        </p>
+      )}
       {boot.phase === "booting" && slowAttempt === boot.attempt && (
         <p className="start-status" role="status">
           Starting crank…
@@ -233,28 +249,64 @@ const POINTER_REST = [
 ];
 const KEY_REST = ["keydown", "keypress", "keyup"];
 
+/** Keys that only modify another (a bare ⌘, ⇧, ⌥, ⌃…). */
+const MODIFIER_KEYS = new Set([
+  "Meta",
+  "Shift",
+  "Alt",
+  "AltGraph",
+  "Control",
+  "CapsLock",
+  "Fn",
+  "FnLock",
+  "Hyper",
+  "Super",
+  "Symbol",
+  "SymbolLock",
+  "OS",
+]);
+
+/** Whether a key press is the rider's skip: not a bare modifier, nor a ⌘/Ctrl shortcut (⌘Q, ⌘W…), which go on to the
+ *  app and the platform untouched. */
+function skipKey(e: KeyboardEvent) {
+  return !MODIFIER_KEYS.has(e.key) && !e.metaKey && !e.ctrlKey;
+}
+
 /**
  * Takes the rider's skip input away from the app (#798): the event itself, and the rest of its gesture — a press's
  * release and click (which land on the destination once the hand-off has begun underneath), a key's repeats and its
  * release — until the gesture ends. Listened for on the window in the capture phase, so the app's listeners (React's
  * root, the document's `?` key) never see them. This outlives the start screen: a press held through the fade is
- * still swallowed when it is let go. A key with ⌘ or Ctrl keeps its default (the platform's shortcuts).
+ * still swallowed when it is let go.
+ *
+ * The end of a gesture may never be seen (macOS WebKit sends no key-up for a key released while ⌘ is down, nor a
+ * pointer-up for a button let go outside the window), so it also ends at the first event that cannot belong to it,
+ * which then goes on to the app: a new press, or a click with no press (assistive technology, a key on a button), for a
+ * pointer; a fresh (not repeated) press of the same key, or a modifier let go, for a key; and the window losing focus.
  */
 function swallow(e: Event) {
-  const key = e instanceof KeyboardEvent ? e : null;
-  if (!key?.metaKey && !key?.ctrlKey) e.preventDefault();
+  e.preventDefault();
   e.stopImmediatePropagation();
   if (e.type === "click") return;
+  const key = e instanceof KeyboardEvent ? e : null;
   const types = key ? KEY_REST : POINTER_REST;
   let done = false;
   const finish = () => {
     if (done) return;
     done = true;
     for (const type of types) removeEventListener(type, take, true);
+    removeEventListener("pointerdown", finish, true);
     removeEventListener("blur", finish);
   };
   const take = (x: Event) => {
-    if (key && (x as KeyboardEvent).code !== key.code) return; // another key: its own input
+    if (key) {
+      const k = x as KeyboardEvent;
+      if (k.type === "keyup" && MODIFIER_KEYS.has(k.key)) return finish();
+      if (k.code !== key.code) return; // another key: its own input
+      if (k.type === "keydown" && !k.repeat) return finish();
+    } else if (x.type === "click" && (x as MouseEvent).detail === 0) {
+      return finish();
+    }
     x.preventDefault();
     x.stopImmediatePropagation();
     // A release ends the gesture; its click (and a double click's) follows in the same task.
@@ -263,6 +315,7 @@ function swallow(e: Event) {
       setTimeout(finish, 0);
   };
   for (const type of types) addEventListener(type, take, true);
-  // The gesture ended outside the window.
+  // Added during the skipping press's own dispatch, after the window's capture phase: only a later press gets here.
+  if (!key) addEventListener("pointerdown", finish, true);
   addEventListener("blur", finish);
 }
