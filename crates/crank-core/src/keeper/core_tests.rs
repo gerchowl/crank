@@ -593,14 +593,16 @@ impl crank_ble::FecTransport for FecPeripheral {
     }
     fn write(&self, bytes: [u8; 13]) -> BoxFuture<'static, Result<(), crank_devices::DeviceError>> {
         self.writes.lock().unwrap().push(bytes);
-        if bytes[4] == 70
-            && bytes[10] == 54
+        // Page 54, and page 71 as a NEO reports it before any control page (page 48 at 0 %).
+        let reply = match (bytes[4], bytes[10]) {
+            (70, 54) => Some([54, 255, 255, 255, 255, 200, 0, 7]),
+            (70, 71) => Some([71, 48, 0, 0, 255, 255, 255, 0]),
+            _ => None,
+        };
+        if let Some(page) = reply
             && let Some(tx) = self.notify.lock().unwrap().as_ref()
         {
-            let _ = tx.send((
-                self.clock.now(),
-                fec_frame([54, 255, 255, 255, 255, 200, 0, 7]),
-            ));
+            let _ = tx.send((self.clock.now(), fec_frame(page)));
         }
         async { Ok(()) }.boxed()
     }
@@ -620,7 +622,8 @@ fn tokio_stream_of<T: Send + 'static>(
 /// §5.1.8 "Nothing is written while warm" and "Handover" (a full event channel never faults
 /// a warm link): the real FE-C driver over a recording transport is held warm for 10 min of
 /// virtual time at 4 notifications a second, more than its 256-event channel. Its write log
-/// holds only the connect's page 55 and the page-70 request for page 54, the link is never
+/// holds only the connect's page-70 request for page 71 (ADR-0002 §6.1.1), page 55 and the
+/// page-70 request for page 54, the link is never
 /// faulted or dropped, and the first control page is the session's first `SetMode`.
 #[tokio::test(start_paused = true)]
 async fn a_warm_fec_trainer_is_written_nothing_and_never_faults() {
@@ -650,9 +653,14 @@ async fn a_warm_fec_trainer_is_written_nothing_and_never_faults() {
             .collect()
     };
     let warm = pages(paired);
-    assert_eq!(warm.len(), 2, "{warm:?}");
-    assert_eq!(warm[0].0, 55, "page 55 at connect");
-    assert_eq!(warm[1], (70, 54), "the page-70 request for page 54");
+    assert_eq!(warm.len(), 3, "{warm:?}");
+    assert_eq!(
+        warm[0],
+        (70, 71),
+        "the observe step's page-70 request for page 71"
+    );
+    assert_eq!(warm[1].0, 55, "page 55 at connect");
+    assert_eq!(warm[2], (70, 54), "the page-70 request for page 54");
     let written = peripheral.writes.lock().unwrap().len();
     core.ride_load(None).await.unwrap();
     core.ride_start().await.unwrap();

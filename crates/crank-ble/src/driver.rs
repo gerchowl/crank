@@ -197,9 +197,10 @@ impl TrainerDriver for FecTrainer {
             let (commands, control) = mpsc::channel(64);
             let result = async {
                 emit(&events, TrainerEvent::Link(LinkState::Connecting)).await?;
-                write(&transport, &clock, capture.as_ref(), config, &events).await?;
-                clock.sleep_until(MonoTime(clock.now().0 + 250_000)).await;
-                write(&transport, &clock, capture.as_ref(), request(54)?, &events).await?;
+                // The observe step goes first: nothing crank writes on this link may
+                // overwrite page 71's last-page byte before it is read (ADR-0002 §6.1.1).
+                let observed = observe(&transport, &clock, capture.as_ref(), &events, &mut notifications).await?;
+                configure(&transport, &clock, capture.as_ref(), &events, config, observed.last_write).await?;
                 let deadline = MonoTime(clock.now().0 + 2_000_000);
                 loop {
                     tokio::select! {
@@ -212,8 +213,8 @@ impl TrainerDriver for FecTrainer {
                                 && let Page::Capabilities(p) = frame.page {
                                     // 0xFFFF as "unavailable" is tentative pending HIL #44: the NEO reports 200 N
                                     // and never sent it (Part A, ADR-0002 §4.2).
-                                    break Ok(TrainerCaps { erg: p.modes & 2 != 0, sim: p.modes & 4 != 0,
-                                        resistance: p.modes & 1 != 0, max_resistance_n: (p.max_resistance_n != 0xffff).then_some(p.max_resistance_n), max_target_w: 16383 });
+                                    break Ok((observed.connect_echo(), TrainerCaps { erg: p.modes & 2 != 0, sim: p.modes & 4 != 0,
+                                        resistance: p.modes & 1 != 0, max_resistance_n: (p.max_resistance_n != 0xffff).then_some(p.max_resistance_n), max_target_w: 16383 }));
                                 }
                             for event in receive(at, &bytes) { events.try_send(event).map_err(|e| DeviceError::Gatt(e.to_string()))?; }
                         }
@@ -221,8 +222,8 @@ impl TrainerDriver for FecTrainer {
                     }
                 }
             }.await;
-            let caps = match result {
-                Ok(caps) => caps,
+            let (connect_echo, caps) = match result {
+                Ok(done) => done,
                 Err(error) => {
                     let disconnected = disconnect_bounded(transport.disconnect()).await;
                     cleanup.0 = None;
@@ -231,6 +232,7 @@ impl TrainerDriver for FecTrainer {
                     }));
                 }
             };
+            emit(&events, connect_echo).await?;
             emit(&events, TrainerEvent::Link(LinkState::Ready)).await?;
             let guard = cleanup.1.take();
             cleanup.0 = None;
@@ -263,6 +265,130 @@ impl TrainerDriver for FecTrainer {
             })
         })
     }
+}
+/// The handshake's writes are spaced like the writer's 4 Hz ticks (ADR-0002 §4.4).
+const WRITE_SPACING_US: u64 = 250_000;
+/// After the observe step: page 55 (rider config), then the page-70 request for page 54,
+/// each [`WRITE_SPACING_US`] after the write before it (`last_write`, the step's last).
+async fn configure(
+    transport: &Arc<dyn FecTransport>,
+    clock: &Arc<dyn Clock>,
+    capture: Option<&Arc<Capture>>,
+    events: &mpsc::Sender<TrainerEvent>,
+    config: [u8; 13],
+    last_write: u64,
+) -> Result<(), DeviceError> {
+    clock
+        .sleep_until(MonoTime(last_write + WRITE_SPACING_US))
+        .await;
+    write(transport, clock, capture, config, events).await?;
+    clock
+        .sleep_until(MonoTime(clock.now().0 + WRITE_SPACING_US))
+        .await;
+    write(transport, clock, capture, request(54)?, events).await
+}
+/// `T_echo_wait`: how long the observe step waits for the reply to one page-70 request for
+/// page 71 (ADR-0002 §6.1.1). A reply arrives within 0.12 s when it arrives at all (#44
+/// Part A, n = 317), so 0.3 s keeps margin.
+pub(crate) const ECHO_WAIT_US: u64 = 300_000;
+/// The observe step's page-70 requests for page 71, at most (ADR-0002 §6.1.1): a request is
+/// lost independently with p ≈ 7.8 %, so three misses in a row have p ≈ 5×10⁻⁴.
+pub(crate) const ECHO_REQUESTS: u64 = 3;
+/// What the observe step saw: the [`TrainerEvent::ConnectEcho`] it reports, and when it last
+/// wrote.
+struct Observed {
+    echo: Option<crank_devices::TrainerObservation>,
+    samples: Vec<crank_devices::TrainerSample>,
+    last_write: u64,
+}
+impl Observed {
+    fn connect_echo(&self) -> TrainerEvent {
+        TrainerEvent::ConnectEcho {
+            echo: self.echo.clone(),
+            samples: self.samples.clone(),
+        }
+    }
+}
+/// The observe step of the connect sequence (ADR-0002 §6.1.1): request page 71 (a page-70
+/// request, `times` = 1) up to [`ECHO_REQUESTS`] times, each waiting [`ECHO_WAIT_US`] for the
+/// reply, and collect page 25. It ends when it has the echo and at least one page 25, or
+/// [`ECHO_REQUESTS`] × [`ECHO_WAIT_US`] (0.9 s) after its first request, whichever is first.
+///
+/// The first page-71 reply is the echo and a later one (a copy) is ignored; page-25 samples
+/// are kept for the `ConnectEcho` only, never sent as `Sample`/`Observed` events, since they
+/// are not samples of the new epoch. Every other frame is passed on as in the rest of the
+/// handshake. The step writes nothing but the requests: no control page and no page 55.
+async fn observe(
+    transport: &Arc<dyn FecTransport>,
+    clock: &Arc<dyn Clock>,
+    capture: Option<&Arc<Capture>>,
+    events: &mpsc::Sender<TrainerEvent>,
+    notifications: &mut Notifications,
+) -> Result<Observed, DeviceError> {
+    let start = clock.now().0;
+    let deadline = start + ECHO_REQUESTS * ECHO_WAIT_US;
+    let mut observed = Observed {
+        echo: None,
+        samples: Vec::new(),
+        last_write: start,
+    };
+    let mut sent = 0;
+    loop {
+        if observed.echo.is_some() && !observed.samples.is_empty() {
+            break;
+        }
+        let now = clock.now().0;
+        if now >= deadline {
+            break;
+        }
+        // Request again only while unanswered, each `T_echo_wait` after the step started.
+        let requesting = observed.echo.is_none() && sent < ECHO_REQUESTS;
+        if requesting && now >= start + sent * ECHO_WAIT_US {
+            write(transport, clock, capture, request(71)?, events).await?;
+            observed.last_write = clock.now().0;
+            sent += 1;
+            continue;
+        }
+        let wake = if requesting {
+            start + sent * ECHO_WAIT_US
+        } else {
+            deadline
+        };
+        tokio::select! {
+            record = notifications.next() => {
+                let (at, bytes) = record.ok_or(DeviceError::Disconnected)??;
+                if let Err(error) = record_capture(capture, at, true, &bytes) {
+                    events.try_send(TrainerEvent::Fault(error)).map_err(|e| DeviceError::Gatt(e.to_string()))?;
+                }
+                match decode(&bytes).map(|frame| frame.page) {
+                    Ok(Page::CommandStatus(p)) => {
+                        if observed.echo.is_none() {
+                            tracing::debug!(page = p.last_page, sequence = p.sequence, status = p.status,
+                                echo = ?p.echo, "connect echo");
+                            observed.echo = Some(crate::telemetry::echo_observation(at, p));
+                        }
+                    }
+                    Ok(Page::Trainer(_)) => {
+                        for event in receive(at, &bytes) {
+                            if let TrainerEvent::Sample(sample) = event {
+                                observed.samples.push(sample);
+                            }
+                        }
+                    }
+                    _ => {
+                        for event in receive(at, &bytes) {
+                            events.try_send(event).map_err(|e| DeviceError::Gatt(e.to_string()))?;
+                        }
+                    }
+                }
+            }
+            () = clock.sleep_until(MonoTime(wake)) => {}
+        }
+    }
+    if observed.echo.is_none() {
+        tracing::debug!(requests = sent, "connect echo: none");
+    }
+    Ok(observed)
 }
 /// Longest a transport may take to disconnect before the driver gives up on it and ends its
 /// stream anyway: a platform disconnect (btleplug) can hang, and the consumer's end of the

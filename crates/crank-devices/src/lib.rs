@@ -191,6 +191,21 @@ pub enum TrainerEvent {
         /// 1-based attempt number within the current loss.
         attempt: u32,
     },
+    /// The connect's observe step (ADR-0002 §6.1.1): reported once per connect, reconnects
+    /// included, just before that connect's `Link(Ready)`, by a driver that runs the step (the
+    /// FE-C driver). The driver decides nothing from it and writes no control page before
+    /// `Ready`; the engine's observe window (#807) is its consumer, and until then the engine
+    /// ignores it.
+    ConnectEcho {
+        /// The first page-71 reply to the step's page-70 requests, before anything else
+        /// crank writes on the new link; a later copy of it is ignored. `None` when none of
+        /// the (at most three) requests was answered.
+        echo: Option<TrainerObservation>,
+        /// The page-25 samples received during the step, in arrival order. They are not
+        /// samples of the new link's epoch: they are not also sent as [`TrainerEvent::Sample`]
+        /// and never resume a ride on their own (FM-STEADY-03).
+        samples: Vec<TrainerSample>,
+    },
     /// Transport or protocol failure.
     Fault(DeviceError),
 }
@@ -237,6 +252,37 @@ pub struct TrainerSample {
     pub status: TrainerStatus,
     /// Reported target-power limitation.
     pub target_limit: TargetLimit,
+    /// The FE state (page 16 or page 25, byte 7 bits 4–6; ADR-0002 §6.1.1). `Some` on
+    /// every sample of a page that carries it, `None` on a sample with no FE-state field.
+    pub fe_state: Option<FeState>,
+}
+/// The fitness-equipment state of FE-C pages 16 and 25 (byte 7 bits 4–6), as the ANT+ FE
+/// profile names its codes. A trainer that reset or fell asleep reports [`FeState::Ready`]
+/// or [`FeState::Asleep`]; one a rider is using reports [`FeState::InUse`] (ADR-0002 §6.1.2,
+/// clause P2). Reserved codes are kept as received.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FeState {
+    /// Code 1, `ASLEEP` (off).
+    Asleep,
+    /// Code 2, `READY`.
+    Ready,
+    /// Code 3, `IN_USE`.
+    InUse,
+    /// Code 4, `FINISHED` (paused).
+    Finished,
+    /// Any other (reserved) code, as received.
+    Other(u8),
+}
+impl From<u8> for FeState {
+    fn from(code: u8) -> Self {
+        match code {
+            1 => Self::Asleep,
+            2 => Self::Ready,
+            3 => Self::InUse,
+            4 => Self::Finished,
+            other => Self::Other(other),
+        }
+    }
 }
 /// One telemetry field of a [`TrainerSample`] (#437).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
