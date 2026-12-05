@@ -25,7 +25,7 @@ SRC = HERE / "erg_slew.py"
 # (name, rule of §7.10.2 it removes, exact text, replacement)
 MUTANTS = [
     ('no safe braking', 'step 6',
-     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))',
+     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)',
      '            fb_nst = None'),
     ('no floor braking (only the rise is probed)', 'step 6 (0 W)',
      '            if self._below_ok(st, k, segs, m, lead, params):\n                return False, False, params',
@@ -55,8 +55,8 @@ MUTANTS = [
      '    check_fall_lag(tr, t, rep, name)\n',
      ''),
     ('P10: twice its height bound (f712f N2: a loose bound)', 'the check (P10)',
-     '        height = scale_h * max(0.0, max(x(k)[0] for k in range(k0, kz + 1)))',
-     '        height = 2 * scale_h * max(0.0, max(x(k)[0] for k in range(k0, kz + 1))) + EPS'),
+     '            height = scale_h * max(0.0, max(path.at(k)[0] - line(k) for k in range(k0, kz + 1)))',
+     '            height = 2 * scale_h * max(0.0, max(path.at(k)[0] - line(k) for k in range(k0, kz + 1))) + EPS'),
     ('safe braking below: the aimed floor also above the line and under the floor (P7: the sweeps\' three lags)', 'step 6 (below)',
      '        if st.y < floor - EPS / 2 or st.y > line_at(segs, k, m) + EPS:',
      '        if False:'),
@@ -236,7 +236,7 @@ MUTANTS = [
      '        elif False:\n            self.traj = meet_profile('),
     ('after the meet ends the command rides the line', 'step 5',
      '            if self.meet:   # met at rest',
-     '            if False:'),
+     '            if False:   # met at rest'),
     ('a target ±inf before the clamp is not a fault', 'not a number',
      '        ez.plan_invalid = not finite',
      '        ez.plan_invalid = False'),
@@ -343,8 +343,8 @@ MUTANTS = [
      '        q_end = params[4] if (whole and strict) else -1',
      '        q_end = -1'),
     ("fix round 3: the floor's landing stands in where the landing onto the fall passes above it", 'step 6',
-     '                line_above = line_above or (params is not None and params[0] == "line")',
-     '                pass'),
+     '            if line_above and (params is None or params[0] == "floor"):',
+     '            if line_above and params is None:'),
     ("fix round 3: the floor's landing not held to P9's envelope past one horizon", 'step 6 (below)',
      '            if n > h:\n                env = self._envelope(segs, m, k, h)',
      '            if False:\n                env = self._envelope(segs, m, k, h)'),
@@ -364,11 +364,11 @@ MUTANTS = [
      '        if cut_before and not (in_force.k0 == k and not in_force.joined and known_before):',
      '        if cut_before:'),
     ("fix round 3: a brake goes on along its fallback when its sample's safe fallback is another", 'step 6',
-     '        if self.braking and self.fb is not None and fb_id(self.fb) != fb_id(self.brake_fb):',
-     '        if False:'),
+     '        if (self.braking and self.fb is not None and fb_id(self.fb) != fb_id(self.brake_fb)',
+     '        if (False and self.fb is not None and fb_id(self.fb) != fb_id(self.brake_fb)'),
     ("fix round 3: a brake's sample keeps the brake's fallback (no fresh one)", 'step 6',
-     '            fb_nst = fresh if not (rb or fl) else self.brake_fb',
-     '            fb_nst = self.brake_fb'),
+     '            fb_nst = fresh if not (rb or fl) else held',
+     '            fb_nst = held'),
     ("fix round 3: no relaxed fallback for a brake's sample", 'step 6',
      '                rb, fl, fresh = self._safe(nst, k, segs, m, rises(nst, t), strict=False)',
      '                pass'),
@@ -376,8 +376,8 @@ MUTANTS = [
      '                fb_st = ("floor", max(fb_st[1], self._floor(st, k - 1, segs, m, lead)), fb_st[2])',
      '                pass'),
     ('fix round 3: the landing along a fall ends only at rest', 'step 6',
-     '        if self.braking and (abs(nst.v) <= 1e-9 or (self.brake_fb is not None and nst.v <= 1e-9 and not rises(nst, t))):',
-     '        if self.braking and abs(nst.v) <= 1e-9:'),
+     '                and (abs(nst.v) <= 1e-9 or (self.brake_fb is not None and nst.v <= 1e-9 and not rises(nst, t)))):',
+     '                and abs(nst.v) <= 1e-9):'),
     ('fix round 3: a lead continues only from a line within the rates (round 18)', 'step 3',
      '                    and same_key(self.lead_id, lead_key)):',
      '                    and same_key(self.lead_id, lead_key) and within(s_cur)):'),
@@ -388,17 +388,87 @@ MUTANTS = [
      'and (v - k) * DT <= sd / 2 + DT + 1e-9)',
      'and (v - (k - 1)) * DT <= sd / 2 + DT + 1e-9)'),
     ('P10: half its height bound (f712f N2: the bound is reached)', 'the check (P10)',
-     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0) -> None:',
-     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 0.5, scale_t: float = 1.0) -> None:'),
+     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0,',
+     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 0.5, scale_t: float = 1.0,'),
     ('P10: half its time bound (f712f N2: the bound is reached)', 'the check (P10)',
-     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0) -> None:',
-     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 0.5) -> None:'),
+     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0,',
+     'def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 0.5,'),
     ("P10: a joined vertex's piece judged from the state before it (the backward-slope convention ignored)", 'the check (P10)',
-     '            ref = fall_reference(tr, t, k0 - 1 if jumped else k0, n0, s2, t.r_up, -t.r_dn)',
-     '            ref = fall_reference(tr, t, k0 - 1, n0, s2, t.r_up, -t.r_dn)'),
+     '        j = k0 - 1 if jumped else k0\n',
+     '        j = k0 - 1\n'),
     ("P10: the reference followed past where its own stop would end under the fall's level", 'the check (P10)',
-     '            if profile_extrema(y_ref, v_ref, a, slope_change(v_ref, a, 0.0, t))[0] < tr.r[last] - EPS / 2:',
+     '                if lowest < tr.r[last] - EPS / 2:',
      '            if False:'),
+    # Fix round 4 (the f712g falsifier): the rules it showed were needed, the redesign's own, and P10's tier a.
+    ('fix round 4: a step that ends higher probed as falling (X2 cut it: f712g blocker 2)', 'step 6',
+     'rises(nst, t) or nst.y > st.y + 1e-7)',
+     'rises(nst, t))'),
+    ('fix round 4: a lead due during a brake does not end it (f712g blocker 1)', 'step 6',
+     '        if self.braking and lead and self.lead_id is None:',
+     '        if False:'),
+    ("fix round 4: the landing onto the fall a rise reverses into only within the lead's window", 'step 6',
+     '            corner = segs[0].s > 0 and len(segs) > 1 and q is segs[1] and segs[1].joined',
+     '            corner = False'),
+    ('fix round 4: the stop stands in where the landing onto the falling line passes above it', 'step 6',
+     '            if line_above and (params is None or params[0] == "floor"):',
+     '            if line_above and params is not None and params[0] == "floor":'),
+    ('fix round 4: a brake onto the falling line ends once it no longer rises', 'step 6',
+     '        if (self.braking and (self.brake_fb is None or self.brake_fb[0] != "line" or k > self.brake_fb[3])',
+     '        if (self.braking'),
+    ("fix round 4: a brake onto the falling line switches to its sample's floor landing before its piece", 'step 6',
+     '                         and k <= self.brake_fb[3])):',
+     '                         and False)):'),
+    ("fix round 4: a line brake followed on past its piece (not the floor's landing the probe assumed)", 'step 6',
+     '            if held is not None and held[0] == "line" and k > held[3] and not rises(nst, t):',
+     '            if False:'),
+    ("fix round 4: a fallback onto a falling line kept after an event changed that line", 'step 6',
+     '        return params if live else None',
+     '        return params'),
+    ("fix round 4: a piece that ended normally taken for one an event changed", 'step 6',
+     '        if not segs or k1 < segs[0].k0:\n            return params',
+     '        if not segs:\n            return params'),
+    ("fix round 4: the stop barred wherever the landing onto the falling line fails, even past its piece", 'step 6',
+     '                                            and self.rise_fail_tick <= params[4]\n',
+     '\n'),
+    ("fix round 4: the stop barred even where the state was not accepted on the landing onto the falling line", 'step 6',
+     '                                            and self.fb is not None and self.fb[0] == "line"\n                                            and self.fb[3] == params[3])',
+     '                                            )'),
+    ("fix round 4: the line landing's below-probe hands over before its piece is in force", 'step 6 (below)',
+     'if v <= 1e-9 and not rises(nxt, self.t) and k + i > params[3]:',
+     'if v <= 1e-9 and not rises(nxt, self.t):'),
+    ("f712g: the landing onto the falling line may pass it by 4ε while its piece is in force", 'step 6',
+     "or (k + i <= q_end and y > min(line_at(segs, k + i, m) + EPS, m + ROUND_SNAP))):",
+     "or (k + i <= q_end and y > min(line_at(segs, k + i, m) + 4 * EPS, m + ROUND_SNAP))):"),
+    ("f712g: the floor landing's rise judged 3 ticks past its first slope change", 'step 6',
+     '            dur = min(dur, sum(d for d, _ in prof.segs[:3]) + DT)',
+     '            dur = min(dur, sum(d for d, _ in prof.segs[:3]) + 4 * DT)'),
+    ("f712g: the landing's peak rate halved (the easer's and, before fix round 4, P10's reference)", 'the landing',
+     '    rate = up if sgn > 0 else dn\n',
+     '    rate = (up if sgn > 0 else dn) / 2\n'),
+    ('P10: tier a not judged (only the reference from the command\'s own state)', 'the check (P10)',
+     '            if tier not in tiers:',
+     '            if tier not in tiers or tier == "a":'),
+    ('P10: tier b not judged (only the plan-anchored references)', 'the check (P10)',
+     '            if tier not in tiers:',
+     '            if tier not in tiers or tier == "b":'),
+    ("P10 tier a: a reversal's reference turns at the vertex (from the chase's arrival there)", 'the check (P10)',
+     '                for j in range(q0, last + 1):',
+     '                for j in range(k0, last + 1):'),
+    ("P10 tier a: the lead's reference under the rates, not its caps", 'the check (P10)',
+     'ref_land_on(ks - 1, tr.r[ks - 1], s1, 0.0, n0, s2, *caps, t)',
+     'ref_land_on(ks - 1, tr.r[ks - 1], s1, 0.0, n0, s2, *rates, t)'),
+    ("P10 tier a: a jump's reference from the state after it", 'the check (P10)',
+     "ref_land_on(k0 - 1, tr.r[k0 - 1], sp, 0.0, n0, s2, *rates, t)",
+     "ref_land_on(k0, tr.r[k0], sp, 0.0, n0, s2, *rates, t)"),
+    ("P10 tier a: the chase into an easing fall led from the chase's start", 'the check (P10)',
+     '                ks = q0 + 1 if ks is None else ks',
+     '                ks = q0 + 1'),
+    ("fix round 4: a line brake goes on through rest past its piece", 'step 6',
+     'self.brake_fb[0] != "line" or k > self.brake_fb[3])',
+     'self.brake_fb[0] != "line")'),
+    ('fix round 4: a brake stays in force after a cut', 'step 6',
+     '            self.key, self.braking = None, False',
+     '            self.key = None'),
 ]
 
 
@@ -410,10 +480,11 @@ EQUIVALENT: list = [
      ' the predicate is unchanged. Survived the full run (exit 0); not run since.'),
 ]
 
-def run(path: pathlib.Path, n: int) -> tuple[int, str]:
-    p = subprocess.run([sys.executable, str(path), "--random", str(n)], capture_output=True, text=True)
+def run(path: pathlib.Path, n: int, extra: tuple = ()) -> tuple[int, str]:
+    p = subprocess.run([sys.executable, str(path), "--random", str(n), *extra], capture_output=True, text=True)
     out = (p.stdout + p.stderr).strip().splitlines()
-    return p.returncode, (out[0] if out else "")[:120]
+    first = (out[0] if out else "")[:120]
+    return p.returncode, ("CRASH " + first if "CRASH:" in p.stdout or "Traceback" in p.stderr else first)
 
 
 def main(argv) -> int:
@@ -422,9 +493,11 @@ def main(argv) -> int:
     # comma-separated texts.
     jobs_n = int(argv[argv.index("--jobs") + 1]) if "--jobs" in argv else 8
     only = argv[argv.index("--only") + 1] if "--only" in argv else None
+    # --no-golden (fix round 4): the golden plans' pinned sums are not compared, so a mutant is killed only by a property.
+    extra = ("--no-golden",) if "--no-golden" in argv else ()
     src = SRC.read_text(encoding="utf-8")
     rows, ok = [], True
-    code, first = run(SRC, n)
+    code, first = run(SRC, n, extra)
     rows.append(("(none: the model as committed)", "-", code, "passes" if code == 0 else "FAILS", first))
     ok &= code == 0
     with tempfile.TemporaryDirectory() as tmp:
@@ -435,21 +508,33 @@ def main(argv) -> int:
             if src.count(old) != 1:
                 jobs.append((name, rule, None))
                 continue
+            mutated = src.replace(old, new)
+            try:
+                compile(mutated, name, "exec")
+            except SyntaxError:
+                # A mutant that is not Python is not a rule removed: fix round 4 found one "killed" by its SyntaxError.
+                jobs.append((name, rule, "syntax"))
+                continue
             path = pathlib.Path(tmp) / f"m{i}" / "erg_slew.py"
             path.parent.mkdir()
-            path.write_text(src.replace(old, new), encoding="utf-8")
+            path.write_text(mutated, encoding="utf-8")
             jobs.append((name, rule, path))
         with ThreadPoolExecutor(max_workers=jobs_n) as pool:
-            results = list(pool.map(lambda j: run(j[2], n) if j[2] else None, jobs))
+            results = list(pool.map(lambda j: run(j[2], n, extra) if isinstance(j[2], pathlib.Path) else j[2], jobs))
         for (name, rule, path), res in zip(jobs, results):
+            if res == "syntax":
+                rows.append((name, rule, "-", "INVALID (not Python)", ""))
+                ok = False
+                continue
             if res is None:
                 rows.append((name, rule, "-", "NOT APPLIED (text not found once)", ""))
                 ok = False
                 continue
             code, first = res
-            killed = code != 0
+            crashed = "CRASH" in first
+            killed = code != 0 and not crashed
             ok &= killed
-            rows.append((name, rule, code, "killed" if killed else "SURVIVED", first))
+            rows.append((name, rule, code, "killed" if killed else ("CRASHED" if crashed else "SURVIVED"), first))
     print("| Mutant | Rule | Exit | Result | First line |\n|---|---|---|---|---|")
     for name, rule, why in EQUIVALENT:
         rows.append((name, rule, "-", "equivalent (not run)", why))

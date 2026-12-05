@@ -2427,8 +2427,10 @@ A ramp is followed on the line, with its start and end corners eased too. The ea
 arithmetic (ADR-0002 §7.10.2, round 19: no trajectory library), so it always has an answer. Before a known lower
 level (a short block, the end of a fall) it eases out in time, so it never goes below the lowest level the plan
 reaches meanwhile (P9). Into a longer fall it eases down in time as well: it is never further above a falling line,
-nor for longer, than its own closed-form landing onto that line from where it starts it (P10; ADR-0002 §7.10.6), so a
-rise at full rate into a fall near the descent rate meets the fall instead of lagging above it. If the plan or the cap is not a number (X5), the target comes to rest smoothly (the same
+nor for longer, than the closed-form landing onto that line from where the plan put it, and from where it actually is
+(P10; ADR-0002 §7.10.6), so a rise at full rate into a fall near the descent rate meets the fall instead of lagging
+above it. Only as a fall's end eases into the level after it does the target round that corner above the falling
+line, for its last few ticks (up to 5.7 W at the defaults). If the plan or the cap is not a number (X5), the target comes to rest smoothly (the same
 S-curve, eased out) and holds there, without following the plan, until the input is valid again; then it eases back
 onto the plan line as after any change. While held the target never rises while above the plan line, and stays
 between 0 W and the cap, and the ride shows a fault (§19.4). When the rider or the coach lowers the load, the target comes
