@@ -513,6 +513,7 @@ class Easer:
         self.recalcs = 0
         self.chasing = False
         self.braking = False
+        self.rise_fail_tick = -1   # the tick where the last fallback _rise_ok refused passed above the line
         self.fb = None             # the fallback the state the next step starts from was accepted on (_fallbacks' params)
         self.brake_fb = None       # the fallback the brake in force follows
         self.brake_piece = None    # the piece in force when it began (start tick, slope)
@@ -587,10 +588,23 @@ class Easer:
             return [None]
         if rises(st, t):
             _, last = floor_envelope(segs, k, m, h, lead, t, with_end=True)
-            if any(q is segs[i] for i in range(min(last, len(segs) - 1) + 1)):
+            corner = segs[0].s > 0 and len(segs) > 1 and q is segs[1] and segs[1].joined
+            if corner or any(q is segs[i] for i in range(min(last, len(segs) - 1) + 1)):
                 return [("line", q.r0 - q.s * q.k0 * DT, q.s, q.k0, q.k0 + q.n - 1),
                         ("floor", max(self._floor(st, k, segs, m, lead), 0.0), q.s), None]
         return [("floor", max(self._floor(st, k, segs, m, lead), 0.0), q.s), None]
+
+    @staticmethod
+    def _live(params, segs: list[Seg]):
+        """A fallback as it stands against the line known now (fix round 4): a landing onto a falling line whose piece is
+        no longer in the line (an event changed it: a cap drop clamps it, an offset scales it) is the stop."""
+        if params is None or params[0] != "line":
+            return params
+        _, c, s_b, k0, k1 = params
+        if not segs or k1 < segs[0].k0:
+            return params                    # its piece has ended (the pieces known start later): not changed by an event
+        live = any(q.k0 == k0 and collinear(q.s, s_b) and abs(q.r0 - q.s * q.k0 * DT - c) <= VALUE_TOL for q in segs)
+        return params if live else None
 
     def _fallback_traj(self, st: State, k: int, params):
         """The fallback's trajectory from `st` at tick k: (profile, base), positions base + the profile's."""
@@ -643,6 +657,7 @@ class Easer:
             # (P10's: a lag, not a rise; at a cap's clamp corner the landing passed 0.38 W above the line).
             if ((rising and y > min(line_at(segs, k + i, m) + EPS / 2, m + ROUND_SNAP))
                     or (k + i <= q_end and y > min(line_at(segs, k + i, m) + EPS, m + ROUND_SNAP))):
+                self.rise_fail_tick = k + i
                 return False
             y_prev = y
         return True
@@ -666,13 +681,14 @@ class Easer:
             y_prev = st.y
             first = sum(d for d, _ in prof.segs[:3])
             q_end = params[4]
-            for i in range(1, int(math.ceil(min(prof.duration, max(first, (q_end - k) * DT)) / DT)) + 2):
+            n_up = max(int(math.ceil(min(prof.duration, max(first, (q_end - k) * DT)) / DT)), params[3] + 1 - k)
+            for i in range(1, n_up + 2):
                 p, v, a = prof.at_time(i * DT)
                 nxt = State(base + p, v, a)
                 if nxt.y < y_prev - 1e-9 and nxt.y < floor - EPS / 2:    # a fall of it (a rise to the line is not)
                     return False
                 y_prev = nxt.y
-                if v <= 1e-9 and not rises(nxt, self.t):
+                if v <= 1e-9 and not rises(nxt, self.t) and k + i > params[3]:
                     return self._below_ok(nxt, k + i, segs, m, lead,
                                           ("floor", max(self._floor(nxt, k + i, segs, m, lead), 0.0), params[2]))
             return False                      # still rising past its piece: no bound found, no fallback
@@ -726,13 +742,23 @@ class Easer:
             return True, False, None
         rise_any = line_above = False
         for params in self._fallbacks(st, k, segs, m, lead):
-            if line_above and params is not None and params[0] == "floor":
+            if line_above and (params is None or params[0] == "floor"):
                 # The landing onto the falling line would pass above it: the floor's landing (parallel to the fall, the
                 # lag closing at r↓ − |s|) does not stand in for it; only where it fails below (a fall that ends sooner
                 # than the landing could stop above its level) does it.
                 continue
             if rising and not self._rise_ok(st, k, segs, m, params, strict):
-                line_above = line_above or (params is not None and params[0] == "line")
+                # Above the falling line while its piece is in force (fix round 4): neither the floor's landing nor the
+                # stop stands in for it. A landing still rising where its piece ends (a long approach from far below,
+                # then a jump down) is not that: the stop stands in (a command 500 W under a slow fall crawled up in
+                # pulses for 40 s, D5).
+                # Only where the state itself was accepted on that landing, so the brake follows it: otherwise the brake
+                # is the stop anyway, and refusing the step only stops sooner (after a jump down onto a fall the fall
+                # was not seen before; P10's tier b: 73 W above at (23, x4, 3.75) with the stop barred).
+                line_above = line_above or (params is not None and params[0] == "line"
+                                            and self.rise_fail_tick <= params[4]
+                                            and self.fb is not None and self.fb[0] == "line"
+                                            and self.fb[3] == params[3])
                 continue
             rise_any = True
             if self._below_ok(st, k, segs, m, lead, params):
@@ -896,6 +922,12 @@ class Easer:
         lead = fs != s_cur or c != r_k - s_cur * k * DT
         tracked = track(segs[1]) if lead else track(cur)   # the piece whose line is the frame
         self.piece_now = (cur.k0, cur.s)
+        if self.braking and lead and self.lead_id is None:
+            # A lead (step 3) becomes due while the brake is in force (fix round 3, restored in fix round 4): the lead is
+            # the plan into the fall the brake stands in for, so planning resumes, its first step probed as any other
+            # (f712g: the brake rode on along a 2-tick fall's landing past the lead into a fall that eases, 9.38 W above
+            # it at (30, x2, 2.75), against 5.92 W at 9fc7d70e).
+            self.braking = False
         if self.braking and self.brake_piece is not None and self.brake_piece != self.piece_now:
             # The next piece is in force (fix round 3): the brake was for the line before it, planning resumes (the
             # brake rode above a fall it had braked for before it began).
@@ -906,8 +938,15 @@ class Easer:
             # raised cap; a skip rebuilds the line) was not, so the state's fallback is the stop again (a skip up to
             # 80 W left a landing onto the old fall in force, which dived to 0 W, X4).
             self.fb = None
+        if self.braking and self._live(self.brake_fb, segs) is None and self.brake_fb is not None:
+            # A brake onto a falling line no longer in the plan (fix round 4: a cap drop clamped it; the brake stalled at
+            # rest 10 W under the cap's level for 8 s, P4) is the stop from here.
+            self.brake_fb = None
+        self.fb = self._live(self.fb, segs)
         fb_id = lambda q: None if q is None else ((q[0], q[2]) if q[0] == "floor" else (q[0], q[1], q[2]))
-        if self.braking and self.fb is not None and fb_id(self.fb) != fb_id(self.brake_fb):
+        if (self.braking and self.fb is not None and fb_id(self.fb) != fb_id(self.brake_fb)
+                and not (self.brake_fb is not None and self.brake_fb[0] == "line" and self.fb[0] != "line"
+                         and k <= self.brake_fb[3])):
             # The brake's sample has a safe fallback of another kind or line (fix round 3: a planned jump onto a steeper
             # fall; the brake went on along the floor's landing at the slope before it, 0.8 W past P10's bound): the
             # brake follows that one from here.
@@ -975,8 +1014,11 @@ class Easer:
         fb_st = self.fb
         rise_bad = floor_bad = False
         fb_nst = None
+        # A step that rises, or ends higher (X2's own test: from a state still rising, a plan whose curvature unwinds
+        # ends a tick higher while its slope turns negative; fix round 4, the f712g falsifier: probed as falling, then
+        # cut by X2 with no event, 80 W/s³ against j_max 20), is taken only if safe braking accepts it.
         if not brake:
-            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))
+            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)
         if rise_bad or floor_bad:
             # The brake: the fallback from st, the profile the probe accepted st on (its own tick's probe), under
             # the same limits: the stop, or a landing along the fall (fix round 3).
@@ -1003,8 +1045,18 @@ class Easer:
                 # None is: the landing onto the line as it is now, judged on its rising steps only (it may lag above the
                 # fall, as the brake would and further: 8 W above a fall that steepened at (50, x3, 2)).
                 rb, fl, fresh = self._safe(nst, k, segs, m, rises(nst, t), strict=False)
-            fb_nst = fresh if not (rb or fl) else self.brake_fb
-        if self.braking and (abs(nst.v) <= 1e-9 or (self.brake_fb is not None and nst.v <= 1e-9 and not rises(nst, t))):
+            held = self.brake_fb
+            if held is not None and held[0] == "line" and k > held[3] and not rises(nst, t):
+                # Past the tick its piece comes into force, a landing onto the falling line was probed only as far as it
+                # rises; from there the probe assumed the floor's landing (_below_ok), so that is what follows on (fix
+                # round 4: the landing onto a 4-tick fall's line, followed on past it, dived to 0 W, X4).
+                held = ("floor", max(self._floor(nst, k, segs, m, lead), 0.0), held[2])
+            fb_nst = fresh if not (rb or fl) else held
+        # A brake onto a falling line goes on through rest until that line's piece is in force (fix round 4: ended at
+        # rest, the command lagged 6 W above a fall at (5, x4, 4)); from there, as any brake (followed on through rest
+        # past its piece, it dived along the line extended at -108 W/s to 0 W, X4).
+        if (self.braking and (self.brake_fb is None or self.brake_fb[0] != "line" or k > self.brake_fb[3])
+                and (abs(nst.v) <= 1e-9 or (self.brake_fb is not None and nst.v <= 1e-9 and not rises(nst, t)))):
             # The brake ends at rest, or, a landing along the fall, once it no longer rises (fix round 3): planning
             # resumes.
             self.braking = False
@@ -1023,7 +1075,10 @@ class Easer:
         if nst.y > m:
             nst, exc = _cut(nst, State(m, 0.0, 0.0), "X3", exc)
         if exc and exc != "X5":
-            self.key = None
+            # A cut replaces the state: the brake's trajectory no longer describes it, so planning resumes from it (fix
+            # round 4: a brake left in force for a tick after X2 started the lead into a fall a tick late, 1.88 W above
+            # it against P10's 0.24 W).
+            self.key, self.braking = None, False
         self.fb = None if exc else fb_nst
         if math.isfinite(nst.y):
             self.y_ok = nst.y
@@ -1406,111 +1461,285 @@ def check_below(tr: Trace, t: Tuning, rep: Report, name: str) -> None:
             return
 
 
-def fall_reference(tr: Trace, t: Tuning, j: int, n0: float, s2: float, vmax: float, vmin: float):
-    """P10's reference: the closed-form landing (round 19's `landing`) onto the line n0 + s2·k·Δt, in its frame, from the
-    trace's state at tick j, its slopes within [vmin, vmax]. Returns (state(k): the reference's position relative to the
-    line, its slope relative to it and its curvature at tick k ≥ j; its end, a fractional tick), or None where the frame
-    allows no motion."""
-    y, v, a = tr.y[j], tr.v[j], tr.a[j]
+# P10's reference (fix round 4, the f712g falsifier, blocker 3): its own closed forms, written apart from the easer's
+# (slope_change, profile_at, landing, root), from the limits as ADR-0002 §7.10.2 states them (not Tuning's properties),
+# so a change to the easer's primitives cannot move the reference with it.
+
+def ref_limits(t: Tuning) -> tuple[float, float]:
+    """(a, j): the curvature and jerk limits, a = 2·rise/τ, j = 4·rise/τ² (§7.10.2)."""
+    return 2 * t.rise / t.ease, 4 * t.rise / t.ease ** 2
+
+
+def ref_change(v: float, a: float, target: float, t: Tuning) -> list[tuple[float, float]]:
+    """The time-optimal change of slope from (v, a) to (target, 0) under the limits: (duration, jerk) segments. The
+    curvature first moves towards the side the target lies on from the slope reached by unwinding it now, peaks (at
+    most at the limit, then holds) and unwinds."""
+    a_lim, j_lim = ref_limits(t)
+    unwound = v + a * abs(a) / (2 * j_lim)
+    if abs(target - unwound) <= 1e-12 and abs(a) <= 1e-12:
+        return []
+    sg = 1.0 if target > unwound else -1.0
+    dv, a0 = sg * (target - v), sg * a              # the change and the curvature, mirrored to a rise
+    peak, hold = math.sqrt(max(j_lim * dv + a0 * a0 / 2, 0.0)), 0.0
+    if peak > a_lim:
+        peak, hold = a_lim, max(0.0, (dv - (2 * a_lim * a_lim - a0 * a0) / (2 * j_lim)) / a_lim)
+    return [(max(0.0, (peak - a0) / j_lim), sg * j_lim), (hold, 0.0), (peak / j_lim, -sg * j_lim)]
+
+
+def ref_at(x: float, v: float, a: float, segs: list[tuple[float, float]], tt: float) -> tuple[float, float, float]:
+    """(position, slope, curvature) tt seconds into a profile, then at constant slope."""
+    for dur, jerk in segs:
+        if jerk == 0.0 and abs(a) < 1e-9:
+            a = 0.0                                  # a hold after a change: its curvature's float residue is none
+        h = min(dur, tt)
+        x, v, a = x + h * (v + h * (a / 2 + jerk * h / 6)), v + h * (a + jerk * h / 2), a + jerk * h
+        tt -= h
+        if tt <= 0:
+            return x, v, a
+    return x + v * tt, v, 0.0
+
+
+def ref_duration(segs) -> float:
+    return sum(d for d, _ in segs)
+
+
+def ref_landing(u: float, a: float, d: float, up: float, dn: float, t: Tuning) -> list[tuple[float, float]]:
+    """The landing of §7.10.2 (a change of slope to a peak p, a cruise at p, the stop), from slope u and curvature a,
+    a displacement d, at rest at its end, slopes within [-dn, up]: the peak by bisection on the displacement."""
+    _, j_lim = ref_limits(t)
+    stop = ref_change(u, a, 0.0, t)
+    x_stop = ref_at(0.0, u, a, stop, ref_duration(stop))[0]
+    if abs(d - x_stop) <= 1e-12 * max(1.0, abs(d)):
+        return stop
+    sg = 1.0 if d > x_stop else -1.0
+    rate = up if sg > 0 else dn
+    if not rate > 0:
+        return stop
+
+    def shape(p, cruise=0.0):
+        return ref_change(u, a, sg * p, t) + [(cruise, 0.0)] + ref_change(sg * p, 0.0, 0.0, t)
+
+    def short(p):                                   # > 0: the profile at peak p goes past d
+        s = shape(p)
+        return sg * (ref_at(0.0, u, a, s, ref_duration(s))[0] - d)
+
+    at_rate = short(rate)
+    if at_rate <= 0:
+        return shape(rate, -at_rate / rate)
+    lo, hi = 0.0, rate
+    p_unwound = sg * (u + a * abs(a) / (2 * j_lim))
+    if 0.0 < p_unwound < rate:
+        if short(p_unwound) < 0:
+            lo = p_unwound
+        else:
+            hi = p_unwound
+    for _ in range(200):
+        mid = (lo + hi) / 2
+        if mid <= lo or mid >= hi:
+            break
+        if short(mid) < 0:
+            lo = mid
+        else:
+            hi = mid
+    return shape(hi)
+
+
+class RefPath:
+    """A reference path: a profile from (x0, v0, a0) at tick j0 in a frame n0 + s·k·Δt (absolute where s = n0 = 0),
+    sampled at ticks in absolute terms, then `then` (another RefPath) after its own start tick, if set."""
+
+    def __init__(self, j0: int, x0: float, v0: float, a0: float, segs, n0: float = 0.0, s: float = 0.0):
+        self.j0, self.x0, self.v0, self.a0, self.segs, self.n0, self.s = j0, x0, v0, a0, segs, n0, s
+        self.end = j0 + ref_duration(segs) / DT
+        self.then = None
+
+    def at(self, k: int) -> tuple[float, float, float]:
+        if self.then is not None and k > self.then.j0:
+            return self.then.at(k)
+        p, w, c = ref_at(self.x0, self.v0, self.a0, self.segs, (k - self.j0) * DT)
+        return self.n0 + self.s * k * DT + p, w + self.s, c
+
+    def landed(self) -> float:
+        return self.then.landed() if self.then is not None else self.end
+
+
+def ref_land_on(j: int, y: float, v: float, a: float, n0: float, s2: float, vmax: float, vmin: float,
+                t: Tuning) -> RefPath | None:
+    """The landing onto the line n0 + s2·k·Δt from (y, v, a) at tick j, in the line's frame, slopes within [vmin, vmax],
+    or None where the frame allows no motion."""
     up, dn = vmax - s2, s2 - vmin
     if up <= 0 or dn <= 0:
         return None
     rel, u = y - (n0 + s2 * j * DT), v - s2
-    prof = Profile(rel, u, a, landing(u, a, -rel, up, dn, t))
-
-    def state(k):
-        tt = (k - j) * DT
-        if tt >= prof.duration:
-            p, w, _ = prof.at_time(prof.duration)
-            return p + w * (tt - prof.duration), w, 0.0
-        return prof.at_time(tt)
-    return state, j + prof.duration / DT
+    return RefPath(j, rel, u, a, ref_landing(u, a, -rel, up, dn, t), n0, s2)
 
 
-def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0) -> None:
-    """P10, no lag above a falling line (round 19, fix round 3; the f712e and f712f falsifiers; P7's counterpart for a
-    line that falls): every piece that falls strictly within the rates (−r↓ < s2 < 0), entered at a joined vertex or by
-    a jump, from any state, is judged against a reference derived from the design: round 19's closed-form landing onto
-    that piece's line (extended back), in its frame, from the state the design plans the piece from.
-    - Where step 3 leads into the vertex (the slope falls and the command is on the line in force, or above it with
-      that line not rising; or a fall that eases), from the state its lead starts from: the first state, once the
-      vertex is the next one, within half its own slope change to s2 plus a tick of it, under the lead's caps
-      ([−r↓, min(r↑, s1)], or [max(−r↓, s1), r↑] where the fall eases).
-    - Otherwise under the rates, from the state the piece is first planned from: the state before a jump (a jump is in
-      force from its first tick), the state at the vertex after a joined one (the step to it belongs to the previous
-      piece: the line's backward-slope convention on the tick grid).
-    Bounds: the command is never higher above the line than the reference (its highest point at or after the vertex,
-    relative to the line, at least 0) plus ε, and is at or below the line (within ε) from the tick after the reference
-    has landed. Judged from the vertex until the first of: the fall's end could start easing out (half a stop to rest
-    from s2 plus a tick before the piece ends); the tick before the reference's own stop would end under the level the
-    piece ends at (the design never falls under it, safe braking below); the tick before the reference's state would
-    start the lead into the next vertex where the fall eases or ends. Not judged where an event, an engagement, X5 or
-    an unforeseeable effect falls in that window, or the trace ends first. scale_h and scale_t (1 in the suite) scale the
-    height above ε and the time bound: P10's own self-test shows that half of either fails (fall_lag)."""
+def p10_entries(tr: Trace, t: Tuning, k0: int):
+    """P10's references for the falling piece that starts at tick k0 (see check_fall_lag), as (tier, kind, start tick,
+    path, lead): tier "a" from the plan's own state (independent of the command), tier "b" from the command's."""
+    p0, s2, last, jumped = tr.piece[k0]
+    q0, s1, _, j1 = tr.piece[k0 - 1]
+    n0 = tr.r[k0] - s2 * k0 * DT
+    rates = (t.r_up, -t.r_dn)
+    tracked = lambda s: -t.r_dn < s < t.r_up
+    settled = lambda j, s: (0 <= j and abs(tr.y[j] - tr.r[j]) <= EPS and abs(tr.v[j] - s) <= 1e-6
+                            and abs(tr.a[j]) <= 1e-5)
+    out = []
+    caps = (min(t.r_up, s1), -t.r_dn) if s2 < s1 else (t.r_up, max(-t.r_dn, s1))
+
+    def lead_start(v_of, a_of):
+        """Step 3's lead into the vertex: the first tick k on the piece before it from which half the change of slope
+        to s2 from the state at k − 1, plus a tick, reaches the vertex (None if none: the lead is due at its start)."""
+        for k in range(q0 + 1, k0):
+            if (k0 - (k - 1)) * DT <= ref_duration(ref_change(v_of(k - 1), a_of(k - 1), s2, t)) / 2 + DT + 1e-9:
+                return k
+        return None
+
+    # Tier a: the plan's own state, where the command was required to be settled on the line.
+    if jumped:
+        sp = tr.piece[k0 - 1][1]
+        if settled(k0 - 1, sp):
+            out.append(("a", "a jump", k0 - 1, ref_land_on(k0 - 1, tr.r[k0 - 1], sp, 0.0, n0, s2, *rates, t), False))
+    elif tracked(s1) and s1 != s2:
+        ks = lead_start(lambda k: s1, lambda k: 0.0)
+        if ks is not None and settled(ks - 1, s1):
+            out.append(("a", "a lead", ks - 1, ref_land_on(ks - 1, tr.r[ks - 1], s1, 0.0, n0, s2, *caps, t), True))
+    elif q0 >= 1 and not j1 and tr.piece[q0 - 1][0] < q0 and tracked(tr.piece[q0 - 1][1]):
+        # A piece at or beyond a rate before the fall: chased (step 4) from the tick it starts, the command settled on
+        # the piece before it there.
+        s0 = tr.piece[q0 - 1][1]
+        if settled(q0, s0):
+            target = t.r_up if s1 > 0 else -t.r_dn
+            chase = RefPath(q0, tr.r[q0], s0, 0.0, ref_change(s0, 0.0, target, t))
+            if s1 < 0:
+                # A fall beyond r↓ that eases into this one: the lead from the chase (step 3, the caps the rates).
+                ks = lead_start(lambda k: chase.at(k)[1], lambda k: chase.at(k)[2])
+                ks = q0 + 1 if ks is None else ks
+                y, v, a = chase.at(ks - 1)
+                land = ref_land_on(ks - 1, y, v, a, n0, s2, *rates, t)
+                if land is not None:
+                    chase.then = land
+                    out.append(("a", "a lead from a chase", ks - 1, chase, True))
+            else:
+                # A rise at or beyond r↑ that reverses into this fall: the landing onto the falling line, never faster
+                # upwards than the chase moves, taken at the latest tick from which it stays at or below the plan line
+                # (from the first tick where none does, the one before it, or the chase's start).
+                best = None
+                for j in range(q0, last + 1):
+                    y, v, a = chase.at(j)
+                    _, j_lim = ref_limits(t)
+                    cap = min(max(v, v + a * abs(a) / (2 * j_lim), 0.0), t.r_up)
+                    land = ref_land_on(j, y, v, a, n0, s2, cap, -t.r_dn, t)
+                    if land is None:
+                        break
+                    n_end = min(last, int(math.ceil(land.end)) + 1)
+                    if any(land.at(k)[0] > tr.r[k] + 1e-9 for k in range(j + 1, n_end + 1)):
+                        break
+                    best = (j, land)
+                if best is None:
+                    y, v, a = chase.at(q0)
+                    best = (q0, ref_land_on(q0, y, v, a, n0, s2, min(max(v, 0.0), t.r_up), -t.r_dn, t))
+                if best[1] is not None:
+                    chase.then = best[1]
+                    out.append(("a", "a reversal from a chase", q0, chase, False))
+    # Tier b: from the command's own state, the state the design plans the piece from (as fix round 3's P10).
+    lead_ok, ks = False, k0
+    if not jumped and s2 != s1 and (s2 < s1 or s1 < 0):
+        k_l = lead_start(lambda k: tr.v[k], lambda k: tr.a[k])
+        if k_l is not None:
+            ks = k_l
+            off = tr.y[ks - 1] - tr.r[ks - 1]
+            lead_ok = (abs(off) <= EPS or (off > 0 and s1 <= 0)) if s2 < s1 else True
+    if lead_ok:
+        out.append(("b", "a lead", ks - 1,
+                    ref_land_on(ks - 1, tr.y[ks - 1], tr.v[ks - 1], tr.a[ks - 1], n0, s2, *caps, t), True))
+    else:
+        j = k0 - 1 if jumped else k0
+        out.append(("b", "a jump" if jumped else "an entry off the line", j,
+                    ref_land_on(j, tr.y[j], tr.v[j], tr.a[j], n0, s2, *rates, t), False))
+    return [e for e in out if e[3] is not None]
+
+
+def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float = 1.0, scale_t: float = 1.0,
+                   tiers: str = "ab", record: list | None = None) -> None:
+    """P10, no lag above a falling line (round 19, fix rounds 2-4; the f712e, f712f and f712g falsifiers; P7's
+    counterpart for a line that falls): every piece that falls strictly within the rates (−r↓ < s2 < 0), entered at a
+    joined vertex or by a jump, is judged against references derived from the design: round 19's closed-form landing
+    onto that piece's line (extended back), in its frame, computed by P10's own closed forms (ref_*), from:
+    - tier a, the plan's own state (fix round 4: independent of the command), where the command was required to be
+      settled on the line (within ε, moving with it, no curvature):
+      - a lead (step 3) into the vertex from the piece before it, within the rates: from the line's state at the tick
+        before the lead starts (the first tick from which half the change of slope from the line's own, plus a tick,
+        reaches the vertex), under the lead's caps ([−r↓, min(r↑, s1)], or [max(−r↓, s1), r↑] where the fall eases);
+      - a piece at or beyond a rate before it, chased from the line's state at its start (the piece before it within
+        the rates): a fall beyond r↓ easing into this one, the lead from the chase under the rates; a rise at or beyond
+        r↑ reversing into it, the landing onto the falling line never faster upwards than the chase, taken at the latest
+        tick from which it stays at or below the plan line;
+      - a jump: from the line's state before it, under the rates;
+    - tier b, the command's own state (fix round 3), on every such piece: the state its lead starts from (step 3's
+      timing from the command's state, the command on the line or above a line that does not rise, or a fall that
+      eases), else the state before a jump or at a joined vertex (the line's backward-slope convention).
+    Bounds, for each reference: the command is never higher above the line than the reference's highest point at or
+    after the vertex (at least 0) plus ε, and at or below the line (within ε) from the tick after the reference has
+    landed. Judged from the vertex until the first of: the fall's end could start easing out (half a stop to rest from
+    s2 plus a tick before the piece ends); the tick before the reference's own stop would end under the level the piece
+    ends at (safe braking below never falls under it); the tick before the reference would start the lead into the
+    next vertex where the fall eases or ends. Not judged where an event, an engagement, X5 or an unforeseeable effect
+    falls in that window, or the trace ends first. scale_h and scale_t (1 in the suite) scale the height above ε and
+    the time bound (P10's self-test: half of either fails, fall_lag); `tiers` picks the tiers, `record` collects
+    (tier, k0, height, k_end, kind) for the self-test."""
     n = len(tr.y)
+    a_lim, j_lim = ref_limits(t)
     for k0 in range(2, n):
         p0, s2, last, jumped = tr.piece[k0]
         if p0 != k0 or not (-t.r_dn < s2 < 0) or last + 1 >= n:
             continue
-        q0, s1, _, _ = tr.piece[k0 - 1]
-        kz = last - (int(math.ceil((abs(s2) / t.a_max + t.a_max / t.j_max) / 2 / DT)) + 1)
-        if kz < k0:
+        s1 = tr.piece[k0 - 1][1]
+        kz0 = last - (int(math.ceil((abs(s2) / a_lim + a_lim / j_lim) / 2 / DT)) + 1)
+        if kz0 < k0:
             continue
-        n0 = tr.r[k0] - s2 * k0 * DT
-        ref, lead_ok, ks = None, False, k0
-        if not jumped and s2 != s1 and (s2 < s1 or s1 < 0):
-            for k in range(q0 + 1, k0):
-                s_dur = sum(d for d, _ in slope_change(tr.v[k - 1], tr.a[k - 1], s2, t))
-                if (k0 - (k - 1)) * DT <= s_dur / 2 + DT + 1e-9:
-                    ks = k
-                    break
-            if ks < k0:
-                off = tr.y[ks - 1] - tr.r[ks - 1]
-                if s2 < s1:
-                    lead_ok, caps = abs(off) <= EPS or (off > 0 and s1 <= 0), (min(t.r_up, s1), -t.r_dn)
-                else:
-                    lead_ok, caps = True, (t.r_up, max(-t.r_dn, s1))
-            if lead_ok:
-                ref = fall_reference(tr, t, ks - 1, n0, s2, *caps)
-        if not lead_ok:
-            ks = k0
-            ref = fall_reference(tr, t, k0 - 1 if jumped else k0, n0, s2, t.r_up, -t.r_dn)
-        if ref is None:
-            continue
-        w = slice(ks, kz + 1)
-        if any(tr.events[w]) or any(tr.reset[w]) or any(tr.held[w]) or any(tr.unforeseen[w]):
-            continue
-        x, end = ref
-        for k in range(k0, kz + 1):
-            p, wr, a = x(k)
-            y_ref, v_ref = n0 + s2 * k * DT + p, wr + s2
-            if profile_extrema(y_ref, v_ref, a, slope_change(v_ref, a, 0.0, t))[0] < tr.r[last] - EPS / 2:
-                kz = k - 1
-                break
-        nx0, nxs, _, nxj = tr.piece[last + 1]
-        if nx0 == last + 1 and not nxj and s2 < nxs <= 0:
-            for k in range(k0 + 1, kz + 1):
-                _, wr, a = x(k - 1)
-                if (last + 1 - (k - 1)) * DT <= sum(d for d, _ in slope_change(wr + s2, a, nxs, t)) / 2 + DT + 1e-9:
+        for tier, kind, ks, path, _ in p10_entries(tr, t, k0):
+            if tier not in tiers:
+                continue
+            w = slice(min(ks + 1, k0), kz0 + 1)
+            if any(tr.events[w]) or any(tr.reset[w]) or any(tr.held[w]) or any(tr.unforeseen[w]):
+                continue
+            kz = kz0
+            for k in range(k0, kz + 1):
+                y_ref, v_ref, a_ref = path.at(k)
+                stop = ref_change(v_ref, a_ref, 0.0, t)
+                lowest = min(ref_at(y_ref, v_ref, a_ref, stop, tt)[0]
+                             for tt in [i * ref_duration(stop) / 16 for i in range(17)])
+                if lowest < tr.r[last] - EPS / 2:
                     kz = k - 1
                     break
-        if kz < k0:
-            continue
-        rep.fall_lag += 1
-        height = scale_h * max(0.0, max(x(k)[0] for k in range(k0, kz + 1)))
-        k_end = k0 + int(math.ceil(scale_t * (math.ceil(end) + 1 - k0)))
-        over = max(tr.y[k] - tr.r[k] for k in range(k0, kz + 1))
-        kind = "a jump" if jumped else ("a lead" if lead_ok else "an entry off the line")
-        if over > height + EPS + TOL:
-            rep.fail(f"{name} k={k0}: P10 {over:.2f} W above the falling line ({s1:.2f} -> {s2:.2f} W/s, {kind}), "
-                     f"the reference {height:.2f} W")
-            return
-        bad = [k for k in range(max(k0, k_end), kz + 1) if tr.y[k] - tr.r[k] > EPS + TOL]
-        if bad:
-            rep.fail(f"{name} k={k0}: P10 still {tr.y[bad[0]] - tr.r[bad[0]]:.2f} W above the falling line "
-                     f"{(bad[0] - k0) * DT:.2f} s on ({s1:.2f} -> {s2:.2f} W/s, {kind}), the reference landed by "
-                     f"{(k_end - k0) * DT:.2f} s")
-            return
+            nx0, nxs, _, nxj = tr.piece[last + 1]
+            if nx0 == last + 1 and not nxj and s2 < nxs <= 0:
+                for k in range(k0 + 1, kz + 1):
+                    _, v_ref, a_ref = path.at(k - 1)
+                    if (last + 1 - (k - 1)) * DT <= ref_duration(ref_change(v_ref, a_ref, nxs, t)) / 2 + DT + 1e-9:
+                        kz = k - 1
+                        break
+            if kz < k0:
+                continue
+            rep.fall_lag += 1
+            end = path.landed()
+            line = lambda k: tr.r[k0] + s2 * (k - k0) * DT
+            height = scale_h * max(0.0, max(path.at(k)[0] - line(k) for k in range(k0, kz + 1)))
+            k_end = k0 + int(math.ceil(scale_t * (math.ceil(end) + 1 - k0)))
+            if record is not None:
+                record.append((tier, k0, height, k_end, kind))
+            over = max(tr.y[k] - tr.r[k] for k in range(k0, kz + 1))
+            if over > height + EPS + TOL:
+                rep.fail(f"{name} k={k0}: P10{tier} {over:.2f} W above the falling line ({s1:.2f} -> {s2:.2f} W/s, "
+                         f"{kind}), the reference {height:.2f} W")
+                return
+            bad = [k for k in range(max(k0, k_end), kz + 1) if tr.y[k] - tr.r[k] > EPS + TOL]
+            if bad:
+                rep.fail(f"{name} k={k0}: P10{tier} still {tr.y[bad[0]] - tr.r[bad[0]]:.2f} W above the falling line "
+                         f"{(bad[0] - k0) * DT:.2f} s on ({s1:.2f} -> {s2:.2f} W/s, {kind}), the reference landed by "
+                         f"{(k_end - k0) * DT:.2f} s")
+                return
 
 
 def check_cap_floor(tr: Trace, t: Tuning, rep: Report, name: str) -> None:
@@ -2145,11 +2374,19 @@ GOLDEN = {
     "fix round 3: a 3-s rise at 0.3·r↑ into a fall at 0.3·r↓ (30, x2, 2.75) (4.6 W above: the stop's peak unled)": (159156.56747, 18, 18),
     'fix round 3: a lead started from a line beyond the rates, continued (8, x4, 3), v7 seed 7 plan 64': (120431.15853, 446, 466),
     "fix round 3: a falling state's floor raised after the line jumped up (40, x4, 1), v7 seed 8 plan 179": (80453.861568, 48, 88),
-    'fix round 3: a fallback dropped at an offset (15, x4, 4), seed 1001 plan 2521': (76854.47111, 123, 143),
+    'fix round 3: a fallback dropped at an offset (15, x4, 4), seed 1001 plan 2521': (77364.928031, 110, 130),
     "fix round 3: a skip's new piece is no planned jump (20, x4, 1.5), seed 1005 plan 4020": (58075.526064, 92, 123),
+    'f712g 1: a chase into short falls, a lead due while the brake runs (30, x2, 2.75) (9.38 W above at bf00b2ad)': (1173.490556, 29, 29),
+    'f712g 2: a step up still landing when a step down comes, the defaults (X2 with no event at bf00b2ad)': (18138.76435, 22, 22),
+    'fix round 4: a 10-s rise at r↑ into a fall at 0.7·r↓ (50, x4, 4) (125.68 W above at bf00b2ad, P10 tier a)': (120044.651065, 81, 81),
+    'fix round 4: a 10-s rise at r↑ into a fall at 0.95·r↓ (5, x4, 4) (39.09 W above at bf00b2ad, P10 tier a)': (176349.743512, 91, 91),
+    "fix round 4: a fall beyond r↓ easing into one at 0.3·r↓, the defaults (P10 tier a's lead from a chase)": (215522.879795, 39, 39),
+    'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7283.762507, 63, 128),
+    'fix round 4: the stop stands in after a jump onto a fall not seen before (23, x4, 3.75), all-tunings seed 166 plan 2214': (41817.423871, 163, 196),
+    "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (3296.744042, 34, 34),
     'planned fall #29, offset not a number 29..68': (86713.147774, 103, 123),
     'planned fall #202, offset not a number 35..74': (45390.863494, 52, 72),
-    'planned fall #358, offset not a number 65..67': (68056.004117, 74, 94),
+    'planned fall #358, offset not a number 65..67': (67638.284897, 74, 94),
     'random 56000+87 (the lead from a moving state)': (164192.293885, 120, 160),
 }
 
@@ -2461,7 +2698,7 @@ def split_equivalence(rep: Report, report: bool, n: int = 300):
         print(f"Split ramps: {n} plans equal to the single block (largest difference {worst:.3g} W)")
 
 
-def golden(rep: Report, report: bool, emit: bool = False):
+def golden(rep: Report, report: bool, emit: bool = False, pins: bool = True):
     """Golden traces: Σ y over each plan (to 1e-6 W), its off-line ticks and its settle ticks. They pin behaviour
     the properties allow to vary, such as the lead's timing and cap, the chase, the will-rise
     test, the landing's profile from a moving state and the meet. #620's golden vectors carry the same plans tick by
@@ -2480,10 +2717,10 @@ def golden(rep: Report, report: bool, emit: bool = False):
         print("}")
         return
     for k, v in got.items():
-        if k not in GOLDEN or abs(GOLDEN[k][0] - v[0]) > 1e-4 or GOLDEN[k][1:] != v[1:]:
+        if pins and (k not in GOLDEN or abs(GOLDEN[k][0] - v[0]) > 1e-4 or GOLDEN[k][1:] != v[1:]):
             rep.fail(f"golden: {k}: model {v}, pinned {GOLDEN.get(k)}")
     if report:
-        print(f"Golden traces: {len(got)} plans match")
+        print(f"Golden traces: {len(got)} plans " + ("match" if pins else "checked, their sums not compared (--no-golden)"))
 
 
 def boundary(rep: Report, report: bool, stride: int = 35):
@@ -3049,6 +3286,8 @@ def held(rep: Report, report: bool, n: int = 3000):
         check(tr, t, rep, f"held {a:.1f}->{b:.1f} {t}", a)
         if up:
             lt = land_time(tr)
+            if lt is None:      # never on the line by the plan's end (fix round 4: a crash, now a failure)
+                lt = math.inf
             worst_up = max(worst_up, lt - bound)
             if lt > bound + 0.75:
                 rep.fail(f"P4 held {a:.1f}->{b:.1f} {t}: {lt} s > {bound:.2f} + 0.75")
@@ -3308,6 +3547,47 @@ FIX = {
             (120, 177.00585100367658, 0.0), (1, 310.06503075759866, 305.7777026851627), (120, 591.75, 591.75),
             (40, 651.75, 651.75), (20, 681.75, 681.75)]],
         [Event(58, "skip", 0.0), Event(303, "skip", 0.0)], None, dict(m0=330.38969849293704)),
+    # Fix round 4 (the f712g falsifier at bf00b2ad, and P10's tier a).
+    "f712g 1: a chase into short falls, a lead due while the brake runs (30, x2, 2.75) (9.38 W above at bf00b2ad)": (
+        Tuning(30, 2.0, 2.75), [Block(160, 5.0, 5.0), Block(1, 5.0, 0.0), Block(9, 0.0, 67.5), Block(2, 67.5, 40.5),
+                                Block(2, 40.5, 25.5), Block(2, 25.5, 10.5), Block(40, 10.5, 0.0), Block(80, 0.0, 0.0)],
+        [], None, {}),
+    "f712g 2: a step up still landing when a step down comes, the defaults (X2 with no event at bf00b2ad)": (
+        Tuning(20, 2.0, 2.0), [Block(80, 100.0, 100.0), Block(1, 100.0, 120.0), Block(2, 120.0, 120.0),
+                               Block(1, 120.0, 127.5), Block(8, 127.5, 127.5), Block(1, 127.5, 120.0),
+                               Block(2, 120.0, 120.0), Block(2, 120.0, 102.0), Block(80, 102.0, 102.0)], [], None, {}),
+    "fix round 4: a 10-s rise at r↑ into a fall at 0.7·r↓ (50, x4, 4) (125.68 W above at bf00b2ad, P10 tier a)": (
+        Tuning(50, 4.0, 4.0), [Block(160, 500.0, 500.0), Block(40, 500.0, 1000.0), Block(40, 1000.0, -400.0),
+                               Block(160, -400.0, -400.0)], [], None, {}),
+    "fix round 4: a 10-s rise at r↑ into a fall at 0.95·r↓ (5, x4, 4) (39.09 W above at bf00b2ad, P10 tier a)": (
+        Tuning(5, 4.0, 4.0), [Block(160, 500.0, 500.0), Block(40, 500.0, 550.0), Block(40, 550.0, 360.0),
+                              Block(160, 360.0, 360.0)], [], None, {}),
+    "fix round 4: a fall beyond r↓ easing into one at 0.3·r↓, the defaults (P10 tier a's lead from a chase)": (
+        Tuning(20, 2.0, 2.0), [Block(160, 800.0, 800.0), Block(16, 800.0, 560.0), Block(80, 560.0, 320.0),
+                               Block(120, 320.0, 320.0)], [], None, {}),
+    # Fix round 4's mutation run with the golden sums off: plans on which a property fails without a rule.
+    "fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423": (
+        Tuning(30, 4.0, 2.0), [Block(*b) for b in [
+            (2, 486.90563416347084, 447.70794681147225), (20, 37.98539150410838, 7.4302301743404655),
+            (8, 37.430230174340466, 37.430230174340466), (25, 37.430230174340466, 33.53124786451369),
+            (152, 33.53124786451369, 9.825435420763958), (63, 9.825435420763958, 7.105427357601002e-15),
+            (3, 599.2182241644892, 518.0341323140266), (3, 518.0341323140266, 436.85004046356363),
+            (8, 1432.983788849087, 1432.983788849087), (2, 1432.983788849087, 0.0), (20, 0.0, 0.0),
+            (2, 436.85004046356363, 382.7273125632558)]],
+        [Event(177, "cap", 660.5835652527048), Event(211, "engage", 147.22536219511127)], 23.302327085781204,
+        dict(m0=707.893106770744)),
+    "fix round 4: the stop stands in after a jump onto a fall not seen before (23, x4, 3.75), all-tunings seed 166 plan 2214": (
+        Tuning(23, 4.0, 3.75), [Block(*b) for b in [
+            (1, 392.0, 397.6863221483188), (2, 397.6863221483188, 409.0589664449575),
+            (1, 409.0589664449575, 414.7452885932753), (1, 467.24455205582785, 461.7010603487878),
+            (1, 461.7010603487878, 456.1575686417496), (2, 456.1575686417496, 445.07058522767113),
+            (40, 419.02353372518303, 0.0), (8, 258.75, 258.75), (8, 501.7448552596953, 502.68487663314147),
+            (67, 236.31995943281674, 170.3473040911558), (146, 170.3473040911558, 26.585995436191798),
+            (27, 26.585995436191798, 0.0), (40, 172.5, 172.5)]],
+        [Event(269, "engage", 74.76029379295043)], None, dict(m0=438.618618370156)),
+    "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (
+        Tuning(26, 1.0, 1.5), [Block(160, 5.0, 5.0), Block(1, 5.0, 0.0), Block(16, 0.0, 104.0), Block(2, 104.0, 92.3),
+                               Block(4, 92.3, 79.3), Block(40, 79.3, 1.3), Block(80, 1.3, 1.3)], [], None, {}),
 }
 FINDINGS.update(FIX)
 GOLDEN_PLANS.update(FIX)
@@ -3373,52 +3653,198 @@ def fall_family_plans() -> list:
     return plans
 
 
+# Every valid tuning (§7.2: rise 5-50 W/s, factor and ease on the 0.25 grid, r↓ ≥ 20 W/s), for the families and the
+# fuzz below (fix round 4: GRID's 204 tunings missed (25, x1.5, 2.5) and (35, x2, 3), where the f712g falsifier found P10
+# failures).
+ALL_TUNINGS = [Tuning(r, f / 4, e / 4) for r in range(5, 51) for f in range(4, 17) for e in range(4, 17)
+               if Tuning(r, f / 4, e / 4).valid()]
+FAMILY_STRIDE = 12   # the suite runs every 12th plan of each family; --families runs them all
+
+
+def step_family_plans() -> list:
+    """The f712g falsifier's step shape (blocker 2), on every GRID tuning: a level, a 1-tick step up of rise·τ/2, held
+    2 ticks, a 1-tick step up beyond r↑ (0.75 to 6 ticks' worth of r↑), held q ticks, a 1-tick step down at cf·r↓, held
+    2 ticks, a 2-tick fall at 0.9·r↓, a level. The second step's landing is still rising when the step down comes:
+    a plan that unwinds its curvature ends a tick higher while its slope turns negative (X2's own test)."""
+    plans = []
+    for t in GRID:
+        for q in (4, 8, 12):
+            for cf in (0.5, 0.75, 0.95):
+                for bf in (0.75, 1.5, 3.0, 6.0):
+                    y0 = 100.0
+                    y1 = y0 + 0.5 * t.rise * t.ease
+                    y2 = y1 + bf * t.r_up * DT
+                    y3 = y2 - cf * t.r_dn * DT
+                    y4 = y3 - 0.9 * t.r_dn * 2 * DT
+                    plans.append((f"steps {t} q={q} cf={cf} bf={bf}", t, [
+                        Block(80, y0, y0), Block(1, y0, y1), Block(2, y1, y1), Block(1, y1, y2), Block(q, y2, y2),
+                        Block(1, y2, y3), Block(2, y3, y3), Block(2, y3, y4), Block(80, y4, y4)]))
+    return plans
+
+
+def chase_family_plans() -> list:
+    """The f712g falsifier's chase into short falls (blocker 1), on an eighth of every valid tuning (seeded): a level,
+    a 1-tick drop to 0 W, a rise at r↑ for n ticks (chased), a 2-tick fall at fa·r↓, a 4-tick fall at 0.5·r↓, a fall at
+    g·r↓ over 10 s (a fall that eases, led into from the brake), a level."""
+    plans, rng = [], random.Random(4712)
+    for t in ALL_TUNINGS:
+        if rng.random() > 0.12:
+            continue
+        for n in (4, 9, 16):
+            for fa in (0.6, 0.9):
+                for g in (0.02, 0.3):
+                    top = t.r_up * n * DT
+                    y1 = top - fa * t.r_dn * 2 * DT
+                    y2 = y1 - 0.5 * t.r_dn * 4 * DT
+                    if y2 <= 1:
+                        y2 = max(y1 * 0.5, 1.0)
+                    y3 = max(y2 - g * t.r_dn * 40 * DT, 0.0)
+                    plans.append((f"chase {t} n={n} fa={fa} g={g}", t, [
+                        Block(160, 5.0, 5.0), Block(1, 5.0, 0.0), Block(n, 0.0, top), Block(2, top, y1),
+                        Block(4, y1, y2), Block(40, y2, y3), Block(80, y3, y3)]))
+    return plans
+
+
+def families(rep: Report, report: bool, stride: int = FAMILY_STRIDE, fuzz: int = 300):
+    """Fix round 4's families (f712g): the step family and the chase family (every `stride`-th plan; all with
+    --families), and random plans (random_plan_v7) over every valid tuning (seed 166), every property on each."""
+    plans = step_family_plans()[::stride] + chase_family_plans()[::stride]
+    for name, t, blocks in plans:
+        tr = run(blocks, [], t=t)
+        check(tr, t, rep, "family: " + name, tr.y[0])
+    rng = random.Random(166)
+    for i in range(fuzz * (12 if stride == 1 else 1)):
+        t = rng.choice(ALL_TUNINGS)
+        blocks, events = random_plan_v7(rng, t)
+        origin = rng.uniform(0, 300) if rng.random() < 0.3 else None
+        m0 = rng.choice([2000.0, rng.uniform(200, 800)])
+        tr = run(blocks, events, t=t, origin=origin, m0=m0)
+        if tr.y:
+            check(tr, t, rep, f"all-tunings random#{i} seed 166 {t} {blocks} {events} origin {origin} m0 {m0}", tr.y[0])
+    if report:
+        print(f"Fix round 4's families: {len(plans)} plans of the step and chase families (every {stride}th), "
+              f"{fuzz * (12 if stride == 1 else 1)} random plans over all {len(ALL_TUNINGS)} valid tunings")
+
+
+def p10_old_bound(tr: Trace, t: Tuning, kv: int):
+    """9fc7d70e's P10 (fix round 2) at the vertex kv, where it judged: (height bound with ε, time bound in ticks), else
+    None. Its domain: a joined vertex where the slope falls (s2 < s1 < r↑, −r↓ < s2 < 0), the command on the line in
+    force and moving with it at the tick before the earliest lead start; a fall that starts or steepens is bounded by
+    Δs·T/8 + ε and T, a reversal by |s2|·T' + ε and ramp_bound. P10's self-test holds the new tier a to it there."""
+    k0, s2, last, jumped = tr.piece[kv]
+    if k0 != kv or jumped:
+        return None
+    p0, s1, _, _ = tr.piece[kv - 1]
+    if not (s2 < s1 and s2 < 0 and -t.r_dn < s2 and s1 < t.r_up):
+        return None
+    ds = s1 - s2
+    T = ds / t.a_max + t.a_max / t.j_max
+    ks = kv - (int(math.ceil(T / 2 / DT)) + 1)
+    if ks < 1 or p0 > ks - 1:
+        return None
+    j = ks - 1
+    if abs(tr.y[j] - tr.r[j]) > EPS or abs(tr.v[j] - s1) > 1e-6 or abs(tr.a[j]) > 1e-5:
+        return None
+    y0, v0, a0 = tr.y[kv - 1], tr.v[kv - 1], tr.a[kv - 1]
+    if s1 <= 0:
+        return ds * T / 8 + EPS, int(math.ceil(T / DT)) + 1
+    v_eff = abs(v0 - s2) + a0 * a0 / (2 * t.j_max)
+    return (abs(s2) * (abs(a0) / t.j_max + v_eff / t.a_max + t.a_max / t.j_max) + EPS,
+            int(math.ceil(ramp_bound(t, (tr.r[kv] - s2 * DT) - y0, v0, a0, s2) / DT)))
+
+
 def fall_lag(rep: Report, report: bool):
-    """P10's own test (fix round 3, f712e, f712f): every plan of the f712f falsifier's grids passes every property;
-    P10 with half its height above ε, or half its time bound, fails on some of them (its bounds are reached: f712f N2);
-    f712e's leads with the command held 1 s at the vertex fail."""
-    n = half_h = half_t = 0
+    """P10's own test (fix rounds 3 and 4, f712e, f712f, f712g): every plan of the f712f falsifier's grids passes every
+    property; for each tier, P10 with half its height above ε, or half its time bound, fails on some of them (its bounds
+    are reached: f712f N2); where 9fc7d70e's P10 judged, tier a's bounds are never looser than it (fix round 4: not
+    weaker on the old domain); f712e's leads with the command held 1 s at the vertex fail; a trace that is tier a's or
+    tier b's own reference passes."""
+    n = 0
+    half = {(tier, w): 0 for tier in "ab" for w in "ht"}
+    judged = {"a": 0, "b": 0}
+    old_n = old_h = old_t = 0
     for name, t, blocks in fall_family_plans():
         tr = run(blocks, [], t=t)
         check(tr, t, rep, "P10 grid: " + name, tr.y[0])
-        r = Report()
-        check_fall_lag(tr, t, r, name, scale_h=0.5)
-        half_h += bool(r.fails)
-        r = Report()
-        check_fall_lag(tr, t, r, name, scale_t=0.5)
-        half_t += bool(r.fails)
+        rec: list = []
+        check_fall_lag(tr, t, Report(), name, record=rec)
+        for tier, k0, height, k_end, kind in rec:
+            judged[tier] += 1
+            old = p10_old_bound(tr, t, k0) if tier == "a" else None
+            if old is not None:
+                old_n += 1
+                if height + EPS > old[0] + TOL:
+                    rep.fail(f"P10 self-test: {name} k={k0}: tier a's height bound {height + EPS:.2f} W looser than "
+                             f"9fc7d70e's {old[0]:.2f} W")
+                    old_h += 1
+                if k_end > k0 + old[1]:
+                    rep.fail(f"P10 self-test: {name} k={k0}: tier a's time bound {(k_end - k0) * DT:.2f} s looser than "
+                             f"9fc7d70e's {old[1] * DT:.2f} s")
+                    old_t += 1
+        for tier in "ab":
+            for w, kw in (("h", dict(scale_h=0.5)), ("t", dict(scale_t=0.5))):
+                r = Report()
+                check_fall_lag(tr, t, r, name, tiers=tier, **kw)
+                half[(tier, w)] += bool(r.fails)
         n += 1
-    if not half_h or not half_t:
-        rep.fail(f"P10 self-test: half its height bound fails {half_h} of {n} grid plans, half its time bound {half_t}"
-                 " (a bound never reached is loose)")
+    for (tier, w), c in half.items():
+        if not c:
+            rep.fail(f"P10 self-test: tier {tier}: half its {'height' if w == 'h' else 'time'} bound fails none of {n}"
+                     " grid plans (a bound never reached is loose)")
+    if not old_n:
+        rep.fail("P10 self-test: no vertex of the grids in 9fc7d70e's domain (the comparison tests nothing)")
+    # Tier a's bound is the reference's own (fix round 4): a trace 1 W over it (the line plus the reference's height
+    # plus ε + 1 W over the fall) fails tier a, on the grids and on fix round 4's own plans, for every kind of reference
+    # (a reference loosened by more than 1 W, e.g. a reversal's turn taken at the vertex, lets it pass).
+    kinds: dict = {}
+    plans = [(name, t, blocks, [], None, {}) for name, t, blocks in fall_family_plans()[::4]]
+    plans += [(name,) + spec for name, spec in FIX.items() if name.startswith(("fix round 4", "f712g", "f712f"))]
+    for name, t, blocks, events, origin, kw in plans:
+        tr = run(blocks, events, t=t, origin=origin, **kw)
+        rec: list = []
+        check_fall_lag(tr, t, Report(), name, tiers="a", record=rec)
+        for _, k0, height, _, kind in rec:
+            last = tr.piece[k0][2]
+            raised = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
+            raised.y = tr.y[:k0] + [tr.r[k] + height + EPS + 1.0 for k in range(k0, last + 1)] + tr.y[last + 1:]
+            r = Report()
+            check_fall_lag(raised, t, r, name, tiers="a")
+            kinds[kind] = kinds.get(kind, 0) + 1
+            if not r.fails:
+                rep.fail(f"P10 self-test: {name} k={k0}: a trace 1 W over tier a's bound ({kind}) passes")
+    for kind in ("a lead", "a jump", "a reversal from a chase", "a lead from a chase"):
+        if not kinds.get(kind):
+            rep.fail(f"P10 self-test: no tier-a reference of kind {kind!r} raised and checked")
     cases = [(name, spec) for name, spec in FIX.items() if name.startswith("f712e: a") and "jump" not in name]
+    own_n = 0
     for name, (t, blocks, events, origin, kw) in cases:
         tr = run(blocks, events, t=t, origin=origin, **kw)
         kv = next(k for k in range(1, len(tr.y)) if tr.piece[k][0] == k and tr.piece[k][1] < 0)
         lag = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
         lag.y = tr.y[:kv] + [tr.y[kv - 1]] * 4 + [y + (tr.y[kv - 1] - tr.y[kv + 3]) for y in tr.y[kv + 4:]]
-        r = Report()
-        check_fall_lag(lag, t, r, name)
-        if not r.fails:
-            rep.fail(f"P10 self-test: {name}: a command held 1 s at the vertex passes")
-        # The design's own landing passes: from the state the lead starts from (step 3's timing), the trace replaced by
-        # the reference itself, under the lead's caps (a bound tighter than the design would fail it).
-        q0, s1 = tr.piece[kv - 1][0], tr.piece[kv - 1][1]
-        s2, last = tr.piece[kv][1], tr.piece[kv][2]
-        ks = next(k for k in range(q0 + 1, kv) if (kv - (k - 1)) * DT
-                  <= sum(d for d, _ in slope_change(tr.v[k - 1], tr.a[k - 1], s2, t)) / 2 + DT + 1e-9)
-        n0 = tr.r[kv] - s2 * kv * DT
-        x, _ = fall_reference(tr, t, ks - 1, n0, s2, min(t.r_up, s1), -t.r_dn)
-        own = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
-        own.y = tr.y[:ks] + [n0 + s2 * k * DT + x(k)[0] for k in range(ks, last + 1)] + tr.y[last + 1:]
-        r = Report()
-        check_fall_lag(own, t, r, name)
-        if r.fails or r.fall_lag != 1:
-            rep.fail(f"P10 self-test: {name}: the design's own landing fails ({r.fails[:1]}, judged {r.fall_lag})")
+        for tier in "ab":
+            r = Report()
+            check_fall_lag(lag, t, r, name, tiers=tier)
+            if not r.fails:
+                rep.fail(f"P10 self-test: {name}: a command held 1 s at the vertex passes tier {tier}")
+        # The reference itself passes: the trace replaced by each tier's reference path from its start (a bound tighter
+        # than the reference would fail it).
+        last = tr.piece[kv][2]
+        for tier, kind, ks, path, _ in p10_entries(tr, t, kv):
+            own = Trace(**{f: getattr(tr, f) for f in tr.__dataclass_fields__})
+            own.y = tr.y[:ks + 1] + [path.at(k)[0] for k in range(ks + 1, last + 1)] + tr.y[last + 1:]
+            r = Report()
+            check_fall_lag(own, t, r, name, tiers=tier)
+            own_n += 1
+            if r.fails or r.fall_lag != 1:
+                rep.fail(f"P10 self-test: {name}: tier {tier}'s own reference fails ({r.fails[:1]}, judged {r.fall_lag})")
     if report:
-        print(f"P10 (fix round 3): the f712f grids, {n} plans, every property; half P10's height bound fails on {half_h}"
-              f", half its time bound on {half_t}; {len(cases)} of f712e's leads fail held 1 s at the vertex and pass as"
-              " their own reference landing")
+        print(f"P10 (fix round 4): the f712f grids, {n} plans, every property; tier a judged {judged['a']} vertices, "
+              f"tier b {judged['b']}; half the height bound fails on {half[('a', 'h')]} plans (tier a) and "
+              f"{half[('b', 'h')]} (tier b), half the time bound on {half[('a', 't')]} and {half[('b', 't')]}; "
+              f"tier a never looser than 9fc7d70e's P10 on the {old_n} vertices it judged; {len(cases)} of f712e's "
+              f"leads fail held 1 s at the vertex in both tiers, and {own_n} references pass as their own trace; traces "
+              f"1 W over tier a's bound fail ({', '.join(f'{k} {v}' for k, v in sorted(kinds.items()))})")
 
 
 def above(rep: Report, report: bool):
@@ -3735,30 +4161,29 @@ def main(argv):
     n = int(argv[argv.index("--random") + 1]) if "--random" in argv else 2000
     seeds = ([int(x) for x in argv[argv.index("--seeds") + 1].split(",")] if "--seeds" in argv else [585])
     rep = Report()
-    tables(rep, report)
     if "--golden" in argv:
+        tables(rep, report)
         golden(rep, report, emit=True)
         return 0
-    corners(rep, report)
-    pinned(rep, report)
-    boundary(rep, report)
-    recovery(rep, report)
-    persistent_random(rep, report)
-    split_equivalence(rep, report)
-    constants(rep, report)
-    line_independence(rep, report)
-    repros(rep, report)
-    invalid_windows(rep, report)
-    invalid_falls(rep, report)
-    cap_events(rep, report)
-    above(rep, report)
-    fall_lag(rep, report)
-    golden(rep, report)
-    ramp_pairs(rep, report)
-    invalid_random(rep, report, int(argv[argv.index("--invalid") + 1]) if "--invalid" in argv else 2000)
-    held(rep, report)
-    for seed in seeds:
-        randoms(rep, n, report, seed)
+    # --no-golden: the golden plans are run and checked, their pinned sums not compared (fix round 4: the mutation run
+    # shows each rule killed by a property, not only by a pinned trace).
+    pins = "--no-golden" not in argv
+    sections = [
+        lambda: tables(rep, report), lambda: corners(rep, report), lambda: pinned(rep, report),
+        lambda: boundary(rep, report), lambda: recovery(rep, report), lambda: persistent_random(rep, report),
+        lambda: split_equivalence(rep, report), lambda: constants(rep, report), lambda: line_independence(rep, report),
+        lambda: repros(rep, report), lambda: invalid_windows(rep, report), lambda: invalid_falls(rep, report),
+        lambda: cap_events(rep, report), lambda: above(rep, report), lambda: fall_lag(rep, report),
+        lambda: families(rep, report, 1 if "--families" in argv else FAMILY_STRIDE),
+        lambda: golden(rep, report, pins=pins), lambda: ramp_pairs(rep, report),
+        lambda: invalid_random(rep, report, int(argv[argv.index("--invalid") + 1]) if "--invalid" in argv else 2000),
+        lambda: held(rep, report)] + [lambda seed=seed: randoms(rep, n, report, seed) for seed in seeds]
+    for section in sections:
+        # A section that raises is a failure, reported as such (fix round 4: a mutant crashed the suite in held()).
+        try:
+            section()
+        except Exception as exc:   # noqa: BLE001 - every exception is a failure of the model
+            rep.fail(f"CRASH: {type(exc).__name__}: {exc}")
     if rep.fall_lag < 100:
         rep.fail(f"P10 judged on only {rep.fall_lag} vertices over the suite (the check tests nothing)")
     if report:
