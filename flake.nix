@@ -363,7 +363,9 @@
       devShells.default = craneLib.devShell (playwrightEnv // {
         inputsFrom = [ (desktop "") ];
         packages = [ toolchain pkgs.nodejs pkgs.pnpm_12 pkgs.just pkgs.cargo-nextest
-          pkgs.cargo-deny pkgs.cargo-fuzz pkgs.python3 pkgs.prek ];
+          pkgs.cargo-deny pkgs.cargo-fuzz pkgs.python3 pkgs.prek ]
+          # `hil_fec check11d` switches the host's Bluetooth off and on (#806).
+          ++ pkgs.lib.optionals pkgs.stdenv.hostPlatform.isDarwin [ pkgs.blueutil ];
       });
     };
   in {

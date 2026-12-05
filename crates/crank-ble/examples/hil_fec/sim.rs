@@ -116,6 +116,24 @@ pub struct Dropout {
     pub confirms_again: bool,
     /// After the reconnect, another unit answers (its page-81 serial differs).
     pub other_trainer: bool,
+    /// Check 11d: what the trainer does when the host's Bluetooth goes off ([`Sim`]'s
+    /// [`Radio`]); `boots_after_us` is then how long after the radio is back on it advertises.
+    pub radio_off: RadioOff,
+    /// Check 11d: a page-70 request for page 54 overwrites page 71's last-page byte.
+    pub request54_overwrites: bool,
+}
+
+/// What the simulated trainer does through a BLE-only drop (check 11d, ADR-0002 §6.1.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RadioOff {
+    /// It keeps its ERG target and FE state `IN_USE`, and page 71 still names it.
+    Holds,
+    /// It resets its control: page 48 at 0 %, the power-on echo `0x30` `FF FF FF 00`, FE state
+    /// `READY`.
+    Resets,
+    /// It drops the target while page 71 still names our page 49 (a stale echo): page 48 at
+    /// 0 %, FE state `IN_USE`.
+    Stale,
 }
 
 impl Default for Dropout {
@@ -127,6 +145,8 @@ impl Default for Dropout {
             discover_us: 1_200_000,
             confirms_again: true,
             other_trainer: false,
+            radio_off: RadioOff::Holds,
+            request54_overwrites: false,
         }
     }
 }
@@ -280,6 +300,8 @@ struct State {
     stopping: bool,
     still_since: Option<u64>,
     confirmations: u8,
+    /// Page 16 and page 25 byte 7 (FE state in bits 4–6): `0x30` in use, `0x20` ready.
+    fe_byte: u8,
 }
 
 /// The simulator: a [`Wire`] and the rider's [`Operator`] in one.
@@ -368,6 +390,7 @@ impl Sim {
                 stopping: false,
                 still_since: None,
                 confirmations: 0,
+                fe_byte: 0x30,
             }),
             panicked: std::sync::atomic::AtomicBool::new(false),
             dropout: None,
@@ -543,13 +566,15 @@ impl Sim {
                 acc[1],
                 (watts & 0xff) as u8,
                 (watts >> 8) as u8,
-                0x30,
+                st.fe_byte,
                 0,
             ]);
             emit(st, now, frame);
         }
         if now.is_multiple_of(1_350_000) {
-            emit(st, now, page16(now, speed));
+            let mut f = page16(now, speed);
+            f[11] = st.fe_byte;
+            emit(st, now, checked(f));
         }
         while st.serial_replies.first().is_some_and(|due| *due <= now) {
             st.serial_replies.remove(0);
@@ -592,19 +617,11 @@ impl Wire for Sim {
         self.lock().rx.len()
     }
     fn since(&self, mark: usize) -> Vec<Record> {
-        self.advance();
-        let now = self.lock().at;
-        if self.plan.panic_at_us.is_some_and(|x| now >= x)
-            && !self
-                .panicked
-                .swap(true, std::sync::atomic::Ordering::SeqCst)
-        {
-            panic!("simulated harness panic");
-        }
+        self.panic_once();
         self.lock().rx[mark..].to_vec()
     }
     fn dropped(&self) -> bool {
-        self.advance();
+        self.panic_once();
         let s = self.lock();
         self.plan.drop_at_us.is_some_and(|x| s.at >= x) || !s.linked
     }
@@ -615,6 +632,10 @@ impl Wire for Sim {
     fn cps(&self) -> Vec<Cps> {
         self.advance();
         self.lock().cps.clone()
+    }
+    fn capture_text(&self) -> String {
+        self.advance();
+        self.text()
     }
     fn note(&self, tag: &str, bytes: &[u8]) -> Option<String> {
         self.advance();
@@ -685,7 +706,48 @@ impl Wire for Sim {
     }
 }
 
+impl crate::bluetooth::Radio for Sim {
+    /// The host's radio (check 11d): off drops the link and the trainer stops advertising to us,
+    /// and it does what [`Dropout::radio_off`] says; on lets it advertise again after
+    /// [`Dropout::boots_after_us`] (`None`: never).
+    fn power(&self, on: bool) -> Result<(), String> {
+        let d = self.dropout.ok_or("no dropout scripted")?;
+        self.advance();
+        let mut s = self.lock();
+        if on {
+            let up = d.boots_after_us.map_or(u64::MAX, |b| s.at + b);
+            self.up_at.store(up, Ordering::SeqCst);
+            return Ok(());
+        }
+        self.up_at.store(u64::MAX, Ordering::SeqCst);
+        s.linked = false;
+        match d.radio_off {
+            RadioOff::Holds => {}
+            RadioOff::Resets => {
+                (s.applied, s.fe_byte) = (Applied::Resistance(0.0), 0x20);
+                s.last_control = checked([0xa4, 9, 0x4f, 5, 0x30, 0, 0, 0, 0xff, 0xff, 0xff, 0, 0]);
+            }
+            RadioOff::Stale => s.applied = Applied::Resistance(0.0),
+        }
+        Ok(())
+    }
+}
+
 impl Sim {
+    /// Bring the simulation to the present, and panic once if [`Plan::panic_at_us`] has passed:
+    /// the harness reading telemetry or the link then panics.
+    fn panic_once(&self) {
+        self.advance();
+        let now = self.lock().at;
+        if self.plan.panic_at_us.is_some_and(|x| now >= x)
+            && !self
+                .panicked
+                .swap(true, std::sync::atomic::Ordering::SeqCst)
+        {
+            panic!("simulated harness panic");
+        }
+    }
+
     /// Every tagged comment line so far (what the capture would hold).
     pub fn notes(&self) -> Vec<Note> {
         self.lock().notes.clone()
@@ -738,6 +800,12 @@ impl Sim {
             Ok(Page::Request { page: 81, .. }) if self.plan.serial.is_some() => {
                 s.serial_replies.push(at + 100_000);
             }
+            Ok(Page::Request { page: 54, .. })
+                if self.dropout.is_some_and(|d| d.request54_overwrites) =>
+            {
+                s.seq = s.seq.wrapping_add(1);
+                s.last_control[4] = 54;
+            }
             _ => {}
         }
         if matches!(page_of(&frame), Some(48..=51)) {
@@ -766,7 +834,12 @@ impl Operator for Sim {
             Cue::Descend if !matches!(self.plan.descent, Pattern::Hold) => {
                 s.descend_from = Some(at_us);
             }
-            Cue::Descend | Cue::Phone | Cue::Unplug | Cue::Silent | Cue::StayInGear => {}
+            Cue::Descend
+            | Cue::Phone
+            | Cue::Unplug
+            | Cue::Silent
+            | Cue::StayInGear
+            | Cue::BluetoothOff(_) => {}
             Cue::Stop | Cue::StopUnconfirmed | Cue::SilentUnconfirmed => {
                 (s.goal, s.descend_from) = (0.0, None);
             }

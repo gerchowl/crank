@@ -10,6 +10,14 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- HIL check 11d, `hil_fec check11d` (ADR-0002 §6.1.6, step 2 of #801): with the trainer plugged in and the rider at
+  ERG 150 W, the harness turns the host's Bluetooth off (`blueutil`, now in the macOS devShell) for 2, 5, 15 and 40 s,
+  reconnects, runs the §6.1.1 observe step itself, records 3 s with no write and whether a page-54 request overwrites
+  page 71, and judges the §6.1.2 predicate live; the rider answers whether the resistance held. It refuses to start
+  without `blueutil`, and switches Bluetooth on again however a run ends. `hil_fec decide11d` applies the
+  `T_gap_max` rule across the runs. The predicate is `crank_engine::erg::resume::evaluate`, for the engine's observed
+  resume (#807) to use ([#806](https://github.com/gerchowl/crank/issues/806))
+
 - The FE-C connect sequence observes the trainer before writing anything (ADR-0002 §6.1.1, step 1 of #801): it requests
   page 71 (a page-70 request, sent at most three times, 0.3 s apart) and collects page 25 for at most 0.9 s, before
   page 55 and the page-54 request, and reports the result as `TrainerEvent::ConnectEcho { echo, samples }` just before

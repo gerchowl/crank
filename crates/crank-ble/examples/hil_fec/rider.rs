@@ -10,6 +10,7 @@
 //! (completion, a guard, an error, a panic, SIGINT/SIGTERM/SIGHUP) the trainer is
 //! released with page 48 at 0 %, the ride-end mode of §7.9, before the link is closed.
 use crate::{
+    bluetooth::{Off, Radio},
     frames::{Cps, Record, page_of},
     partb::{Descent, RELEASE_RPM, RELEASE_TICKS, STALL_FLOOR_RPM, Sample},
     session::Session,
@@ -74,6 +75,8 @@ pub trait Wire {
     fn records(&self) -> Vec<Record>;
     /// Every Cycling Power notification so far (check 5), on the capture time base.
     fn cps(&self) -> Vec<Cps>;
+    /// The capture so far, as `analyse` reads it (check 11d judges a gap from it).
+    fn capture_text(&self) -> String;
     /// Append a tagged comment line to the capture (`Capture::record_aux`); its error, if any.
     fn note(&self, tag: &str, bytes: &[u8]) -> Option<String>;
     /// A scan running beside the connection: one item per advertisement, `true` for this
@@ -117,6 +120,9 @@ impl Wire for Session {
         std::fs::read_to_string(&self.capture_path)
             .map(|t| crate::frames::parse_cps(&t))
             .unwrap_or_default()
+    }
+    fn capture_text(&self) -> String {
+        std::fs::read_to_string(&self.capture_path).unwrap_or_default()
     }
     fn note(&self, tag: &str, bytes: &[u8]) -> Option<String> {
         self.capture
@@ -164,6 +170,8 @@ pub enum Cue {
     /// Check 11a: page 25 went silent and its release was not confirmed; the harness waits for
     /// the link to drop.
     SilentUnconfirmed,
+    /// Check 11d: keep pedalling, the host's Bluetooth goes off for this many seconds.
+    BluetoothOff(u8),
 }
 
 /// What the rider does when the release was not confirmed.
@@ -193,6 +201,7 @@ impl Cue {
             Self::Stop => "done: trainer released (0 % resistance), stop pedalling".into(),
             Self::StopUnconfirmed => format!("done, but the release was NOT confirmed: {UNCONFIRMED}"),
             Self::Silent => format!("the trainer went silent: pedal easily; the harness waits up to {} s for the link to drop", crate::check11ac::SUPERVISION_MAX.as_secs()),
+            Self::BluetoothOff(g) => format!("keep pedalling at about 90 rpm: Bluetooth goes off now for {g} s; the harness reconnects by itself, do not touch the Mac"),
             Self::SilentUnconfirmed => format!("the trainer went silent and the release was NOT confirmed: {UNCONFIRMED}. The harness waits up to {} s for the link to drop", crate::check11ac::SUPERVISION_MAX.as_secs()),
         }
     }
@@ -307,12 +316,17 @@ pub enum Guard {
     },
     /// SIM: no torque target; silence and link only.
     Sim,
+    /// Check 11d's observe window after a reconnect: any page 25 below the re-engage cadence
+    /// ([`crate::check11d::reengage_rpm`]) aborts at once (the rider was cued to keep pedalling).
+    Observe,
 }
 
 /// The run state shared by the procedures.
 pub struct Rig<'a, W, O> {
     w: &'a W,
     op: &'a O,
+    /// The host's Bluetooth, for check 11d only.
+    radio: Option<&'a dyn Radio>,
     guard: Guard,
     seen: usize,
     last_sample_us: u64,
@@ -325,10 +339,11 @@ fn frame(page: &ControlPage) -> Result<[u8; 13], Stop> {
 }
 
 impl<'a, W: Wire, O: Operator> Rig<'a, W, O> {
-    fn new(w: &'a W, op: &'a O) -> Self {
+    fn new(w: &'a W, op: &'a O, radio: Option<&'a dyn Radio>) -> Self {
         Self {
             w,
             op,
+            radio,
             guard: Guard::Sim,
             seen: w.mark(),
             last_sample_us: w.now_us(),
@@ -412,6 +427,14 @@ impl<'a, W: Wire, O: Operator> Rig<'a, W, O> {
                     if since >= RELEASE_TICKS * SEC / TICKS_PER_SECOND {
                         return Err(Stop::Aborted(format!(
                             "cadence below {RELEASE_RPM} rpm for 2 s under ERG (ADR-0002 §7.4)"
+                        )));
+                    }
+                }
+                Guard::Observe => {
+                    let floor = crate::check11d::reengage_rpm();
+                    if s.cadence.is_none_or(|c| c < floor) {
+                        return Err(Stop::Aborted(format!(
+                            "cadence below {floor} rpm in the observe window after the reconnect: the rider was cued to keep pedalling (ADR-0002 §6.1.6)"
                         )));
                     }
                 }
@@ -508,6 +531,37 @@ impl<'a, W: Wire, O: Operator> Rig<'a, W, O> {
             .await?;
         sleep(Duration::from_millis(300)).await;
         Ok(())
+    }
+
+    /// Up to [`crate::check11d::ECHO_REQUESTS`] page-70 requests for page 71, the n-th
+    /// [`crate::check11d::ECHO_WAIT`] × n after the first, while unanswered (ADR-0002 §6.1.1, as
+    /// the driver's observe step); the guards keep running. `true` once a page 71 arrived after
+    /// `mark`; with `page25`, it waits for a page 25 too, until the last request's wait is over.
+    async fn request_echo(&mut self, mark: usize, page25: bool) -> Result<bool, Stop> {
+        use crate::check11d::{ECHO_REQUESTS, ECHO_WAIT};
+        let start = Instant::now();
+        let end = start + ECHO_WAIT * ECHO_REQUESTS;
+        let mut sent = 0;
+        loop {
+            let rx = self.w.since(mark);
+            let has = |page: u8| rx.iter().any(|f| page_of(&f.bytes) == Some(page));
+            let echoed = has(71);
+            if echoed && (!page25 || has(25)) {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            if now >= end {
+                return Ok(echoed);
+            }
+            if !echoed && sent < ECHO_REQUESTS && now >= start + ECHO_WAIT * sent {
+                self.write(&ControlPage::Request { page: 71, times: 1 })
+                    .await?;
+                sent += 1;
+                continue;
+            }
+            self.observe()?;
+            sleep(Duration::from_millis(10)).await;
+        }
     }
 
     fn note(&self, tag: &str, bytes: &[u8]) -> Result<(), Stop> {
@@ -757,23 +811,17 @@ async fn check10<W: Wire, O: Operator>(r: &mut Rig<'_, W, O>) -> Result<(), Stop
     Ok(())
 }
 
-/// Check 11b after the drop: the wake cue, then the trainer back within
-/// [`crate::check11::RECONNECT_WAIT`] (seen in the scan, reconnected, first page 25), each phase
-/// stamped. `Some((drop, mark))` once back (capture time of the drop, the rx mark before the
-/// reconnect); `None` when the bound ran out (stamped 06, the lights asked unguarded: the link is
-/// down); a failed reconnect is stamped 07 and fails the run.
-async fn back_after_drop<W: Wire, O: Operator>(
-    r: &mut Rig<'_, W, O>,
-) -> Result<Option<(u64, usize)>, Stop> {
-    use crate::check10::ANSWER_WAIT;
-    use crate::check11::{
-        DETECTED, FAILED, FIRST_PAGE25, GAVE_UP, LIGHTS, LINK, READY, RECONNECT_WAIT, SEEN,
-    };
-    r.note(LINK, &[DETECTED])?;
-    let detected = r.w.now_us();
-    r.cue(Cue::Wake);
-    let deadline = Instant::now() + RECONNECT_WAIT;
-    let mark = r.w.mark();
+/// After a drop: scan for the trainer and reconnect by `deadline`, stamping `# link` 02 (seen)
+/// and 04 (discovered and subscribed; the connect's 03 comes from the wire), then with
+/// `first25` (an rx mark) wait for the first page 25 after it, stamped 05. `Ok(true)` once back;
+/// `Ok(false)` when the bound ran out (stamped 06); a scan that ends or a connect that fails is
+/// stamped 07 and fails the run.
+async fn relink<W: Wire, O: Operator>(
+    r: &Rig<'_, W, O>,
+    deadline: Instant,
+    first25: Option<usize>,
+) -> Result<bool, Stop> {
+    use crate::check11::{FAILED, FIRST_PAGE25, GAVE_UP, LINK, READY, SEEN};
     let w = r.w;
     let back = async {
         let mut scan = w.adverts();
@@ -794,18 +842,43 @@ async fn back_after_drop<W: Wire, O: Operator>(
             return Err(Stop::Failed(format!("reconnect: {e}")));
         }
         r.note(LINK, &[READY])?;
-        while !w.since(mark).iter().any(|f| page_of(&f.bytes) == Some(25)) {
-            sleep(Duration::from_millis(10)).await;
+        if let Some(mark) = first25 {
+            while !w.since(mark).iter().any(|f| page_of(&f.bytes) == Some(25)) {
+                sleep(Duration::from_millis(10)).await;
+            }
+            r.note(LINK, &[FIRST_PAGE25])?;
         }
-        r.note(LINK, &[FIRST_PAGE25])
+        Ok(())
     };
-    let reconnected = tokio::time::timeout_at(deadline, back).await;
-    if let Ok(Err(e)) = reconnected {
-        r.note(LINK, &[FAILED])?;
-        return Err(e);
+    match tokio::time::timeout_at(deadline, back).await {
+        Ok(Ok(())) => Ok(true),
+        Ok(Err(e)) => {
+            r.note(LINK, &[FAILED])?;
+            Err(e)
+        }
+        Err(_) => {
+            r.note(LINK, &[GAVE_UP])?;
+            Ok(false)
+        }
     }
-    if reconnected.is_err() {
-        r.note(LINK, &[GAVE_UP])?;
+}
+
+/// Check 11b after the drop: the wake cue, then the trainer back within
+/// [`crate::check11::RECONNECT_WAIT`] (seen in the scan, reconnected, first page 25), each phase
+/// stamped ([`relink`]). `Some((drop, mark))` once back (capture time of the drop, the rx mark
+/// before the reconnect); `None` when the bound ran out (stamped 06, the lights asked unguarded:
+/// the link is down); a failed reconnect is stamped 07 and fails the run.
+async fn back_after_drop<W: Wire, O: Operator>(
+    r: &mut Rig<'_, W, O>,
+) -> Result<Option<(u64, usize)>, Stop> {
+    use crate::check10::ANSWER_WAIT;
+    use crate::check11::{DETECTED, LIGHTS, LINK, RECONNECT_WAIT};
+    r.note(LINK, &[DETECTED])?;
+    let detected = r.w.now_us();
+    r.cue(Cue::Wake);
+    let deadline = Instant::now() + RECONNECT_WAIT;
+    let mark = r.w.mark();
+    if !relink(r, deadline, Some(mark)).await? {
         let answer = tokio::time::timeout(ANSWER_WAIT, r.op.ask(LIGHTS.text, LIGHTS.options)).await;
         if let Ok(Some(a)) = answer {
             r.note(&crate::check10::answer_tag(LIGHTS.key), a.as_bytes())?;
@@ -1073,6 +1146,115 @@ async fn check11c<W: Wire, O: Operator>(r: &mut Rig<'_, W, O>) -> Result<(), Sto
     Ok(())
 }
 
+/// #806 check 11d, BLE-only drops while pedalling (ADR-0002 §6.1.6): ERG at
+/// [`crate::check11d::TARGET_W`] by soft start and [`crate::check11d::RIDE_IN`] at 90 rpm, then
+/// one [`drop_and_back`] per gap of [`crate::check11d::GAPS_S`]. A gap with no reconnect within
+/// [`crate::check11::RECONNECT_WAIT`] is a result and ends the run (its release cannot reach the
+/// trainer: the link is down).
+async fn check11d<W: Wire, O: Operator>(r: &mut Rig<'_, W, O>) -> Result<(), Stop> {
+    use crate::check11d::{GAPS_S, RIDE_IN, TARGET_W};
+    let radio = r
+        .radio
+        .ok_or_else(|| Stop::Failed("check 11d needs blueutil, and no radio was given".into()))?;
+    r.engage(TARGET_W).await?;
+    r.cue(Cue::Cadence(90));
+    r.hold(RIDE_IN).await?;
+    for g in GAPS_S {
+        if !drop_and_back(r, radio, g).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// One gap of check 11d: the cue, Bluetooth off for `g` s (stamped `01 g`; the drop seen on the
+/// link is stamped `# link 01`) and on again (`02`; the [`Off`] guard switches it on again
+/// whatever ends the run), then the scan and the reconnect ([`relink`]). Before any write: the
+/// observe step of ADR-0002 §6.1.1 (`03` with a page-71 reply, `04` without), the
+/// [`crate::check11d::QUIET`] window, and a page-70 request for page 54 then for page 71 (does
+/// 54 overwrite page 71's last-page byte?), under [`Guard::Observe`]. The §6.1.2 predicate,
+/// judged from the capture exactly as `analyse` judges it ([`crate::check11d::judge_last`]),
+/// then decides: page 49 at the target (`05`) and [`crate::check11d::AFTER`] at 90 rpm, or the
+/// release and the soft start back to the target (`06`). Then the rider's
+/// [`crate::check11d::HELD`] answer and [`crate::check11d::AFTER`] more. `Ok(false)` when the
+/// trainer did not come back.
+async fn drop_and_back<W: Wire, O: Operator>(
+    r: &mut Rig<'_, W, O>,
+    radio: &dyn Radio,
+    g: u8,
+) -> Result<bool, Stop> {
+    use crate::check10::ANSWER_WAIT;
+    use crate::check11::{DETECTED, LINK, RECONNECT_WAIT};
+    use crate::check11d::{
+        AFTER, ECHO, FALLBACK, HELD, NO_ECHO, OFF, ON, QUIET, RESUMED, SPACING, TARGET_W, WINDOW,
+        judge_last,
+    };
+    // The link goes down on purpose: no guard can read the trainer until it is back.
+    r.guard = Guard::Sim;
+    r.cue(Cue::BluetoothOff(g));
+    r.note(WINDOW, &[OFF, g])?;
+    let off = Off::new(radio).map_err(|e| Stop::Failed(format!("Bluetooth off: {e}")))?;
+    let until = Instant::now() + Duration::from_secs(g.into());
+    let mut dropped = false;
+    loop {
+        // The link is read on every poll, so a failing harness (the wire) surfaces in the gap.
+        let down = r.w.dropped();
+        if down && !dropped {
+            r.note(LINK, &[DETECTED])?;
+            dropped = true;
+        }
+        let now = Instant::now();
+        if now >= until {
+            break;
+        }
+        sleep(POLL.min(until - now)).await;
+    }
+    let mark = r.w.mark();
+    off.restore()
+        .map_err(|e| Stop::Failed(format!("Bluetooth on: {e}")))?;
+    r.note(WINDOW, &[ON])?;
+    if !dropped {
+        return Err(Stop::Aborted(format!(
+            "the link did not drop while Bluetooth was off for {g} s"
+        )));
+    }
+    if !relink(r, Instant::now() + RECONNECT_WAIT, None).await? {
+        return Ok(false);
+    }
+    // The guards watch the new link from here; its silence counts from the reconnect.
+    (r.seen, r.low_since, r.last_sample_us) = (mark, None, r.w.now_us());
+    r.recent.clear();
+    r.guard = Guard::Observe;
+    let echoed = r.request_echo(mark, true).await?;
+    r.note(WINDOW, &[if echoed { ECHO } else { NO_ECHO }])?;
+    r.hold(QUIET).await?;
+    r.write(&ControlPage::Request { page: 54, times: 1 })
+        .await?;
+    r.hold(SPACING).await?;
+    let asked = r.w.mark();
+    r.request_echo(asked, false).await?;
+    let judged = crate::timeline::Timeline::parse(&r.w.capture_text())
+        .and_then(|tl| judge_last(&tl))
+        .map_err(|e| Stop::Failed(format!("check 11d judging the capture: {e}")))?;
+    if judged.verdict.is_ok() {
+        r.note(WINDOW, &[RESUMED])?;
+        (r.guard, r.low_since) = (Guard::Erg, None);
+        r.erg(TARGET_W).await?;
+        r.cue(Cue::Cadence(90));
+        r.hold(AFTER).await?;
+    } else {
+        r.guard = Guard::Sim;
+        r.note(WINDOW, &[FALLBACK])?;
+        r.write(&ControlPage::BasicResistance { pct: 0.0 }).await?;
+        r.engage(TARGET_W).await?;
+        r.cue(Cue::Cadence(90));
+    }
+    r.answer(&mut None, Instant::now() + ANSWER_WAIT, &HELD)
+        .await?;
+    r.hold(AFTER).await?;
+    Ok(true)
+}
+
 /// The Part B control checks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Procedure {
@@ -1094,6 +1276,8 @@ pub enum Procedure {
     Check11b,
     /// #44 check 11c.
     Check11c,
+    /// #806 check 11d.
+    Check11d,
     /// #44 check 12.
     Check12,
 }
@@ -1126,6 +1310,9 @@ impl Procedure {
             Self::Check11c => {
                 "before the link: start cue on the cold, unplugged trainer, then connects once it advertises (60 s, then 30 s at most); page 48 0 %; page 49 0 W and a request for page 71; soft start to 100 W; 20 s at 60 rpm; 20 s at 90 rpm; release"
             }
+            Self::Check11d => {
+                "page 48 0 %; soft start to 150 W; 30 s at 90 rpm; then for 2, 5, 15 and 40 s: Bluetooth off (blueutil) for that long and on again, scan and reconnect (60 s at most), up to 3 requests for page 71 (0.3 s each) collecting page 25, 3 s with no write, a request for page 54 then for page 71; the ADR-0002 §6.1.2 predicate: page 49 150 W and 20 s, or page 48 0 % and the soft start to 150 W; asks whether the resistance held; 20 s; release"
+            }
             Self::Check11b => {
                 "page 48 0 %; soft start to 100 W; 20 s; page 48 0 %; cue to stop until the lights go out (unplugged); waits up to 90 s for the drop; scans and reconnects (60 s at most); page 48 0 % first; asks about the lights and for y; soft start to 100 W; 20 s; release"
             }
@@ -1155,14 +1342,29 @@ pub async fn release<W: Wire>(w: &W) -> Option<String> {
     }
 }
 
-/// Connect state → confirmation → procedure, then always the release.
+/// Connect state → confirmation → procedure, then always the release (tests; `hil_fec` runs
+/// [`drive_with`]).
 ///
 /// `interrupt` resolves on a signal; the procedure is dropped at its next await and the
 /// release follows. A panic in the procedure is caught and released the same way.
+#[cfg(test)]
 pub async fn drive<W: Wire, O: Operator>(
     w: &W,
     op: &O,
     p: Procedure,
+    interrupt: impl Future<Output = String>,
+) -> Report {
+    drive_with(w, op, p, None, interrupt).await
+}
+
+/// [`drive`], with the host's Bluetooth `radio` for check 11d. Its [`Off`] guard lives inside the
+/// procedure, so a panic, a guard's stop or a signal switches the radio on again before the
+/// release is written.
+pub async fn drive_with<W: Wire, O: Operator>(
+    w: &W,
+    op: &O,
+    p: Procedure,
+    radio: Option<&dyn Radio>,
     interrupt: impl Future<Output = String>,
 ) -> Report {
     let release = || release(w);
@@ -1182,7 +1384,7 @@ pub async fn drive<W: Wire, O: Operator>(
         if !op.confirm(&format!("hil_fec {p:?}: {}", p.what())).await {
             return Err(Stop::Aborted("not confirmed by the operator".into()));
         }
-        let mut r = Rig::new(w, op);
+        let mut r = Rig::new(w, op, radio);
         match p {
             Procedure::Check5 => check5(&mut r).await,
             Procedure::Check6 => check6(&mut r).await,
@@ -1193,6 +1395,7 @@ pub async fn drive<W: Wire, O: Operator>(
             Procedure::Check11a => check11a(&mut r).await,
             Procedure::Check11b => check11b(&mut r).await,
             Procedure::Check11c => check11c(&mut r).await,
+            Procedure::Check11d => check11d(&mut r).await,
             Procedure::Check12 => check12(&mut r).await,
         }
     };
@@ -2239,7 +2442,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn limits_refuse_unsafe_targets() {
         let sim = Sim::new(Plan::default());
-        let mut r = Rig::new(&sim, &sim);
+        let mut r = Rig::new(&sim, &sim, None);
         assert!(matches!(r.erg(MAX_ERG_W + 1).await, Err(Stop::Failed(_))));
         for grade in [
             MAX_GRADE_PCT + 0.5,
@@ -3509,6 +3712,14 @@ mod tests {
         assert_eq!(cold(&sim, advert_after(3), Ok(()), 1).await, Ok(()));
         let report = drive(&sim, &sim, Procedure::Check11c, std::future::pending()).await;
         out.push(("check11c", fecap(&sim, &report)));
+        let (sim, report) = run11d_with(
+            answers(&["held"]),
+            dropout11d(crate::sim::RadioOff::Holds),
+            |s| Some(s),
+            None,
+        )
+        .await;
+        out.push(("check11d", fecap(&sim, &report)));
         out
     }
 
@@ -4484,5 +4695,362 @@ mod tests {
             bad.join("\n")
         );
         assert!(counts.values().all(|c| c.0 >= 500), "{counts:?}");
+    }
+
+    /// Check 11d's trainer: it advertises 1 s after the radio is back, connects in 0.7 s and
+    /// discovers in 1.2 s; through the drop it does what `radio_off` says.
+    fn dropout11d(radio_off: crate::sim::RadioOff) -> crate::sim::Dropout {
+        crate::sim::Dropout {
+            boots_after_us: Some(SEC),
+            radio_off,
+            ..crate::sim::Dropout::default()
+        }
+    }
+
+    /// Check 11d in the simulator, the rider answering `answers` at once; `radio` switches the
+    /// simulator's radio (and maybe a fake blueutil beside it).
+    async fn run11d_with(
+        plan: Plan,
+        d: crate::sim::Dropout,
+        radio: impl Fn(&Sim) -> Option<&dyn Radio>,
+        interrupt_at_s: Option<u64>,
+    ) -> (Sim, Report) {
+        let sim = Sim::new(Plan {
+            answer_at_us: 0,
+            ..plan
+        })
+        .with_dropout(d);
+        let interrupt = async {
+            match interrupt_at_s {
+                Some(s) => {
+                    sleep(Duration::from_secs(s)).await;
+                    "SIGINT".to_string()
+                }
+                None => std::future::pending().await,
+            }
+        };
+        let report = drive_with(&sim, &sim, Procedure::Check11d, radio(&sim), interrupt).await;
+        (sim, report)
+    }
+
+    async fn run11d(
+        radio_off: crate::sim::RadioOff,
+        answers: &'static [&'static str],
+    ) -> (Sim, Report, Value) {
+        let plan = Plan {
+            answers,
+            ..Plan::default()
+        };
+        let (sim, report) = run11d_with(plan, dropout11d(radio_off), |s| Some(s), None).await;
+        let v = reanalysed(&sim, &report, Procedure::Check11d, "check11d");
+        (sim, report, v)
+    }
+
+    fn gap(v: &Value, k: usize) -> &Value {
+        &v["gaps"][k]
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_a_trainer_that_holds_is_resumed_after_every_gap() {
+        use crate::check11d::{FALLBACK, OFF, ON, RESUMED, WINDOW};
+        let (sim, report, v) = run11d(crate::sim::RadioOff::Holds, &["held"]).await;
+        assert_eq!(report.procedure, Ok(()));
+        assert_released(&sim, &report);
+        let gaps = v["gaps"].as_array().expect("gaps");
+        assert_eq!(gaps.len(), 4, "{v}");
+        for (k, g) in [2, 5, 15, 40].into_iter().enumerate() {
+            let row = gap(&v, k);
+            assert_eq!(row["g_s"], json!(g));
+            assert_eq!(
+                row["echo"],
+                json!({"page": 49, "status": "pass", "value_w": 150.0, "sequence": row["echo"]["sequence"]}),
+                "{row}"
+            );
+            assert_eq!(row["window"]["fe_states"], json!(["IN_USE"]));
+            assert_eq!(row["window"]["within_band_pct"], json!(100.0), "{row}");
+            assert!(
+                row["window"]["samples"].as_u64().is_some_and(|n| n >= 9),
+                "{row}"
+            );
+            assert_eq!(
+                (&row["predicate"], &row["path"], &row["answer"]),
+                (&json!("holds"), &json!("observed"), &json!("held"))
+            );
+            assert_eq!(row["overwrite_54"], json!("no"));
+            assert_eq!(
+                (&row["confirms"], &row["stale_echo"], &row["reset"]),
+                (&json!(true), &json!(false), &json!(false))
+            );
+            // The gap as P0 measures it: at least the radio's g s, plus the reconnect.
+            let measured_s = row["gap_s"].as_f64().expect("gap");
+            assert!(
+                (f64::from(g) + 2.5..f64::from(g) + 6.0).contains(&measured_s),
+                "{row}"
+            );
+        }
+        // Per gap: off with g, on, then the resume write; never a fallback.
+        let notes = sim.notes();
+        let mine: Vec<&[u8]> = notes
+            .iter()
+            .filter(|n| n.tag == WINDOW)
+            .map(|n| &n.bytes[..])
+            .collect();
+        assert_eq!(mine.iter().filter(|b| b[0] == OFF).count(), 4);
+        assert_eq!(mine.iter().filter(|b| **b == [ON]).count(), 4);
+        assert_eq!(mine.iter().filter(|b| **b == [RESUMED]).count(), 4);
+        assert!(!mine.contains(&&[FALLBACK][..]));
+        // Nothing is written from Bluetooth off to the resume but the requests: 71s, 54, 71s.
+        let off = event_at_bytes(&sim, WINDOW, &[OFF, 2]);
+        let resumed = event_at(&sim, WINDOW, RESUMED);
+        let between: Vec<(u8, u8)> = sim
+            .records()
+            .iter()
+            .filter(|r| !r.rx && r.at_us >= off && r.at_us < resumed)
+            .map(|r| (r.bytes[4], r.bytes[10]))
+            .collect();
+        assert!(between.iter().all(|(page, _)| *page == 70), "{between:?}");
+        assert_eq!(between.iter().filter(|(_, p)| *p == 54).count(), 1);
+        let first_after = controls(&sim.records())
+            .into_iter()
+            .find(|(t, _)| *t >= resumed)
+            .map(|c| c.1);
+        assert_eq!(first_after, Some(Control::Erg(150.0)));
+        let line = v["line"].as_str().expect("line");
+        assert!(
+            line.starts_with("| 11d | BLE-only drops while pedalling | 2 s: gap "),
+            "{line}"
+        );
+        // Two such runs confirm every gap: T_gap_max 40 s.
+        let text = fecap(&sim, &report);
+        let run = crate::check11d::outcomes(&text).expect("completed");
+        let d = crate::check11d::decide(&[run.clone(), run]);
+        assert_eq!(d.t_gap_max_s, Some(40));
+        assert!(d.t_gap_max_ms.is_some_and(|ms| ms >= 42_500), "{d:?}");
+    }
+
+    fn event_at_bytes(sim: &Sim, tag: &str, bytes: &[u8]) -> u64 {
+        sim.notes()
+            .iter()
+            .find(|n| n.tag == tag && n.bytes == bytes)
+            .expect("event")
+            .at_us
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_a_trainer_that_resets_falls_back_to_the_soft_start() {
+        let (sim, report, v) = run11d(crate::sim::RadioOff::Resets, &["dropped"]).await;
+        assert_eq!(report.procedure, Ok(()));
+        assert_released(&sim, &report);
+        for k in 0..4 {
+            let row = gap(&v, k);
+            assert_eq!(row["echo"]["page"], json!(48), "{row}");
+            assert_eq!(row["echo"]["value_w"], Value::Null, "{row}");
+            assert_eq!(row["window"]["fe_states"], json!(["READY"]), "{row}");
+            assert_eq!(
+                (&row["predicate"], &row["path"]),
+                (&json!("echo_not_erg"), &json!("soft_start"))
+            );
+            assert_eq!(
+                (&row["confirms"], &row["reset"]),
+                (&json!(false), &json!(true))
+            );
+        }
+        // The fallback is the release, then the soft start back to 150 W.
+        let fallback = event_at(&sim, crate::check11d::WINDOW, crate::check11d::FALLBACK);
+        let after: Vec<Control> = controls(&sim.records())
+            .into_iter()
+            .filter(|(t, _)| *t >= fallback)
+            .map(|c| c.1)
+            .take(8)
+            .collect();
+        assert_eq!(after[0], Control::Resistance(0.0));
+        assert_eq!(after[1], Control::Erg(0.0));
+        assert_eq!(after[7], Control::Erg(150.0), "{after:?}");
+        let run = crate::check11d::outcomes(&fecap(&sim, &report)).expect("completed");
+        let d = crate::check11d::decide(&[run.clone(), run]);
+        assert!(d.premise_refuted && d.t_gap_max_s.is_none(), "{d:?}");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_a_stale_echo_fails_p4_and_is_flagged() {
+        let (sim, report, v) = run11d(crate::sim::RadioOff::Stale, &["dropped"]).await;
+        assert_eq!(report.procedure, Ok(()));
+        let row = gap(&v, 0);
+        assert_eq!(row["echo"]["value_w"], json!(150.0), "{row}");
+        assert_eq!(row["window"]["fe_states"], json!(["IN_USE"]));
+        assert_eq!(
+            (&row["predicate"], &row["path"]),
+            (&json!("power"), &json!("soft_start"))
+        );
+        assert_eq!(
+            (&row["stale_echo"], &row["confirms"]),
+            (&json!(true), &json!(false))
+        );
+        let run = crate::check11d::outcomes(&fecap(&sim, &report)).expect("completed");
+        assert!(crate::check11d::decide(&[run.clone(), run]).stale_echo);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_records_whether_page_54_overwrites_page_71() {
+        let d = crate::sim::Dropout {
+            request54_overwrites: true,
+            ..dropout11d(crate::sim::RadioOff::Holds)
+        };
+        let plan = Plan {
+            answers: &["held"],
+            ..Plan::default()
+        };
+        let (sim, report) = run11d_with(plan, d, |s| Some(s), None).await;
+        assert_eq!(report.procedure, Ok(()));
+        let v = reanalysed(&sim, &report, Procedure::Check11d, "check11d");
+        assert_eq!(gap(&v, 0)["overwrite_54"], json!("yes"));
+        // The observe step reads the echo before page 54 is requested: the first gap holds.
+        assert_eq!(gap(&v, 0)["predicate"], json!("holds"));
+        // From the second gap on, page 71's last-page byte names 54, as left by the first gap's
+        // request; the resume's page 49 rewrites it, so each echo still names 49.
+        assert_eq!(gap(&v, 1)["echo"]["page"], json!(49));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_no_reconnect_is_a_result_and_ends_the_run() {
+        let d = crate::sim::Dropout {
+            boots_after_us: None,
+            ..dropout11d(crate::sim::RadioOff::Holds)
+        };
+        let plan = Plan {
+            answers: &["held"],
+            ..Plan::default()
+        };
+        let (sim, report) = run11d_with(plan, d, |s| Some(s), None).await;
+        assert_eq!(report.procedure, Ok(()));
+        assert!(report.release_error.is_some(), "the link is down");
+        let v = reanalysed(&sim, &report, Procedure::Check11d, "check11d");
+        assert_eq!(v["gaps"], json!([{"g_s": 2, "reconnect": "none"}]), "{v}");
+        let link: Vec<u8> = sim
+            .notes()
+            .iter()
+            .filter(|n| n.tag == crate::check11::LINK)
+            .map(|n| n.bytes[0])
+            .collect();
+        assert_eq!(link, [crate::check11::DETECTED, crate::check11::GAVE_UP]);
+        let run = crate::check11d::outcomes(&fecap(&sim, &report)).expect("completed");
+        assert_eq!(run[0].undecided, Some("no reconnect"));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_a_slow_rider_in_the_observe_window_aborts_released() {
+        // Bluetooth goes off about 36 s in and the trainer is back about 41 s in; the rider
+        // stops at 39 s, below 45 rpm by the first sample of the new link.
+        let plan = Plan {
+            answers: &["held"],
+            stop_at_us: Some(39 * SEC),
+            ..Plan::default()
+        };
+        let (sim, report) = run11d_with(
+            plan,
+            dropout11d(crate::sim::RadioOff::Holds),
+            |s| Some(s),
+            None,
+        )
+        .await;
+        let Err(Stop::Aborted(why)) = &report.procedure else {
+            panic!("{:?}", report.procedure);
+        };
+        assert!(why.contains("observe window"), "{why}");
+        assert_released(&sim, &report);
+        let v = reanalysed(&sim, &report, Procedure::Check11d, "check11d");
+        assert_eq!(v["gaps"], Value::Null);
+        assert!(
+            v["line"]
+                .as_str()
+                .is_some_and(|l| l.contains("no result: procedure aborted"))
+        );
+    }
+
+    /// The simulator's radio and a fake blueutil, switched together.
+    struct Both<'a>(&'a Sim, crate::bluetooth::Blueutil);
+
+    impl Radio for Both<'_> {
+        fn power(&self, on: bool) -> Result<(), String> {
+            self.1.power(on)?;
+            self.0.power(on)
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_never_leaves_bluetooth_off_on_a_signal_or_a_panic() {
+        use crate::bluetooth::tests::{calls, fake};
+        use crate::check11d::{OFF, WINDOW};
+        // Where the gaps start in an undisturbed run (the simulation is deterministic).
+        let plan = Plan {
+            answers: &["held"],
+            ..Plan::default()
+        };
+        let (sim, _) = run11d_with(
+            plan,
+            dropout11d(crate::sim::RadioOff::Holds),
+            |s| Some(s),
+            None,
+        )
+        .await;
+        let off = |g: u8| event_at_bytes(&sim, WINDOW, &[OFF, g]);
+        // A signal 2 s into the 15 s gap, and a panic 2 s into the 5 s one.
+        for (interrupt, panic_at) in [
+            (Some(off(15) / SEC + 2), None),
+            (None, Some(off(5) + 2 * SEC)),
+        ] {
+            let dir = tempfile::tempdir().expect("tmp");
+            let plan = Plan {
+                answers: &["held"],
+                panic_at_us: panic_at,
+                answer_at_us: 0,
+                ..Plan::default()
+            };
+            let sim = Sim::new(plan).with_dropout(dropout11d(crate::sim::RadioOff::Holds));
+            let radio = Both(&sim, fake(dir.path(), 0));
+            let interrupted = async {
+                match interrupt {
+                    Some(s) => {
+                        sleep(Duration::from_secs(s)).await;
+                        "SIGINT".to_string()
+                    }
+                    None => std::future::pending().await,
+                }
+            };
+            let report =
+                drive_with(&sim, &sim, Procedure::Check11d, Some(&radio), interrupted).await;
+            let expected = if interrupt.is_some() {
+                Stop::Interrupted("SIGINT".into())
+            } else {
+                Stop::Failed("procedure panicked".into())
+            };
+            assert_eq!(report.procedure, Err(expected));
+            // It stopped inside the gap: Bluetooth was off when it did, and is on again.
+            let notes = sim.notes();
+            let last = notes.iter().rfind(|n| n.tag == WINDOW).expect("stamp");
+            assert_eq!(last.bytes[0], OFF, "{last:?}");
+            let c = calls(dir.path());
+            let offs = c.iter().filter(|l| *l == "--power 0").count();
+            assert_eq!(c.len(), 2 * offs, "every off has its on: {c:?}");
+            assert_eq!(c.last().map(String::as_str), Some("--power 1"), "{c:?}");
+            // The release after it cannot reach the trainer (the link is down) and says so.
+            assert!(report.release_error.is_some());
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn check11d_needs_a_radio() {
+        let sim = Sim::new(Plan::default()).with_dropout(dropout11d(crate::sim::RadioOff::Holds));
+        let report = drive(&sim, &sim, Procedure::Check11d, std::future::pending()).await;
+        assert_eq!(
+            report.procedure,
+            Err(Stop::Failed(
+                "check 11d needs blueutil, and no radio was given".into()
+            ))
+        );
+        assert_eq!(
+            ctl(&sim),
+            [Control::Resistance(0.0), Control::Resistance(0.0)]
+        );
     }
 }

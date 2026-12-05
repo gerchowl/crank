@@ -100,8 +100,13 @@ pub async fn run(args: &Args) -> Result<Outcome> {
         Check::Scan => return scan_check(args).await,
         Check::Known => return known(args).await,
         Check::Reuse => return crate::reuse::run(args).await,
+        Check::Decide11d => return decide11d(args),
         _ => {}
     }
+    let radio = match radio_for(args.check, std::env::var_os("PATH").as_deref()) {
+        Ok(radio) => radio,
+        Err(blocked) => return Ok(blocked),
+    };
     let adapter = adapter().await?;
     let adv = BtleplugAdvertisements::new(adapter.clone());
     if args.check == Check::Check11c {
@@ -129,7 +134,8 @@ pub async fn run(args: &Args) -> Result<Outcome> {
                 format!("check 5 needs Cycling Power 2A63 on the NEO: {e}{released}").into(),
             );
         }
-        let (summary, e) = ride(args, p, s, &rider::Console::new()).await;
+        let radio = radio.as_ref().map(|b| b as &dyn crate::bluetooth::Radio);
+        let (summary, e) = ride(args, p, s, &rider::Console::new(), radio).await;
         ending = e;
         summary
     } else {
@@ -156,6 +162,8 @@ pub async fn run(args: &Args) -> Result<Outcome> {
             | Check::Check11a
             | Check::Check11b
             | Check::Check11c
+            | Check::Check11d
+            | Check::Decide11d
             | Check::Check12
             | Check::Reuse => {
                 unreachable!()
@@ -174,6 +182,21 @@ pub async fn run(args: &Args) -> Result<Outcome> {
     Ok(Outcome::of(path, ending))
 }
 
+/// The host's Bluetooth for `check`, from `path` (a `PATH` value): check 11d times its gaps by
+/// switching it itself, so without `blueutil` it refuses to start (blocked: the owner must act),
+/// before it scans for or touches the trainer. Every other check needs none.
+fn radio_for(
+    check: Check,
+    path: Option<&std::ffi::OsStr>,
+) -> std::result::Result<Option<crate::bluetooth::Blueutil>, Outcome> {
+    if check != Check::Check11d {
+        return Ok(None);
+    }
+    crate::bluetooth::Blueutil::find_in(path)
+        .map(Some)
+        .map_err(Outcome::Blocked)
+}
+
 /// Drive procedure `p` on `s`, close the link and summarise the run from its capture; the
 /// summary and how the run ended ([`rider::ending`]).
 async fn ride(
@@ -181,8 +204,9 @@ async fn ride(
     p: rider::Procedure,
     s: Session,
     op: &rider::Console,
+    radio: Option<&dyn crate::bluetooth::Radio>,
 ) -> (Value, rider::Ending) {
-    let report = rider::drive(&s, op, p, rider::signals()).await;
+    let report = rider::drive_with(&s, op, p, radio, rider::signals()).await;
     let identity = identity(&s);
     let dropped = s.pump_ended();
     let capture_path = s.capture_path.clone();
@@ -241,7 +265,7 @@ async fn cold(
     .await;
     let p = rider::Procedure::Check11c;
     let (summary, ending) = match opened {
-        Ok(s) => ride(args, p, s, &op).await,
+        Ok(s) => ride(args, p, s, &op, None).await,
         Err(stop) => {
             let report = rider::Report {
                 procedure: Err(stop),
@@ -346,6 +370,38 @@ fn analyse(args: &Args) -> Result<Outcome> {
     body.push('\n');
     std::fs::write(&dest, body)?;
     Ok(Outcome::Done(dest))
+}
+
+/// Offline: check 11d's `T_gap_max` decision (ADR-0002 §6.1.6) over its runs' captures, in run
+/// order (`--target RUN1/check11d.fecap,RUN2/check11d.fecap[,RUN3/check11d.fecap]`). A capture
+/// that gives no result (a run that did not complete, stamps that do not validate) is refused.
+fn decide11d(args: &Args) -> Result<Outcome> {
+    let targets = args
+        .target
+        .as_deref()
+        .ok_or("decide11d needs --target RUN1/check11d.fecap,RUN2/check11d.fecap[,RUN3/…]")?;
+    let paths: Vec<&str> = targets.split(',').filter(|p| !p.is_empty()).collect();
+    if !(2..=3).contains(&paths.len()) {
+        return Err(format!(
+            "decide11d needs two runs, and a third only where they disagreed; got {}",
+            paths.len()
+        )
+        .into());
+    }
+    let mut runs = Vec::new();
+    for path in &paths {
+        let text = std::fs::read_to_string(path)?;
+        runs.push(
+            crate::check11d::outcomes(&text).map_err(|why| format!("{path}: no result: {why}"))?,
+        );
+    }
+    let mut v = crate::check11d::decision_json(&crate::check11d::decide(&runs));
+    v["runs"] = json!(paths);
+    if let Some(line) = v["line"].as_str() {
+        println!("{line}");
+    }
+    let path = write_summary(&args.out, args.check, &v)?;
+    Ok(Outcome::Done(path))
 }
 
 fn short_id(id: &str) -> String {
@@ -1121,6 +1177,27 @@ mod tests {
 
     /// A `phase` sweep exits 0 only on PASS: FAIL is 6 and INCOMPLETE (a link drop, a partial
     /// sweep) is 4, each ending on its verdict line.
+    #[test]
+    fn check_11d_refuses_to_start_without_blueutil_and_only_it_needs_one() {
+        let empty = tempfile::tempdir().expect("tmp");
+        let path = empty.path().as_os_str();
+        let Err(blocked) = radio_for(Check::Check11d, Some(path)) else {
+            panic!("started without blueutil");
+        };
+        let (lines, status) = blocked.lines();
+        assert_eq!(status, 3);
+        assert!(
+            lines[0].starts_with("BLOCKED: blueutil not found on PATH"),
+            "{lines:?}"
+        );
+        assert!(matches!(radio_for(Check::Check11b, Some(path)), Ok(None)));
+        let dir = tempfile::tempdir().expect("tmp");
+        let b = crate::bluetooth::tests::fake(dir.path(), 0);
+        assert!(
+            matches!(radio_for(Check::Check11d, Some(dir.path().as_os_str())), Ok(Some(f)) if f == b)
+        );
+    }
+
     #[test]
     fn a_phase_sweep_exits_non_zero_unless_it_passes() {
         let path = PathBuf::from("out/phase.json");

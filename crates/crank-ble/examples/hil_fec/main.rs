@@ -5,7 +5,9 @@
 //! The Part B control checks (`check5`, `check6`, `check7`, `check8`, `check9`, `check12`) drive the
 //! trainer under a rider and always release it (`rider.rs`); `check10` holds the link while the
 //! operator tries a second central (`check10.rs`); `check11b` drops and reconnects the link
-//! (`check11.rs`); `docs/hil/part-b.md` is the runbook. `phase` sweeps the page-71 request's offset
+//! (`check11.rs`); `check11d` drops the BLE link alone by switching the host's Bluetooth off and
+//! on (`check11d.rs`, `bluetooth.rs`), and `decide11d` applies its `T_gap_max` rule across runs;
+//! `docs/hil/part-b.md` is the runbook. `phase` sweeps the page-71 request's offset
 //! after page 16 (`phase.rs`, #610; runbook `docs/hil/phase.md`).
 //! Each subcommand writes `<check>.fecap` (raw frames, both directions, the
 //! `crank-ble` capture format) and `<check>.json` into `--out`. Raw captures carry
@@ -16,9 +18,11 @@
 //! confirmed); 5 a Part B procedure completed but its release was NOT confirmed (the last line
 //! says so, with what the rider does; expected after an 11a or 11b drop); 6 a measurement
 //! completed with a FAIL verdict (`phase`; an INCOMPLETE sweep, e.g. after a link drop, is 4).
+mod bluetooth;
 mod check10;
 mod check11;
 mod check11ac;
+mod check11d;
 mod checks;
 mod cli;
 mod cps;

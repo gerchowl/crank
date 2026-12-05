@@ -5,7 +5,8 @@ script (app flow plus these checks) is [part-b-runbook.md](part-b-runbook.md). T
 against the Cycling Power measurement `2A63`), the control checks 6, 7, 8, 9 and 12, and check 10
 (a second central while connected; [below](#check-10-a-second-central-while-connected)) and checks 11a–c
 with the trainer unplugged ([11a](#check-11a-unplug-while-pedalling),
-[11b](#check-11b-the-unplugged-stop-dropout-and-reconnect), [11c](#check-11c-the-unplugged-cold-start)).
+[11b](#check-11b-the-unplugged-stop-dropout-and-reconnect), [11c](#check-11c-the-unplugged-cold-start)), and
+check 11d, BLE-only drops with the trainer plugged in ([below](#check-11d-ble-only-drops-while-pedalling-801)).
 Results go to a new `docs/hil/<date>-fec.md` in the
 format of [the Part A results](2026-10-14-fec.md): one "Results at a glance" row per check, which each
 run prints.
@@ -74,7 +75,7 @@ check's `.fecap`.
 | 11a | `hil_fec check11a --out DIR` | Trainer **plugged in**. 90 rpm at ERG 100 W (20 s); at the cue pull the mains plug and keep pedalling; answer `unplugged`; 30 s more (below) | 1.5 min |
 | 11b | `hil_fec check11b --out DIR` | Trainer **unplugged**. 90 rpm at ERG 100 W (20 s); released, stop and wait until the lights go out; pedal again to wake it; answer the lights question and type `y`; 90 rpm at 100 W again (20 s) (below) | 2–4 min |
 | 11c | `hil_fec check11c --out DIR` | Trainer **unplugged and off**. Type `y`, then at the cue start pedalling; the harness connects once it advertises; type `y`; soft start to 100 W, 20 s at 60 rpm, 20 s at 90 rpm (below) | 2 min |
-| 11d | `hil_fec check11d --out DIR` (#801, accepted 2026-12-04; not in `hil_fec` yet) | Trainer **plugged in**. 90 rpm at ERG 150 W throughout; the harness turns the host's Bluetooth off for 2, 5, 15 and 40 s in turn and reconnects; after each reconnect answer whether the resistance held (below) | 6 min per run, two runs |
+| 11d | `hil_fec check11d --out DIR` (#801, #806; needs `blueutil`) | Trainer **plugged in**. 90 rpm at ERG 150 W throughout; the harness turns the host's Bluetooth off for 2, 5, 15 and 40 s in turn and reconnects; after each reconnect answer whether the resistance held (below) | 6 min per run, two runs |
 
 Each run writes `DIR/<check>.fecap` (both directions, the `.fecap` format) and `DIR/<check>.json` with the
 procedure's outcome, the release, the identity, and `result` (below), and prints the result row.
@@ -102,7 +103,7 @@ hil_fec analyse --target docs/hil/captures/check6.fecap --out docs/hil/captures 
 ```
 
 `analyse` keeps the reply accounting it always wrote and adds `part_b` (the same `result`) for a capture
-named `check5`, `check6`, `check7`, `check8`, `check9`, `check10`, `check11a`, `check11b`, `check11c` or `check12`, and prints the row again.
+named `check5`, `check6`, `check7`, `check8`, `check9`, `check10`, `check11a`, `check11b`, `check11c`, `check11d` or `check12`, and prints the row again.
 
 | Check | What `result` reports (method text is in the JSON) | ADR-0002 |
 |---|---|---|
@@ -605,56 +606,84 @@ The row reads `from the start cue: advertising +… s, connected +… s, first p
 
 ### Check 11d: BLE-only drops while pedalling (#801)
 
-ADR-0002 §6.1 proposes resuming ERG after a link drop from what the trainer reports, instead of the soft start. It
+ADR-0002 §6.1 specifies resuming ERG after a link drop from what the trainer reports, instead of the soft start. It
 rests on an unmeasured assumption: that the NEO keeps its ERG target through a drop of the BLE link alone (mains
 power on, flywheel turning). Check 11b power-cycles the trainer and check 11a keeps the link, so neither shows it.
-`check11d` drops only the link, from the host side, and records what the NEO reports when crank comes back. It is a
-design check: `hil_fec` gets the subcommand in step 2 of ADR-0002 §6.1.7, after the amendment is accepted.
+`check11d` drops only the link, from the host side, and records what the NEO reports when crank comes back. It is
+step 2 of ADR-0002 §6.1.7 (#806); its result decides `T_gap_max` (§6.1.6).
 
-**Procedure** (`rider.rs` `check11d`, to be written). It needs `blueutil` on `PATH` (nixpkgs), and refuses to start
-without it (`blueutil not found`): the harness must time the gap itself. The trainer is plugged in. The steps:
+**Procedure** (`rider.rs` `check11d`, `drop_and_back`). It needs `blueutil` on `PATH` (nixpkgs; the devShell has it
+on macOS), and refuses to start without it, before it scans for the trainer (`BLOCKED: blueutil not found on PATH: …`,
+exit status 3): the harness must time the gap itself. The trainer is plugged in. The steps:
 
 1. ERG at **150 W** by the harness's soft start, then 30 s at 90 rpm, under the usual guards.
 2. For each gap g in 2, 5, 15 and 40 s, in that order:
-   - the cue *keep pedalling at 90 rpm, Bluetooth goes off now*, then `blueutil --power 0` (stamped
-     `# check11d <us> 01 <g>`);
-   - after g s, `blueutil --power 1` (stamped `02`), then a scan and a connect;
-   - then the observe step of ADR-0002 §6.1.1, before any write: up to three page-70 requests for page 71, each
-     awaited 0.3 s, collecting page 25 meanwhile (stamped `03` with the reply, or `04` for none);
+   - the cue *keep pedalling at about 90 rpm: Bluetooth goes off now for g s*, then `blueutil --power 0` (stamped
+     `# check11d <us> 01 <g>`, before the switch). The drop, once the link reports it, is stamped `# link <us> 01`;
+   - after g s, `blueutil --power 1` (stamped `02`), then a scan and a connect, each phase stamped as in check 11b
+     (`# link` `02` seen, `03` connected, `04` discovered and subscribed; `06` when 60 s run out, `07` when the scan
+     ends or the connect fails, which fails the run);
+   - then the observe step of ADR-0002 §6.1.1, before any write: up to three page-70 requests for page 71, the n-th
+     0.3 s × n after the first while unanswered, collecting page 25 meanwhile; it ends with the reply and a page 25,
+     or 0.9 s after the first request (stamped `03` with a reply, `04` without);
    - 3 s with no write, reading page 25 and page 16;
-   - a page-70 request for page 54 and then one for page 71 (the overwrite question of §4.2).
-3. The harness judges the §6.1.2 predicate live, with `T_gap_max` unbounded and `reengage_rpm` = 45.
-   - **When it holds:** page 49 at 150 W (the observed resume under test, stamped `05`), and 20 s at 90 rpm.
-   - **Otherwise:** the release, then the soft start back to 150 W (stamped `06`), as check 11b does after its
-     reconnect.
+   - a page-70 request for page 54 and, 0.25 s later, the same requests for page 71 (the overwrite question of §4.2).
+3. The harness judges the §6.1.2 predicate live, with the engine's own function (`crank_engine::erg::resume`):
+   P0 eligible (the last write before the drop was page 49 at 150 W), `T_gap_max` unbounded, P1's set {150 W},
+   `reengage_rpm` = 45 (`ErgTuning`'s default). It reads the capture exactly as `analyse` does (`check11d::judge`).
+   - **When it holds:** page 49 at 150 W (the observed resume under test, stamped `05` before the write), and 20 s at
+     90 rpm.
+   - **Otherwise:** the release, then the soft start back to 150 W (stamped `06` before the release), as check 11b
+     does after its reconnect.
 
-   Then the question *Did the resistance stay the same while Bluetooth was off?* (`held`, `dropped`, `unsure`; stamped
-   `# answer-held`), and 20 s at 90 rpm before the next gap.
+   Then the question *Did the resistance stay the same while Bluetooth was off?* (`held`, `dropped`, `unsure`, within
+   3 min; stamped `# answer-held`), and 20 s at 90 rpm before the next gap.
 4. The usual release.
 
-**Guards.** The usual guards run on every link. In the observe window, a page 25 below 45 rpm or 2 s without page 25
-releases at once and aborts the run: the rider was cued to keep pedalling, so a slow sample is a breach of the
-procedure, not a result. A gap with no reconnect within 60 s of `02` is a result (`no reconnect`), and the run then
-ends released.
+**Guards.** The usual guards run on every link, but none while the link is down on purpose (from `01` to the
+reconnect). From the reconnect to the decision (the observe window: the observe step, the 3 s, the page-54 and page-71
+requests), a page 25 below 45 rpm (or without cadence) or 2 s without page 25 releases at once and aborts the run:
+the rider was cued to keep pedalling, so a slow sample is a breach of the procedure, not a result. A link that did not
+drop while Bluetooth was off aborts the run too. A gap with no reconnect within 60 s of `02` is a result
+(`no reconnect`), and the run then ends: its release cannot reach the trainer (the link is down), so the run ends on
+`DONE, but the release was NOT confirmed` (exit status 5), and the rider stops pedalling as that line says.
 
-**Result** (per gap, in each run):
+**Bluetooth is never left off.** Bluetooth is switched off only through a guard that switches it on again when it is
+dropped (`bluetooth::Off`): when the gap ends, and on a guard's stop, a panic, or SIGINT, SIGTERM or SIGHUP in the
+gap, before the release is written. Only a SIGKILL or a power loss bypasses it: then run `blueutil --power 1` by hand.
 
-- the link: when the drop was seen after `01`, and from `02` the scan, connect and first page 25 (as 11b's phases);
-  the gap as ADR-0002 §6.1.2 P0 measures it, from the last page 25 before the drop to the first after it;
-- the echo: last page, status, value in W and sequence, or `none`;
-- in the 3 s window: the FE states, target-limit codes, sample count, mean power and its share within ±max(10 %, 10 W)
-  of 150 W, and the lowest cadence;
-- the predicate: `holds`, or the first failed clause by §6.1.5's `reason` names;
+**Validation** (`check11d::check11d`, live and offline), else `unknown: <the breach>`: per gap `01 g` with g the next
+of 2, 5, 15, 40 s, `02`, `03` or `04`, `05` or `06`, in that order (a gap without a reconnect ends after `02` and is
+the last); the link stamps as a state machine, the drop between `01` and `02` and no trainer frame after it until
+`02`; no control write from `01` to the decision; the first write after the decision page 49 at 150 W (`05`) or
+page 48 at 0 % (`06`); the decision and `03`/`04` agree with the predicate and the reply recomputed from the capture;
+at most one answer per gap, after its decision; the last write before the first gap page 49 at 150 W.
+
+**Result** (per gap, `gaps[]` in the JSON; the row joins them):
+
+- the link: the drop after `01` (`drop_after_off_s`), and from `02` the scan, connect, discovery and first page 25 (as
+  11b's phases); the gap as ADR-0002 §6.1.2 P0 measures it (`gap_s`), from the last page 25 before the drop to the
+  first after it;
+- the echo: last page, status, value in W (page 49) and sequence, or none;
+- the window, from `02` to the page-54 request: the FE states (pages 16 and 25), target-limit codes, sample count, mean
+  power and its share within ±max(10 %, 10 W) of 150 W, and the lowest cadence;
+- the predicate: `holds`, or the first failed clause by §6.1.5's `reason` names; the path taken (`observed` or
+  `soft_start`);
 - the rider's answer;
-- `54 overwrites 71`: `yes` (the last-page byte reads `0x36`), `no` (it still reads `0x31`), or `unknown` (no reply).
+- `54 overwrites 71`: `yes` (the last-page byte of the first page 71 after the request reads `0x36`), `no` (it still
+  reads `0x31`), `other (…)`, or `unknown` (no reply);
+- for the decision below: `confirms`, `stale_echo` and `reset` (each defined in the table).
 
-**What it decides** (ADR-0002 §6.1.6): a g is confirmed only when both runs confirm it. Where the two runs disagree
-on a g, a third run of that g may be asked; it confirms g only if it confirms and the disagreement has a cause in the
-capture (an `unsure` answer, or a reconnect that never came).
+**What it decides** (ADR-0002 §6.1.6), applied by
+`hil_fec decide11d --target RUN1/check11d.fecap,RUN2/check11d.fecap[,RUN3/check11d.fecap] --out DIR` (offline, the runs
+in order; it writes `DIR/decide11d.json` and prints its line; a capture without a result is refused): a g is confirmed
+only when both runs confirm it. Where the two runs disagree on a g, a third run of that g may be asked; it confirms g
+only if it confirms and the disagreement has a cause in the capture (an `unsure` answer, or a reconnect that never
+came). `decide11d` lists those gaps as `third_run_for_s` until a third run is given.
 
 | Outcome over both runs | Decision |
 |---|---|
-| A gap g with echo page 49 at 150 W `Pass`, FE state `IN_USE`, P4 holding and `held`, in both runs | the NEO holds ERG through a BLE-only drop of g s; `T_gap_max` = the largest g confirmed together with every smaller g |
+| A gap g with echo page 49 at 150 W `Pass`, FE state `IN_USE`, P4 holding and `held`, in both runs | the NEO holds ERG through a BLE-only drop of g s; `T_gap_max` = the largest g confirmed together with every smaller g (`t_gap_max_ms`: the shortest gap of a confirming run at that g, as P0 measures it) |
 | No echo, echo `0x30`, or FE state `READY` after every gap | the NEO resets its control on a link drop; §6.1 is withdrawn |
 | Echo page 49 at 150 W while P2 or P4 fails, or the answer is `dropped` | a stale echo exists on the NEO (FMEA FM-STEADY-28); §6.1 is amended with the numbers before the engine work |
 | Not monotone (e.g. 2 s fails, 5 s holds), or the two runs disagree on a g (and no third run confirms it, above) | `T_gap_max` stays below the smallest g not confirmed; none if 2 s is not confirmed (ADR-0002 §6.1.6) |

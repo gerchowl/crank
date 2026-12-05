@@ -50,6 +50,10 @@ pub enum Check {
     Check11b,
     /// Check 11c: the unplugged cold start, then the connect (rider).
     Check11c,
+    /// Check 11d: BLE-only drops while pedalling (rider; switches the host's Bluetooth).
+    Check11d,
+    /// Check 11d across its runs: the `T_gap_max` decision of ADR-0002 §6.1.6 (offline).
+    Decide11d,
     /// Check 12: ERG 200 W → `Free` release (rider).
     Check12,
     /// Handle reuse: adapter lookup or scan, per connect (#468, ADR-0002 §5.1.2).
@@ -57,7 +61,7 @@ pub enum Check {
 }
 
 impl Check {
-    const ALL: [(&'static str, Self); 23] = [
+    const ALL: [(&'static str, Self); 25] = [
         ("scan", Self::Scan),
         ("known", Self::Known),
         ("idle", Self::Idle),
@@ -79,6 +83,8 @@ impl Check {
         ("check11a", Self::Check11a),
         ("check11b", Self::Check11b),
         ("check11c", Self::Check11c),
+        ("check11d", Self::Check11d),
+        ("decide11d", Self::Decide11d),
         ("check12", Self::Check12),
         ("reuse", Self::Reuse),
     ];
@@ -95,6 +101,7 @@ impl Check {
             Self::Check11a => Some(Procedure::Check11a),
             Self::Check11b => Some(Procedure::Check11b),
             Self::Check11c => Some(Procedure::Check11c),
+            Self::Check11d => Some(Procedure::Check11d),
             Self::Check12 => Some(Procedure::Check12),
             _ => None,
         }
@@ -119,12 +126,13 @@ pub struct Args {
     pub scan_secs: u64,
     /// Idle duration in seconds.
     pub idle_secs: u64,
-    /// Platform id (`known`) or capture path (`redact`).
+    /// Platform id (`known`), capture path (`redact`, `analyse`), or check 11d's captures, comma
+    /// separated (`decide11d`).
     pub target: Option<String>,
 }
 
 /// Usage text.
-pub const USAGE: &str = "usage: hil_fec <scan|known|idle|check1|check2|check3|latency|check4|spacing|phase|redact|analyse|check5|check6|check7|check8|check9|check10|check11a|check11b|check11c|check12|reuse> \
+pub const USAGE: &str = "usage: hil_fec <scan|known|idle|check1|check2|check3|latency|check4|spacing|phase|redact|analyse|check5|check6|check7|check8|check9|check10|check11a|check11b|check11c|check11d|decide11d|check12|reuse> \
 [--out DIR] [--scan-secs N] [--idle-secs N] [--target ID_OR_PATH]";
 
 fn number(flag: &str, text: &str) -> Result<u64, String> {
@@ -210,6 +218,7 @@ mod tests {
             ("check11a", Procedure::Check11a),
             ("check11b", Procedure::Check11b),
             ("check11c", Procedure::Check11c),
+            ("check11d", Procedure::Check11d),
             ("check12", Procedure::Check12),
         ] {
             let a = parse(args(&[name, "--out", "/x"]), Path::new("/o")).expect("parses");
