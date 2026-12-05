@@ -388,11 +388,16 @@ fn decide11d(args: &Args) -> Result<Outcome> {
         )
         .into());
     }
+    distinct_paths(&paths)?;
+    let texts = paths
+        .iter()
+        .map(std::fs::read_to_string)
+        .collect::<std::io::Result<Vec<String>>>()?;
+    crate::check11d::distinct(&texts.iter().map(String::as_str).collect::<Vec<_>>())?;
     let mut runs = Vec::new();
-    for path in &paths {
-        let text = std::fs::read_to_string(path)?;
+    for (path, text) in paths.iter().zip(&texts) {
         runs.push(
-            crate::check11d::outcomes(&text).map_err(|why| format!("{path}: no result: {why}"))?,
+            crate::check11d::outcomes(text).map_err(|why| format!("{path}: no result: {why}"))?,
         );
     }
     let mut v = crate::check11d::decision_json(&crate::check11d::decide(&runs));
@@ -402,6 +407,19 @@ fn decide11d(args: &Args) -> Result<Outcome> {
     }
     let path = write_summary(&args.out, args.check, &v)?;
     Ok(Outcome::Done(path))
+}
+
+/// `Err` when two of `paths` name one file (after resolving links and `..`): one run given twice.
+fn distinct_paths(paths: &[&str]) -> Result<()> {
+    let mut seen: Vec<std::path::PathBuf> = Vec::new();
+    for (i, p) in paths.iter().enumerate() {
+        let real = std::fs::canonicalize(p).map_err(|e| format!("{p}: {e}"))?;
+        if let Some(j) = seen.iter().position(|s| *s == real) {
+            return Err(format!("runs {} and {} are the same file: {p}", j + 1, i + 1).into());
+        }
+        seen.push(real);
+    }
+    Ok(())
 }
 
 fn short_id(id: &str) -> String {
@@ -1195,6 +1213,29 @@ mod tests {
         let b = crate::bluetooth::tests::fake(dir.path(), 0);
         assert!(
             matches!(radio_for(Check::Check11d, Some(dir.path().as_os_str())), Ok(Some(f)) if f == b)
+        );
+    }
+
+    #[test]
+    fn decide11d_refuses_one_file_given_twice() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let (a, b) = (dir.path().join("a.fecap"), dir.path().join("b.fecap"));
+        std::fs::write(&a, "").expect("a");
+        std::fs::write(&b, "").expect("b");
+        let s = |p: &std::path::Path| p.display().to_string();
+        let same = format!(
+            "{}/../{}/a.fecap",
+            s(dir.path()),
+            dir.path()
+                .file_name()
+                .and_then(|n| n.to_str())
+                .expect("name")
+        );
+        assert!(distinct_paths(&[&s(&a), &s(&b)]).is_ok());
+        let e = distinct_paths(&[&s(&a), &s(&b), &same]).expect_err("a twice");
+        assert!(
+            e.to_string().starts_with("runs 1 and 3 are the same file"),
+            "{e}"
         );
     }
 

@@ -312,7 +312,8 @@ pub struct Outcome {
     /// Confirms g (§6.1.6): echo page 49 at [`TARGET_W`] with `Pass`, FE state `IN_USE`, P4
     /// holding, and the rider's `held`.
     pub confirms: bool,
-    /// Why it does not confirm while deciding nothing for g: `unsure`, or `no reconnect`.
+    /// Why it does not confirm while deciding nothing for g, a cause in the capture (ADR-0002
+    /// §6.1.6): `unsure`, `no reconnect`, or [`NOT_RUN`].
     pub undecided: Option<&'static str>,
     /// A stale echo: page 49 at [`TARGET_W`] echoed while P2 or P4 fails or the rider answers
     /// `dropped`.
@@ -323,26 +324,14 @@ pub struct Outcome {
     pub gap_ms: Option<u64>,
 }
 
-/// The FE state code as the ANT+ FE profile names it.
-fn fe_name(code: u8) -> &'static str {
-    match code {
-        1 => "ASLEEP",
-        2 => "READY",
-        3 => "IN_USE",
-        4 => "FINISHED",
-        _ => "reserved",
-    }
+/// The FE state code by the name [`FeState`] gives it (`InUse`, `Ready`, `Other(5)`, …).
+fn fe_name(code: u8) -> String {
+    format!("{:?}", FeState::from(code))
 }
 
+/// The page-71 status byte by the name [`CommandStatus`] gives it (`Pass`, `NotSupported`, …).
 fn status_name(code: u8) -> String {
-    match code {
-        0 => "pass".into(),
-        1 => "fail".into(),
-        2 => "not supported".into(),
-        3 => "rejected".into(),
-        4 => "pending".into(),
-        c => format!("0x{c:02X}"),
-    }
+    format!("{:?}", CommandStatus::from(code))
 }
 
 /// Whether the page-54 request overwrote page 71's last-page byte: the first page 71 after it.
@@ -624,6 +613,42 @@ pub fn outcomes(text: &str) -> Result<Vec<Outcome>, String> {
     rows(&tl).map(|(_, o)| o)
 }
 
+/// The cause of a gap a completed run never reached: an earlier gap gave up its reconnect, which
+/// ends the run (ADR-0002 §6.1.6 names "a reconnect that never came" as a cause in the capture).
+pub const NOT_RUN: &str = "not run (an earlier gap had no reconnect)";
+
+/// The run's identity: its page-81 serial(s) and when it finished (Unix s). Two captures with the
+/// same identity are one run (a copy), whatever their paths.
+pub fn identity(text: &str) -> (Vec<[u8; 4]>, Option<u64>) {
+    let mut serials: Vec<[u8; 4]> = crate::partb::serials(&crate::frames::parse_capture(text))
+        .into_iter()
+        .map(|(_, s)| s)
+        .collect();
+    serials.sort_unstable();
+    serials.dedup();
+    (serials, crate::partb::finished_in(text))
+}
+
+/// `Err` naming the first two captures of `texts` (in run order) that are the same run: the
+/// same page-81 serial(s) and the same finished stamp.
+///
+/// # Errors
+///
+/// Which runs are one.
+pub fn distinct(texts: &[&str]) -> Result<(), String> {
+    let ids: Vec<_> = texts.iter().map(|t| identity(t)).collect();
+    for (i, a) in ids.iter().enumerate() {
+        if let Some(j) = ids[i + 1..].iter().position(|b| a.1.is_some() && a == b) {
+            return Err(format!(
+                "runs {} and {} are the same run (same trainer serial and finished stamp)",
+                i + 1,
+                i + j + 2
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// §6.1.6's decision over the runs of check 11d.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Decision {
@@ -648,25 +673,35 @@ pub struct Decision {
 ///
 /// A g is confirmed when both of the first two runs confirm it. Where they disagree, it is
 /// confirmed only by a third run that confirms it, and only when the run that did not confirm has
-/// a cause in its capture (an `unsure` answer, or no reconnect); otherwise not. `T_gap_max` is
-/// the largest g confirmed together with every smaller g, so a result that is not monotone stays
-/// below the smallest g not confirmed, and there is none when 2 s is not confirmed.
+/// a cause in its capture (an `unsure` answer, no reconnect, or [`NOT_RUN`]: a gap after one
+/// without a reconnect, which ended that run); otherwise not. `T_gap_max` is the largest g
+/// confirmed together with every smaller g, so a result that is not monotone stays below the
+/// smallest g not confirmed, and there is none when 2 s is not confirmed.
 pub fn decide(runs: &[Vec<Outcome>]) -> Decision {
-    fn of(run: Option<&Vec<Outcome>>, g: u8) -> Option<&Outcome> {
-        run.and_then(|r| r.iter().find(|o| o.g_s == g))
+    /// The run's outcome at g; a gap the run never reached is [`NOT_RUN`].
+    fn of(run: Option<&Vec<Outcome>>, g: u8) -> Option<Outcome> {
+        let run = run?;
+        Some(run.iter().find(|o| o.g_s == g).cloned().unwrap_or(Outcome {
+            g_s: g,
+            confirms: false,
+            undecided: Some(NOT_RUN),
+            stale: false,
+            reset: false,
+            gap_ms: None,
+        }))
     }
     let mut confirmed = Vec::new();
     let mut third_run_for = Vec::new();
     for g in GAPS_S {
         let (a, b) = (of(runs.first(), g), of(runs.get(1), g));
-        let yes = |o: Option<&Outcome>| o.is_some_and(|o| o.confirms);
-        match (yes(a), yes(b)) {
+        let yes = |o: &Option<Outcome>| o.as_ref().is_some_and(|o| o.confirms);
+        match (yes(&a), yes(&b)) {
             (true, true) => confirmed.push(g),
             (true, false) | (false, true) => {
-                let failing = if yes(a) { b } else { a };
+                let failing = if yes(&a) { b } else { a };
                 if failing.is_some_and(|o| o.undecided.is_some()) {
                     match runs.get(2) {
-                        Some(third) if yes(of(Some(third), g)) => confirmed.push(g),
+                        Some(third) if yes(&of(Some(third), g)) => confirmed.push(g),
                         Some(_) => {}
                         None => third_run_for.push(g),
                     }
@@ -816,15 +851,19 @@ mod tests {
             (Some(5), vec![15])
         );
         // A third run that confirms 15 s confirms it.
-        let d = decide(&[run([true; 4]), second.clone(), vec![o(15, true)]]);
+        let d = decide(&[run([true; 4]), second.clone(), run([true; 4])]);
         assert_eq!((d.t_gap_max_s, d.third_run_for.clone()), (Some(40), vec![]));
         // A third run that does not confirm it leaves it unconfirmed.
-        let d = decide(&[run([true; 4]), second.clone(), vec![o(15, false)]]);
+        let d = decide(&[
+            run([true; 4]),
+            second.clone(),
+            run([true, true, false, true]),
+        ]);
         assert_eq!(d.t_gap_max_s, Some(5));
         // A disagreement without a cause (a plain `dropped`, say) is not rescued by a third run.
         let mut plain = run([true; 4]);
         plain[2] = o(15, false);
-        let d = decide(&[run([true; 4]), plain, vec![o(15, true)]]);
+        let d = decide(&[run([true; 4]), plain, run([true; 4])]);
         assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![]));
         // No reconnect is a cause too, and a missing run decides nothing.
         let mut lost = run([true; 4]);
@@ -836,6 +875,58 @@ mod tests {
         let d = decide(&[run([true; 4]), lost]);
         assert_eq!(d.third_run_for, vec![40]);
         assert_eq!(decide(&[run([true; 4])]).t_gap_max_s, None);
+    }
+
+    #[test]
+    fn gaps_after_a_reconnect_that_never_came_can_be_confirmed_by_a_third_run() {
+        // Run 2 gave up at 15 s, so it never ran 40 s: both have a cause in its capture.
+        let gave_up = vec![
+            o(2, true),
+            o(5, true),
+            Outcome {
+                undecided: Some("no reconnect"),
+                gap_ms: None,
+                ..o(15, false)
+            },
+        ];
+        let d = decide(&[run([true; 4]), gave_up.clone()]);
+        assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![15, 40]));
+        let d = decide(&[run([true; 4]), gave_up.clone(), run([true; 4])]);
+        assert_eq!(
+            (d.t_gap_max_s, d.confirmed.clone()),
+            (Some(40), GAPS_S.to_vec())
+        );
+        // A third run that confirms only 15 s leaves 40 s unconfirmed: T_gap_max 15 s.
+        let d = decide(&[
+            run([true; 4]),
+            gave_up.clone(),
+            run([true, true, true, false]),
+        ]);
+        assert_eq!(d.t_gap_max_s, Some(15));
+        // Neither run reached 40 s: no disagreement, nothing a third run can rescue.
+        let d = decide(&[gave_up.clone(), gave_up]);
+        assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![]));
+    }
+
+    #[test]
+    fn two_captures_of_one_run_are_refused() {
+        let capture = |serial: u8, finished: u64| {
+            let mut f = [0xa4, 9, 0x4e, 5, 0x51, 0xff, 0xff, 1, serial, 0, 0, 0, 0];
+            f[12] = f[..12].iter().fold(0, |x, v| x ^ v);
+            format!(
+                "{} rx {}\n{}{finished}\n",
+                100,
+                crate::frames::hex(&f),
+                crate::partb::FINISHED
+            )
+        };
+        let (a, b, c) = (capture(7, 1_000), capture(7, 2_000), capture(8, 1_000));
+        assert_eq!(distinct(&[&a, &b, &c]), Ok(()));
+        let copy = a.clone();
+        assert_eq!(
+            distinct(&[&a, &b, &copy]),
+            Err("runs 1 and 3 are the same run (same trainer serial and finished stamp)".into())
+        );
     }
 
     #[test]

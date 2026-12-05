@@ -650,7 +650,11 @@ drop while Bluetooth was off aborts the run too. A gap with no reconnect within 
 
 **Bluetooth is never left off.** Bluetooth is switched off only through a guard that switches it on again when it is
 dropped (`bluetooth::Off`): when the gap ends, and on a guard's stop, a panic, or SIGINT, SIGTERM or SIGHUP in the
-gap, before the release is written. Only a SIGKILL or a power loss bypasses it: then run `blueutil --power 1` by hand.
+gap, before the release is written. Switching it on is tried up to 3 times, 0.5 s apart, and each `blueutil` call is
+killed after 5 s (a hung call counts as failed). If it is still off after that, the operator is told at once on every
+path, the signal path included (a line starting `ALERT: Bluetooth is still OFF`, telling them to run `blueutil --power 1`, on the window
+and on stderr), and a gap that ends normally stops the run with the same text. Only a SIGKILL or a power loss bypasses the
+guard: then run `blueutil --power 1` by hand.
 
 **Validation** (`check11d::check11d`, live and offline), else `unknown: <the breach>`: per gap `01 g` with g the next
 of 2, 5, 15, 40 s, `02`, `03` or `04`, `05` or `06`, in that order (a gap without a reconnect ends after `02` and is
@@ -679,7 +683,14 @@ at most one answer per gap, after its decision; the last write before the first 
 in order; it writes `DIR/decide11d.json` and prints its line; a capture without a result is refused): a g is confirmed
 only when both runs confirm it. Where the two runs disagree on a g, a third run of that g may be asked; it confirms g
 only if it confirms and the disagreement has a cause in the capture (an `unsure` answer, or a reconnect that never
-came). `decide11d` lists those gaps as `third_run_for_s` until a third run is given.
+came). `decide11d` lists those gaps as `third_run_for_s` until a third run is given. A run that had no reconnect at a gap
+ends there, so it never runs the larger gaps: each of them counts in that run as not confirmed with a cause in its capture
+(the reconnect that never came), exactly as the gap that gave up. Where the other run confirms them, a third run may
+confirm them; where neither run reached a gap, it stays unconfirmed, and by "the largest g confirmed together with every
+smaller g" `T_gap_max` stays below it. `decide11d` refuses a `--target` list that names one run twice: the same file
+(after resolving links), or two captures with the same page-81 serial and the same `# hil_fec finished:` stamp (a copy).
+The FE states and the page-71 status in the rows use the names of `crank_devices::FeState` and `CommandStatus` (`InUse`,
+`Ready`, `Pass`, …).
 
 | Outcome over both runs | Decision |
 |---|---|

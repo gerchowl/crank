@@ -440,6 +440,26 @@ mod tests {
     }
 
     #[test]
+    fn the_sample_count_the_span_and_the_power_share_hold_at_their_boundaries() {
+        // Three samples over exactly 1 s decide (the span is "≥ 1 s").
+        let three = vec![p25(0, 150, 90), p25(500, 150, 90), p25(1000, 150, 90)];
+        assert!(decides(&three));
+        assert_eq!(with(three), Ok(600));
+        // Two samples never decide, however long they span.
+        let two = vec![p25(0, 150, 90), p25(2000, 150, 90)];
+        assert!(!decides(&two));
+        assert_eq!(with(two), Err(Reason::TooFewSamples));
+        // Exactly 8 of 10 in the band is the 80 % P4 asks for; 7 of 10 is not.
+        let mut ten: Vec<Reading> = (0..10).map(|i| p25(i * 350, 150, 90)).collect();
+        ten[0].power_w = Some(100);
+        ten[1].power_w = Some(100);
+        assert_eq!(band_share(&ten, 150.0), Some(0.8));
+        assert_eq!(with(ten.clone()), Ok(600));
+        ten[2].power_w = Some(100);
+        assert_eq!(with(ten), Err(Reason::Power));
+    }
+
+    #[test]
     fn the_first_failed_clause_is_named() {
         let mut r = window(80);
         r[0].fe_state = Some(FeState::Ready);

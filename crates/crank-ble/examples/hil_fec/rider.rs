@@ -4763,10 +4763,10 @@ mod tests {
             assert_eq!(row["g_s"], json!(g));
             assert_eq!(
                 row["echo"],
-                json!({"page": 49, "status": "pass", "value_w": 150.0, "sequence": row["echo"]["sequence"]}),
+                json!({"page": 49, "status": "Pass", "value_w": 150.0, "sequence": row["echo"]["sequence"]}),
                 "{row}"
             );
-            assert_eq!(row["window"]["fe_states"], json!(["IN_USE"]));
+            assert_eq!(row["window"]["fe_states"], json!(["InUse"]));
             assert_eq!(row["window"]["within_band_pct"], json!(100.0), "{row}");
             assert!(
                 row["window"]["samples"].as_u64().is_some_and(|n| n >= 9),
@@ -4845,7 +4845,7 @@ mod tests {
             let row = gap(&v, k);
             assert_eq!(row["echo"]["page"], json!(48), "{row}");
             assert_eq!(row["echo"]["value_w"], Value::Null, "{row}");
-            assert_eq!(row["window"]["fe_states"], json!(["READY"]), "{row}");
+            assert_eq!(row["window"]["fe_states"], json!(["Ready"]), "{row}");
             assert_eq!(
                 (&row["predicate"], &row["path"]),
                 (&json!("echo_not_erg"), &json!("soft_start"))
@@ -4877,7 +4877,7 @@ mod tests {
         assert_eq!(report.procedure, Ok(()));
         let row = gap(&v, 0);
         assert_eq!(row["echo"]["value_w"], json!(150.0), "{row}");
-        assert_eq!(row["window"]["fe_states"], json!(["IN_USE"]));
+        assert_eq!(row["window"]["fe_states"], json!(["InUse"]));
         assert_eq!(
             (&row["predicate"], &row["path"]),
             (&json!("power"), &json!("soft_start"))
