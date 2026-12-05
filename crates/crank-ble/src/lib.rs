@@ -27,6 +27,7 @@ pub use pairing::Pairing;
 pub use reconnect::*;
 #[cfg(feature = "replay")]
 pub use replay::ReplayTrainer;
+pub use telemetry::echo as echo_control;
 fn protocol(error: impl std::fmt::Display, kind: ProtocolErrorKind) -> DeviceError {
     DeviceError::Protocol {
         kind,

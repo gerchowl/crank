@@ -107,7 +107,7 @@ OUT=~/crank-captures/$(date +%F)-partb
 mkdir -p "$OUT"
 ```
 
-`hil_fec` is not on `PATH`: every command below runs it as `"$H"`. Run the checks **in this order (5, 6, 7, 8, 9, 12, then 10, 11a, 11b and 11c), with the same `--out`**, from that same Alacritty window on `[mac-studio]` (in a new window, set `H` and `OUT` again, from the checkout):
+`hil_fec` is not on `PATH`: every command below runs it as `"$H"`. Run the checks **in this order (5, 6, 7, 8, 9, 12, then 10, 11a, 11b and 11c), with the same `--out`** (check 11d comes last, into directories of its own, [below](#check-11d-bluetooth-off-while-pedalling-801-806)), from that same Alacritty window on `[mac-studio]` (in a new window, set `H` and `OUT` again, from the checkout):
 
 | # | Command | You do | About |
 |---|---|---|---|
@@ -258,16 +258,19 @@ out)**, and stay off the pedals.
 The times are counted from the start cue, so they include the moment the cue takes to reach you: start as soon
 as you see it.
 
-### Check 11d: Bluetooth off while pedalling (#801; not in `hil_fec` yet)
+### Check 11d: Bluetooth off while pedalling (#801, #806)
 
-Only once ADR-0002 §6.1 is accepted and `hil_fec check11d` exists. Run it with the trainer **plugged in**, after the
-11c run (plug it back in first). It is run twice, and **every run, a restart included, writes into its own new
-`--out` directory**: the capture is `check11d.fecap`, created with `File::create_new`, so a directory that already
-holds one is refused (as for every check, above). Check 11d reads no other check's capture, so nothing needs to be
-copied into the new directory.
+Run it with the trainer **plugged in**, after the 11c run (plug it back in first). It is run twice, and **every run, a
+restart included, writes into its own new `--out` directory**: the capture is `check11d.fecap`, created with
+`File::create_new`, so a directory that already holds one is refused (as for every check, above). Check 11d reads no
+other check's capture, so nothing needs to be copied into the new directory.
+
+It switches the Mac's Bluetooth with `blueutil`, which the devShell has, so run it through `nix develop` from the
+checkout (without `blueutil` on `PATH` it stops at once with `BLOCKED: blueutil not found on PATH`, before it touches
+the trainer):
 
 ```sh
-"$H" check11d --out "$OUT/11d-run1"   # second run: "$OUT/11d-run2"; a restart: the next unused name
+nix develop -c "$H" check11d --out "$OUT/11d-run1"   # second run: "$OUT/11d-run2"; a restart: the next unused name
 ```
 
 1. Type **`y`** and Enter when asked, then ride at about 90 rpm through the 150 W soft start and 30 s.
@@ -277,9 +280,19 @@ copied into the new directory.
    **`dropped`** or **`unsure`** and Enter, still pedalling.
 4. If you slow down while it reconnects, the run releases the trainer and stops: start it again into a **new**
    `--out` directory (`11d-run1b`, …), never the one it stopped in.
-5. The run ends released. Then the second run, into `"$OUT/11d-run2"`.
-6. Only if the architect asks (the two runs disagreed on a gap, part B "What it decides"): a third run, into
-   `"$OUT/11d-run3"`.
+5. If the trainer does not come back within 60 s of a gap, the run ends there with *done, but the release was NOT
+   confirmed* (the link is down, so the trainer may still hold 150 W): stop pedalling. That gap is a result.
+6. The run ends released. Then the second run, into `"$OUT/11d-run2"`.
+7. Only if the architect asks (the two runs disagreed on a gap with a cause, part B "What it decides"): a third run,
+   into `"$OUT/11d-run3"`.
+8. Bluetooth always comes back on when a run ends, also on Ctrl-C or a closed window. If the Mac's Bluetooth is
+   still off afterwards (the process was killed), run `nix develop -c blueutil --power 1`.
+
+The architect then applies the decision rule to the runs, in order:
+
+```sh
+"$H" decide11d --target "$OUT/11d-run1/check11d.fecap,$OUT/11d-run2/check11d.fecap" --out "$OUT"
+```
 
 ## 4. Afterwards
 

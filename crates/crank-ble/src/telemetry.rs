@@ -5,7 +5,11 @@ use crank_devices::{
 };
 use crank_fec::{CommandStatus, Page, decode};
 
-pub(crate) fn echo(page: u8, e: [u8; 4]) -> ObservedControl {
+/// The control a page-71 reply echoes: its last-page byte and bytes 4–7 on the control's own
+/// grid, as the driver reports it in [`TrainerObservation::control`] (re-exported as
+/// `crank_ble::echo_control` for tools that read captures, such as `hil_fec` check 11d).
+#[must_use]
+pub fn echo(page: u8, e: [u8; 4]) -> ObservedControl {
     match page {
         48 => ObservedControl::Resistance { half_pct: e[3] },
         49 => ObservedControl::Erg {

@@ -143,6 +143,8 @@ pub struct Speed {
     /// Elapsed time, page byte 2 (frame byte 6): 0.25 s units, rollover 64 s; held, the frame
     /// repeats the one before (no fresh speed).
     pub elapsed: u8,
+    /// FE state code (page byte 7 bits 4–6).
+    pub state: u8,
 }
 
 /// Every page-16 frame among `records`, in time order.
@@ -157,6 +159,7 @@ pub(crate) fn speeds(records: &[Record]) -> Vec<Speed> {
                 pos,
                 mps: g.speed_mps.map(f64::from),
                 elapsed: r.bytes[6],
+                state: g.state,
             }),
             _ => None,
         })
@@ -197,6 +200,10 @@ pub struct Status {
     pub at_us: u64,
     /// The last control page it names.
     pub page: u8,
+    /// Its sequence byte.
+    pub sequence: u8,
+    /// Its status byte (0 pass, 1 fail, 2 not supported, 3 rejected, 4 pending).
+    pub result: u8,
     /// Its bytes 4–7, the echo of that page's.
     pub echo: [u8; 4],
 }
@@ -208,11 +215,13 @@ pub(crate) fn statuses(records: &[Record]) -> Vec<Status> {
         .enumerate()
         .filter(|(_, r)| r.rx)
         .filter_map(|(pos, r)| {
-            let (page, _, _, echo) = command_status(&r.bytes)?;
+            let (page, sequence, result, echo) = command_status(&r.bytes)?;
             Some(Status {
                 pos,
                 at_us: r.at_us,
                 page,
+                sequence,
+                result,
                 echo,
             })
         })
@@ -1421,6 +1430,7 @@ pub fn analyse(stem: &str, text: &str, outcome: Option<&str>, lag: &PowerLag) ->
         "check11a" => (|tl, _| crate::check11ac::check11a(tl), None),
         "check11b" => (|tl, _| crate::check11::check11b(tl), None),
         "check11c" => (|tl, _| crate::check11ac::check11c(tl), None),
+        "check11d" => (|tl, _| crate::check11d::check11d(tl), None),
         "check12" => (|tl, _| check12(tl), Some(PROGRAM_12)),
         _ => return None,
     };
@@ -1453,6 +1463,7 @@ pub fn analyse(stem: &str, text: &str, outcome: Option<&str>, lag: &PowerLag) ->
             "times",
             "low_cadence",
             "normal_cadence",
+            "gaps",
         ] {
             if v.get(verdict).is_some() {
                 v[verdict] = Value::Null;
@@ -1570,6 +1581,7 @@ fn cells(stem: &str, v: &Value) -> (&'static str, &'static str, String, &'static
         }
         "check10" => crate::check10::cells(v),
         "check11a" | "check11b" | "check11c" => crate::check11ac::cells(stem, v),
+        "check11d" => crate::check11d::cells(v),
         "check9" => (
             "9",
             "Low cadence at 250 W ERG",

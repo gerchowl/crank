@@ -142,6 +142,13 @@ impl Timeline {
         &self.notes
     }
 
+    /// How many trainer (rx) frames have an index in `from..to`.
+    pub fn rx_between(&self, from: usize, to: usize) -> usize {
+        self.records
+            .get(from..to.min(self.records.len()))
+            .map_or(0, |r| r.iter().filter(|r| r.rx).count())
+    }
+
     /// The stamp of the last frame, µs (0 without frames).
     pub fn end_us(&self) -> u64 {
         self.records.last().map_or(0, |r| r.at_us)
