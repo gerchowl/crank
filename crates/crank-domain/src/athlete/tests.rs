@@ -561,3 +561,66 @@ proptest! {
         }
     }
 }
+
+/// ADR-0009 §2.1.4 (#751): the compile options carry the snapshot's HR max (measured, else its age prior, else the
+/// fallback), resting HR (measured, else the fallback) and weight (or none, never 0), with each HR value's basis.
+#[test]
+fn compile_options_carry_the_snapshot_hr_values_and_their_basis() {
+    use crate::workout::{HrBases, HrBasis};
+    let options = |entries: &[Entry], age| {
+        let o = AthleteSnapshot::resolve(entries, age).compile_options();
+        let a = o.athlete.unwrap_or_default();
+        (a.ftp, a.max_hr, a.rest_hr, a.weight_kg, o.hr_bases)
+    };
+    // Nothing set, no age: the FTP prior and both fallbacks; no weight.
+    assert_eq!(
+        options(&[], None),
+        (
+            prior::FTP_W,
+            prior::HR_MAX_FALLBACK_BPM,
+            prior::HR_REST_FALLBACK_BPM,
+            None,
+            HrBases {
+                max_hr: HrBasis::Default,
+                rest_hr: HrBasis::Default
+            }
+        )
+    );
+    // An age: HR max is Tanaka's estimate.
+    let (_, max_hr, _, _, bases) = options(&[], Some(40));
+    assert!((max_hr - 180.).abs() < 1e-9, "{max_hr}");
+    assert_eq!(bases.max_hr, HrBasis::Estimated);
+    // Measured values pass through as they are.
+    let set = [
+        entry(1, AthleteParam::Ftp, 300., Source::SelfReport, 1),
+        entry(2, AthleteParam::HrMax, 186., Source::Test, 1),
+        entry(3, AthleteParam::HrRest, 48., Source::SelfReport, 1),
+        entry(4, AthleteParam::Weight, 68.5, Source::Imported, 1),
+    ];
+    assert_eq!(
+        options(&set, Some(40)),
+        (
+            300.,
+            186.,
+            48.,
+            Some(68.5),
+            HrBases {
+                max_hr: HrBasis::Measured,
+                rest_hr: HrBasis::Measured
+            }
+        )
+    );
+}
+
+/// The compile fallbacks are plausible values of their parameters (ADR-0009 §2.1.1 bounds).
+#[test]
+fn the_compile_fallbacks_are_within_bounds() {
+    assert_eq!(
+        check_value(AthleteParam::HrMax, prior::HR_MAX_FALLBACK_BPM, 1.),
+        Ok(())
+    );
+    assert_eq!(
+        check_value(AthleteParam::HrRest, prior::HR_REST_FALLBACK_BPM, 1.),
+        Ok(())
+    );
+}

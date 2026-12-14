@@ -1898,7 +1898,10 @@ export type ValidationKind =
 "invalid_kilojoules" | 
 /**  Recovery minimum exceeds maximum. */
 "reversed_recovery_bounds" | 
-/**  Recovery HR threshold is outside the athlete's resting and maximum HR. */
+/**
+ *  Recovery HR threshold is outside the athlete's resting and maximum HR: an error against a measured bound, a
+ *  warning against a prior or fallback one (ADR-0009 §2.1.4).
+ */
 "recovery_target_outside_range" | 
 /**  Recovery HR threshold is likely unreachable. */
 "unreachable_recovery" | 
@@ -1924,7 +1927,12 @@ export type ValidationKind =
  */
 "auto_ramp_facing" | 
 /**  An auto ramp with no `auto` end, only reachable by building or deserialising a tree. */
-"auto_ramp_not_pinned";
+"auto_ramp_not_pinned" | 
+/**
+ *  The workout has an HR-bearing step (an HR target or an `hr<` end) and HR max or resting HR is not measured: the
+ *  plan assumes the age prior or a named fallback, and the warning names the values (ADR-0009 §2.1.4).
+ */
+"hr_references_assumed";
 
 /**  One `$name = expr` declaration; its value is derived, never stored. */
 export type VarDecl = {
