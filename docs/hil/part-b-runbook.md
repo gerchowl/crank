@@ -7,8 +7,8 @@ only what to do. Plan about 15 min for the app part and about 15 min of pedallin
 ## 0. Before you start
 
 - **Run everything on the `[mac-studio]` host, at the desk.** Not in the [mac-guest] VM: it has no Bluetooth
-  (`APPLE_VIRTUAL`, address NULL). `[mac-studio]` is the Mac with the `nix-tcc` signing identity (`[laptop]` has none; see
-  the last section).
+  (`APPLE_VIRTUAL`, address NULL). `[mac-studio]` is the Mac with the `nix-tcc` signing identity (for `[laptop]`, see the
+  last section).
 - **Disk space:** `df -h /System/Volumes/Data` should show about 25 GB free. The host's disk holds the VM's
   disk image, so a full host disk fails nix builds in the VM with "No space left on device" while the VM
   reports free space. Free space on the host first (`nix-collect-garbage -d`, old VM images).
@@ -312,6 +312,14 @@ captures into `docs/hil/captures`, run `hil_fec analyse` on the raw captures fir
 
 ## If you must ride on `[laptop]`
 
-`[laptop]` has no crank checkout, no app and no `nix-tcc` identity yet. You would need to create the identity
-there ([fleet-config-repo] `bin/nix-tcc-cert`, a keychain step only you can do), clone crank, do a full build (about 20–40
-min) and grant Bluetooth to Alacritty for `hil_fec`. Prefer `[mac-studio]`.
+`[laptop]` has a crank checkout and nix, so the `hil_fec` checks run there as on `[mac-studio]`:
+
+- **Checkout:** current `dev` (`git pull --ff-only`), or a worktree of it.
+- **Build:** in that checkout, `nix develop -c cargo run -p crank-ble --features hil --example hil_fec -- <check> --out DIR`
+  (part-b.md). The first build there takes a while; later runs reuse it.
+- **Bluetooth permission:** run it in a local terminal window, not over ssh. On the first run macOS asks whether the
+  terminal may use Bluetooth: allow it. If it was denied, `hil_fec` finds no Bluetooth: allow the terminal under
+  System Settings → Privacy & Security → Bluetooth and start the run again.
+
+The app part (sections 1 and 2) still needs the `nix-tcc` signing identity for `just bundle`. Without it on `[laptop]`
+(created with [fleet-config-repo] `bin/nix-tcc-cert`, a keychain step only you can do), do the app part on `[mac-studio]`.

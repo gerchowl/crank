@@ -7,6 +7,13 @@
 //! and on SIGINT/SIGTERM/SIGHUP (the procedure future is dropped), so a run never leaves the
 //! host's Bluetooth off. Only a SIGKILL or a power loss bypasses it; then `blueutil --power 1`
 //! by hand (runbook).
+//!
+//! The procedure is async: it switches the radio with [`Radio::switch`], which runs a blocking
+//! `blueutil` call on the blocking pool and waits between restore tries with a timer, so the
+//! runtime (the guards, the capture) keeps running meanwhile. Only the drop of [`Off`] switches
+//! the radio on synchronously, since a drop cannot wait: it blocks its thread for at most
+//! [`RESTORE_TRIES`] × [`SWITCH_WAIT`] plus the pauses, and only on a path that ends the run.
+use futures_util::future::LocalBoxFuture;
 use std::{
     io::Read,
     path::PathBuf,
@@ -34,6 +41,12 @@ pub trait Radio {
     ///
     /// Why the radio could not be switched.
     fn power(&self, on: bool) -> Result<(), String>;
+
+    /// [`Radio::power`] for an async caller: it must not block the runtime's thread. The default
+    /// calls `power` in place, for a radio that does not block (the simulator).
+    fn switch(&self, on: bool) -> LocalBoxFuture<'_, Result<(), String>> {
+        Box::pin(std::future::ready(self.power(on)))
+    }
 
     /// Tell the operator `text` at once, whatever ends the run: stdout (the window) and stderr.
     fn alert(&self, text: &str) {
@@ -124,10 +137,21 @@ impl Radio for Blueutil {
         }
         Err(format!("{call}: {status}: {}", stderr.trim()))
     }
+
+    /// The same call, on the blocking pool: it polls a child process for up to its wait.
+    fn switch(&self, on: bool) -> LocalBoxFuture<'_, Result<(), String>> {
+        let blueutil = self.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || blueutil.power(on))
+                .await
+                .map_err(|e| format!("{PROGRAM} --power {}: {e}", u8::from(on)))?
+        })
+    }
 }
 
 /// Switch `radio` on, up to [`RESTORE_TRIES`] times [`RESTORE_PAUSE`] apart; on the last
-/// failure the error starts with [`STILL_OFF`] and names every try's error.
+/// failure the error starts with [`STILL_OFF`] and names every try's error. Blocking: only for
+/// the drop of [`Off`].
 fn switch_on(radio: &dyn Radio) -> Result<(), String> {
     let mut errors = Vec::new();
     for k in 0..RESTORE_TRIES {
@@ -139,10 +163,30 @@ fn switch_on(radio: &dyn Radio) -> Result<(), String> {
             std::thread::sleep(RESTORE_PAUSE);
         }
     }
-    Err(format!(
+    Err(still_off(&errors))
+}
+
+/// [`switch_on`] for an async caller: [`Radio::switch`], and a timer between the tries.
+async fn switch_on_async(radio: &dyn Radio) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for k in 0..RESTORE_TRIES {
+        match radio.switch(true).await {
+            Ok(()) => return Ok(()),
+            Err(e) => errors.push(e),
+        }
+        if k + 1 < RESTORE_TRIES {
+            tokio::time::sleep(RESTORE_PAUSE).await;
+        }
+    }
+    Err(still_off(&errors))
+}
+
+/// The error of a radio that stayed off after every try.
+fn still_off(errors: &[String]) -> String {
+    format!(
         "{STILL_OFF} ({RESTORE_TRIES} tries failed: {})",
         errors.join("; ")
-    ))
+    )
 }
 
 /// The radio switched off; dropping it switches the radio on again.
@@ -152,29 +196,39 @@ pub struct Off<'a> {
 }
 
 impl<'a> Off<'a> {
-    /// Switch `radio` off. On an error the radio is switched on again before it is returned (a
-    /// failed switch may still have taken effect).
+    /// Switch `radio` off. On an error the radio is switched on again ([`RESTORE_TRIES`] tries)
+    /// before it is returned, since a failed switch may still have taken effect; if it stays
+    /// off, the operator is alerted.
     ///
     /// # Errors
     ///
     /// Why the radio could not be switched off.
-    pub fn new(radio: &'a dyn Radio) -> Result<Self, String> {
-        let off = Self {
+    pub async fn new(radio: &'a dyn Radio) -> Result<Self, String> {
+        // Armed before the switch: dropped while it runs (a signal), the radio comes back on.
+        let mut off = Self {
             radio,
             restored: false,
         };
-        radio.power(false)?;
+        if let Err(e) = radio.switch(false).await {
+            if let Err(still) = switch_on_async(radio).await {
+                radio.alert(&still);
+            }
+            // Tried and reported: the drop has nothing left to do.
+            off.restored = true;
+            return Err(e);
+        }
         Ok(off)
     }
 
     /// Switch the radio on again now ([`RESTORE_TRIES`] tries). Only a success counts as
-    /// restored: on an error the drop that follows tries again and alerts the operator.
+    /// restored: on an error, or when this future is dropped before it ends, the drop that
+    /// follows tries again and alerts the operator.
     ///
     /// # Errors
     ///
     /// [`STILL_OFF`] with every try's error.
-    pub fn restore(mut self) -> Result<(), String> {
-        let on = switch_on(self.radio);
+    pub async fn restore(mut self) -> Result<(), String> {
+        let on = switch_on_async(self.radio).await;
         self.restored = on.is_ok();
         on
     }
@@ -246,14 +300,16 @@ pub mod tests {
         }
     }
 
-    #[test]
-    fn a_failed_switch_on_is_retried_and_counts_only_on_success() {
+    #[tokio::test]
+    async fn a_failed_switch_on_is_retried_and_counts_only_on_success() {
         let dir = tempfile::tempdir().expect("tmp");
         let b = fake_on(dir.path(), 2, false, SWITCH_WAIT);
         let radio = Alerts(b, std::cell::RefCell::default());
         Off::new(&radio)
+            .await
             .expect("off")
             .restore()
+            .await
             .expect("on at the third try");
         assert_eq!(
             calls(dir.path()),
@@ -262,8 +318,8 @@ pub mod tests {
         assert!(radio.1.borrow().is_empty(), "restored: no alert");
     }
 
-    #[test]
-    fn a_radio_that_stays_off_tells_the_operator_on_every_path() {
+    #[tokio::test]
+    async fn a_radio_that_stays_off_tells_the_operator_on_every_path() {
         // `restore` reports it, and the drop that follows tries again and alerts.
         let dir = tempfile::tempdir().expect("tmp");
         let radio = Alerts(
@@ -271,8 +327,10 @@ pub mod tests {
             std::cell::RefCell::default(),
         );
         let e = Off::new(&radio)
+            .await
             .expect("off")
             .restore()
+            .await
             .expect_err("stays off");
         assert!(
             e.starts_with(STILL_OFF) && e.contains("3 tries failed"),
@@ -291,7 +349,7 @@ pub mod tests {
             fake_on(dir.path(), u32::MAX, false, SWITCH_WAIT),
             std::cell::RefCell::default(),
         );
-        drop(Off::new(&radio).expect("off"));
+        drop(Off::new(&radio).await.expect("off"));
         assert_eq!(
             calls(dir.path()),
             ["--power 0", "--power 1", "--power 1", "--power 1"]
@@ -314,6 +372,54 @@ pub mod tests {
             started.elapsed() < Duration::from_secs(5),
             "{:?}",
             started.elapsed()
+        );
+    }
+
+    /// Switching the radio does not block the runtime (#814): on a single-threaded runtime, a
+    /// task that ticks every 10 ms keeps ticking while `blueutil` takes 150 ms per call, through
+    /// the switch off, a failed switch on, the pause and the switch on that succeeds.
+    #[tokio::test(flavor = "current_thread")]
+    async fn switching_the_radio_never_blocks_the_runtime() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().expect("tmp");
+        let program = dir.path().join(PROGRAM);
+        let count = dir.path().join("count");
+        std::fs::write(
+            &program,
+            format!(
+                "#!/bin/sh\nsleep 0.15\nif [ \"$2\" = 1 ]; then\n  c=$(cat '{count}' 2>/dev/null || echo 0); c=$((c+1)); echo $c > '{count}'\n  [ $c -le 1 ] && exit 1\nfi\nexit 0\n",
+                count = count.display()
+            ),
+        )
+        .expect("write fake");
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let b = Blueutil::at(&program, SWITCH_WAIT);
+        let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+        let local = tokio::task::LocalSet::new();
+        let counter = ticks.clone();
+        let ticker = local.spawn_local(async move {
+            loop {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+                counter.set(counter.get() + 1);
+            }
+        });
+        let started = Instant::now();
+        local
+            .run_until(async {
+                let off = Off::new(&b).await.expect("off");
+                let during_off = ticks.get();
+                off.restore().await.expect("on at the second try");
+                assert!(during_off >= 5, "{during_off} ticks during the switch off");
+            })
+            .await;
+        ticker.abort();
+        // Three calls of 150 ms and a 500 ms pause: about 950 ms, so about 95 ticks.
+        let elapsed = started.elapsed();
+        let expected = u32::try_from(elapsed.as_millis() / 10).expect("ms");
+        assert!(
+            ticks.get() >= expected / 2,
+            "{} ticks in {elapsed:?}",
+            ticks.get()
         );
     }
 
@@ -355,16 +461,24 @@ pub mod tests {
         assert!(gone.is_err());
     }
 
-    #[test]
-    fn the_radio_comes_back_on_restore_drop_panic_and_failed_switch() {
+    #[tokio::test]
+    async fn the_radio_comes_back_on_restore_drop_panic_and_failed_switch() {
+        use futures_util::FutureExt;
         let dir = tempfile::tempdir().expect("tmp");
         let b = fake(dir.path(), 0);
-        Off::new(&b).expect("off").restore().expect("on");
-        drop(Off::new(&b).expect("off"));
-        let unwound = std::panic::catch_unwind(|| {
-            let _off = Off::new(&b).expect("off");
+        Off::new(&b)
+            .await
+            .expect("off")
+            .restore()
+            .await
+            .expect("on");
+        drop(Off::new(&b).await.expect("off"));
+        let unwound = std::panic::AssertUnwindSafe(async {
+            let _off = Off::new(&b).await.expect("off");
             panic!("procedure panicked");
-        });
+        })
+        .catch_unwind()
+        .await;
         assert!(unwound.is_err());
         assert_eq!(
             calls(dir.path()),
@@ -380,7 +494,7 @@ pub mod tests {
         // A switch off that fails may still have taken effect: the radio is switched on again.
         let bad = tempfile::tempdir().expect("tmp");
         let failing = fake(bad.path(), 1);
-        assert!(Off::new(&failing).is_err());
+        assert!(Off::new(&failing).await.is_err());
         assert_eq!(
             calls(bad.path()),
             ["--power 0", "--power 1", "--power 1", "--power 1"],
