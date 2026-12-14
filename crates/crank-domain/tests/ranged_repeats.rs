@@ -10,6 +10,12 @@ use crank_domain::workout::{
 use proptest::prelude::*;
 use serde_json::{Value, json};
 
+/// A ranged-repeat golden: its text, the node the issue names, the message.
+type Golden = (&'static str, fn(&[WorkoutNode]) -> String, String);
+/// Exact float equality, as bit patterns (the compiler is deterministic).
+fn bits(a: [f64; 2]) -> [u64; 2] {
+    a.map(f64::to_bits)
+}
 /// The ADR's goldens are at FTP 280 W.
 const FTP: f64 = 280.0;
 
@@ -334,19 +340,19 @@ fn a_ranged_workout_compiles_as_its_maximum_with_ranges_from_its_minimum() {
     let at_min = compile_nodes(&fixed(&d.nodes, &mut |min, _| min)).expect("compiles");
     assert_eq!(without_ranged(&c), without_ranged(&at_max));
     assert_eq!(c.tss_range, Some([at_min.tss, at_max.tss]));
-    assert_eq!(c.tss_bounds(), [at_min.tss, at_max.tss]);
+    assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
     assert_eq!(
-        c.total_range_s,
-        [at_min.total_range_s[0], at_max.total_range_s[1]]
+        bits(c.total_range_s),
+        bits([at_min.total_range_s[0], at_max.total_range_s[1]])
     );
     // ADR-0010 §2.3: the owner's sets alone take 18:00 to 33:45.
     let sets = compile("3x(3..10x[hr>=170, !last](30s 120%, 15s 50%), 4m 40%)");
-    assert_eq!(sets.total_range_s, [1080.0, 2025.0]);
+    assert_eq!(bits(sets.total_range_s), bits([1080.0, 2025.0]));
     assert!(c.tss_range.is_some_and(|[lo, hi]| lo < hi));
     // Without ranged repeats nothing new is set or written.
     let plain = compile("10m 50%, 3x(30s 120%, 15s 50%)");
     assert_eq!((plain.tss_range, plain.ranged_groups.len()), (None, 0));
-    assert_eq!(plain.tss_bounds(), [plain.tss, plain.tss]);
+    assert_eq!(bits(plain.tss_bounds()), bits([plain.tss, plain.tss]));
     let v = serde_json::to_value(&plain).expect("serialisable");
     for key in ["tssRange", "rangedGroups"] {
         assert!(v.get(key).is_none(), "{key}");
@@ -427,7 +433,7 @@ fn pins_across_a_ranged_sets_end_are_refused_with_the_adr_goldens() {
             "'{ramp}' can end a rep of a ranged set (3..10 reps), so its end would depend on whether the set goes on. Write its end power (e.g. '{fix}') or pin its start instead."
         )
     };
-    let cases: [(&str, fn(&[WorkoutNode]) -> String, String); 4] = [
+    let cases: [Golden; 4] = [
         (
             "10m 50%, 3..10x[hr>=170, +5w, !last](30s 120%, 15s 50%), 2m ramp auto-40%",
             |n| id(&n[2]),
@@ -471,17 +477,17 @@ fn pins_whose_neighbour_does_not_depend_on_the_reps_compile_as_adr_0008_says() {
     };
     // A pinned start on a rep's first child: the block before the set, then the previous rep.
     let c = compile("5m 50%, 3..4x[hr>=170](30s ramp auto-120%, 15s 50%), 5m 40%");
-    assert_eq!(c.blocks[1].power_from, 140.0);
-    assert_eq!(c.blocks[3].power_from, 140.0);
+    assert_eq!(c.blocks[1].power_from.to_bits(), 140.0_f64.to_bits());
+    assert_eq!(c.blocks[3].power_from.to_bits(), 140.0_f64.to_bits());
     // A pin between two children of one rep.
     let c2 = compile("3..4x[hr>=170](30s 120%, 10s ramp auto-50%, 15s 50%), 5m 40%");
-    assert_eq!(c2.blocks[1].power_from, 336.0);
+    assert_eq!(c2.blocks[1].power_from.to_bits(), 336.0_f64.to_bits());
     // A pinned end on the block before the set.
     let c3 = compile("5m ramp 50%-auto, 3..4x[hr>=170](30s 120%, 15s 50%)");
-    assert_eq!(c3.blocks[0].power_to, 336.0);
+    assert_eq!(c3.blocks[0].power_to.to_bits(), 336.0_f64.to_bits());
     // With `!last`, a pinned end on the last child: played only when another rep follows.
     let c4 = compile("5m 50%, 3..4x[hr>=170, !last](30s 120%, 15s ramp 50%-auto), 5m 60%");
-    assert_eq!(c4.blocks[2].power_to, 336.0);
+    assert_eq!(c4.blocks[2].power_to.to_bits(), 336.0_f64.to_bits());
     for c in [&c, &c2, &c3, &c4] {
         assert_eq!(
             issues_of(c, V::PinAcrossRangedRep),
@@ -579,7 +585,7 @@ fn every_gate_runs_on_the_maximum() {
     // progressed power is among them.
     let c = compile("3..10x[hr>=170, +5w](30s 120%, 15s 50%)");
     let top = c.blocks.iter().map(|b| b.power_to).fold(0.0, f64::max);
-    assert_eq!(top, 336.0 + 9.0 * 5.0);
+    assert_eq!(top.to_bits(), (336.0_f64 + 9.0 * 5.0).to_bits());
     // Expansion and trace limits count the maximum.
     assert_eq!(
         compile_workout(
@@ -720,8 +726,8 @@ proptest! {
         let at_max = compile_nodes(&fixed(&nodes, &mut |_, max| max)).expect("compiles");
         prop_assert_eq!(without_ranged(&c), without_ranged(&at_max));
         let at_min = compile_nodes(&fixed(&nodes, &mut |min, _| min)).expect("compiles");
-        prop_assert_eq!(c.tss_bounds(), [at_min.tss, at_max.tss]);
-        prop_assert_eq!(c.total_range_s, [at_min.total_range_s[0], at_max.total_range_s[1]]);
+        prop_assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
+        prop_assert_eq!(bits(c.total_range_s), bits([at_min.total_range_s[0], at_max.total_range_s[1]]));
         prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty());
     }
 
