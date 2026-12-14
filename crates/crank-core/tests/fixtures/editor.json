@@ -229,7 +229,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -495,7 +496,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n\"Cool-down\" 5m ramp 60-40%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
@@ -747,7 +749,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -1038,7 +1041,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -1303,7 +1307,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -1996,7 +2001,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -2233,7 +2239,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -2470,7 +2477,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -2743,7 +2751,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -3016,7 +3025,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -3253,7 +3263,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -3475,7 +3486,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
@@ -3897,7 +3909,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -4000,7 +4013,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -4096,7 +4110,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -4202,7 +4217,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -4491,7 +4507,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -4575,7 +4592,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -4670,7 +4688,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -4958,7 +4977,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -5061,7 +5081,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -5157,7 +5178,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -5263,7 +5285,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -5553,7 +5576,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -5790,7 +5814,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -6044,7 +6069,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -6126,7 +6152,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -6210,7 +6237,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -6560,7 +6588,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           }
         ],
         "vars": [
@@ -6627,7 +6656,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           }
         ],
         "vars": [
@@ -6696,7 +6726,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)",
@@ -6944,7 +6975,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -7019,7 +7051,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -7280,7 +7313,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -7362,7 +7396,8 @@
             "label": null,
             "progression": null,
             "skipLastRest": null,
-            "type": "repeat"
+            "type": "repeat",
+            "until": null
           },
           {
             "cadence": null,
@@ -7444,7 +7479,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,
@@ -7719,7 +7755,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "children": [
@@ -7744,7 +7781,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n2x(\"Cool-down\" 5m ramp 60-40%)",
@@ -7973,7 +8011,8 @@
         "label": null,
         "progression": null,
         "skipLastRest": null,
-        "type": "repeat"
+        "type": "repeat",
+        "until": null
       },
       {
         "cadence": null,

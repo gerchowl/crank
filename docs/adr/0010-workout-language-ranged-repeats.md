@@ -1,6 +1,6 @@
 # ADR-0010: Workout language: keep the declarative DSL (no script layer); ranged repeats that end on a ride-time condition
 
-- **Status:** Accepted (owner, 2026-11-27: items 1–12 approved as written; item 13, the cadence trigger, declined for v1); not implemented yet
+- **Status:** Accepted (owner, 2026-11-27: items 1–12 approved as written; item 13, the cadence trigger, declined for v1); domain part implemented (#746: grammar, tree, compile at the maximum, ranges, validations), evaluator, engine, app and analysis not yet (#747–#750)
 - **Date:** 2026-11-27
 - **Issue:** #736
 - **Related:** `docs/DSL.md` (grammar), ADR-0008 (variables, pinned ramps; accepted, not implemented), ADR-0009 (analysis,

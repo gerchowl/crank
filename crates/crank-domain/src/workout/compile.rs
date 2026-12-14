@@ -2,8 +2,9 @@
 //! <https://github.com/gerchowl/crank/issues/160>.
 use super::{
     Athlete, CompileError, CompileOptions, CompiledWorkout, FlatBlock, MAX_NESTING_DEPTH, Num,
-    Offset, Phase, PowerTarget, ResolveError, Severity, StepEnd, StepNode, ValidationIssue,
-    ValidationKind, Workout, WorkoutNode, resolve_vars,
+    Offset, Phase, PowerTarget, RangedGroup, RangedRep, RepeatNode, ResolveError, Severity,
+    StepEnd, StepNode, Trigger, ValidationIssue, ValidationKind, Workout, WorkoutNode,
+    resolve_vars,
 };
 use crate::js_round;
 
@@ -15,6 +16,8 @@ pub const LAP_EXPECTED_S: f64 = 300.;
 pub const LAP_RANGE_S: [f64; 2] = [30., 1800.];
 /// Work intensity threshold, percentage points of FTP.
 pub const WORK_THRESHOLD_PCT: f64 = 80.;
+/// Consecutive watched seconds a ranged set's trigger must hold (ADR-0010 §2.4).
+pub const TRIGGER_HOLD_S: f64 = 5.;
 const MAX_VISITS: u32 = 100_000;
 const MAX_SECONDS: u32 = 604_800;
 
@@ -229,20 +232,152 @@ struct Raw<'a> {
     path: Vec<usize>,
     iteration: Vec<usize>,
     off: Offset,
+    ranged: Option<RangedRep>,
+}
+/// One instance of a ranged repeat as flattened (ADR-0010 §2.6).
+struct Group<'a> {
+    node: &'a RepeatNode,
+    trigger: &'a Trigger,
+    path: Vec<usize>,
+    iteration: Vec<usize>,
+    min: usize,
+    max: usize,
+    /// Its raws are `first..end`.
+    first: usize,
+    end: usize,
+    /// Per rep, the raw played last in it (the second-last child's with `!last`), if any.
+    decisions: Vec<Option<usize>>,
+}
+impl Group<'_> {
+    /// The instance as `CompiledWorkout::ranged_groups` lists it.
+    fn output(&self) -> RangedGroup {
+        RangedGroup {
+            path: self.path.clone(),
+            iteration: self.iteration.clone(),
+            node_id: self.node.id.clone(),
+            min: self.min,
+            max: self.max,
+            trigger: self.trigger.clone(),
+            skip_last_rest: self.node.skip_last_rest == Some(true) && self.node.children.len() > 1,
+        }
+    }
+}
+/// A ranged group being flattened: its index in `Flatten::groups`, its `min` and `max`.
+type GroupRef = (usize, usize, usize);
+/// Which bound a ranged repeat is expanded to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum At {
+    /// `count`, the maximum: the compile every gate sees (ADR-0010 §2.6).
+    Max,
+    /// `min`, for the lower ends of the length and TSS ranges (§2.8).
+    Min,
 }
 struct Flatten<'a> {
     raws: Vec<Raw<'a>>,
+    groups: Vec<Group<'a>>,
     issues: Vec<ValidationIssue>,
     visits: u32,
     ftp: f64,
+    at: At,
+}
+/// A ranged repeat's `min`, when it is a whole number ≥ 1 below `count`; otherwise the issue
+/// to report (a tree built or deserialised directly: the parser refuses such text).
+fn range_min(r: &RepeatNode, count: f64) -> Result<Option<Result<f64, String>>, CompileError> {
+    let Some(u) = &r.until else {
+        return Ok(None);
+    };
+    let min = input_finite(lit(&u.min)?)?;
+    Ok(Some(if min.fract() == 0. && min >= 1. && min < count {
+        Ok(min)
+    } else {
+        Err(format!(
+            "Repeat range must be whole numbers with 1 ≤ min < max (got {}..{})",
+            display_number(min),
+            display_number(count)
+        ))
+    }))
+}
+/// The droppable rep of rep `k` (0-based) of a ranged group `min..max` at `depth`: every rep
+/// beyond `min`, and with `!last` (`skipped_last`: the child is the one `!last` drops) the
+/// last child of rep `min` (ADR-0010 §2.6).
+fn droppable(
+    k: usize,
+    min: usize,
+    max: usize,
+    skipped_last: bool,
+    depth: usize,
+) -> Option<RangedRep> {
+    (k >= min || (skipped_last && k + 1 == min)).then_some(RangedRep {
+        group_depth: depth,
+        rep: k,
+        min,
+        max,
+    })
+}
+/// Whole repeat counts as `usize`, bounded by the caller to `MAX_VISITS`.
+fn reps(n: f64) -> usize {
+    let mut k = 0usize;
+    let mut f = 0.;
+    while f < n {
+        k += 1;
+        f += 1.;
+    }
+    k
 }
 impl<'a> Flatten<'a> {
+    /// The count a repeat is expanded to and, for a ranged one at the maximum, its new group
+    /// (index, `min`, `max`); `None` after reporting a range that is not `1 ≤ min < max`.
+    fn bounds(
+        &mut self,
+        r: &'a RepeatNode,
+        count: f64,
+        path: &[usize],
+        iteration: &[usize],
+    ) -> Result<Option<(f64, Option<GroupRef>)>, CompileError> {
+        let min = match range_min(r, count)? {
+            None => None,
+            Some(Ok(min)) => Some(min),
+            Some(Err(message)) => {
+                issue(
+                    &mut self.issues,
+                    ValidationKind::InvalidRepeatCount,
+                    Severity::Error,
+                    Some(&r.id),
+                    message,
+                );
+                return Ok(None);
+            }
+        };
+        // A ranged repeat is expanded to its maximum, or to its minimum for the
+        // lower ends of the ranges (ADR-0010 §2.6, §2.8).
+        let count = match (min, self.at) {
+            (Some(min), At::Min) => min,
+            _ => count,
+        };
+        let until = r.until.as_ref().filter(|_| self.at == At::Max);
+        let group = min.zip(until).map(|(min, until)| {
+            self.groups.push(Group {
+                node: r,
+                trigger: &until.trigger,
+                path: path.to_vec(),
+                iteration: iteration.to_vec(),
+                min: reps(min),
+                max: reps(count),
+                first: self.raws.len(),
+                end: self.raws.len(),
+                decisions: Vec::new(),
+            });
+            (self.groups.len() - 1, reps(min), reps(count))
+        });
+        Ok(Some((count, group)))
+    }
     fn visit(
         &mut self,
         n: &'a WorkoutNode,
         path: Vec<usize>,
         iteration: Vec<usize>,
         off: Offset,
+        ranged: Option<RangedRep>,
     ) -> Result<(), CompileError> {
         self.visits += 1;
         if self.visits > MAX_VISITS {
@@ -262,6 +397,7 @@ impl<'a> Flatten<'a> {
                 } else {
                     Offset::default()
                 },
+                ranged,
             }),
             WorkoutNode::Repeat(r) => {
                 if iteration.len() >= MAX_NESTING_DEPTH {
@@ -294,6 +430,9 @@ impl<'a> Flatten<'a> {
                 if count > f64::from(MAX_VISITS) {
                     return Err(CompileError::ExpansionLimit);
                 }
+                let Some((count, group)) = self.bounds(r, count, &path, &iteration)? else {
+                    return Ok(());
+                };
                 let progression = r.progression.clone().unwrap_or_default();
                 let watts = input_finite(progression.watts_per_rep.as_ref().map_or(Ok(0.), lit)?)?;
                 let pct = input_finite(progression.pct_per_rep.as_ref().map_or(Ok(0.), lit)?)?;
@@ -304,21 +443,39 @@ impl<'a> Flatten<'a> {
                         watts: finite(off.watts + f64::from(rep) * watts)?,
                         pct: finite(off.pct + f64::from(rep) * pct)?,
                     };
+                    let skips_last = r.skip_last_rest == Some(true) && r.children.len() > 1;
+                    let rep_start = self.raws.len();
+                    let mut decision = None;
                     for (ci, c) in r.children.iter().enumerate() {
-                        if f64::from(rep) >= count - 1.
-                            && r.skip_last_rest == Some(true)
-                            && r.children.len() > 1
-                            && ci == r.children.len() - 1
-                        {
+                        let last = ci == r.children.len() - 1;
+                        if f64::from(rep) >= count - 1. && skips_last && last {
                             continue;
+                        }
+                        if skips_last && last {
+                            decision = self.raws.len().checked_sub(1);
                         }
                         let mut p = path.clone();
                         p.push(ci);
                         let mut it = iteration.clone();
                         it.push(rep as usize);
-                        self.visit(c, p, it, next)?;
+                        // The outermost group that may drop the block names it.
+                        let droppable = group.and_then(|(_, min, max)| {
+                            droppable(rep as usize, min, max, skips_last && last, iteration.len())
+                        });
+                        self.visit(c, p, it, next, ranged.or(droppable))?;
+                    }
+                    if let Some((g, ..)) = group {
+                        if !skips_last || f64::from(rep) >= count - 1. {
+                            decision = self.raws.len().checked_sub(1);
+                        }
+                        self.groups[g]
+                            .decisions
+                            .push(decision.filter(|d| *d >= rep_start));
                     }
                     rep += 1;
+                }
+                if let Some((g, ..)) = group {
+                    self.groups[g].end = self.raws.len();
                 }
             }
         }
@@ -544,6 +701,7 @@ impl Timeline<'_> {
             dur_range_s: range,
             pinned_from,
             pinned_to,
+            ranged: r.ranged,
         })
     }
 }
@@ -637,7 +795,6 @@ fn pin(
         let Some(j) = j.filter(|j| *j < raws.len()) else {
             return Err(Unpinnable::Nothing);
         };
-        // ADR-0010 §2.2's `PinAcrossRangedRep` refuses a pin across a ranged set's end here (#746).
         match raws[j].step.target {
             PowerTarget::Free => Err(Unpinnable::Free),
             PowerTarget::Hr { .. } => Err(Unpinnable::Hr),
@@ -727,6 +884,166 @@ fn pin(
         }
     }
     written
+}
+/// A ranged set's bounds as its messages name them, `3..10`.
+fn set_text(g: &Group<'_>) -> String {
+    format!("{}..{}", g.min, g.max)
+}
+/// A ranged set's trigger as written, values resolved: `hr>=170`.
+fn trigger_text(t: &Trigger) -> Result<(f64, String), CompileError> {
+    let Trigger::HrAtLeast { bpm } = t;
+    let bpm = input_finite(lit(bpm)?)?;
+    Ok((bpm, format!("hr>={}", display_number(bpm))))
+}
+/// Refuse every pinned ramp end whose neighbour depends on how many reps of a ranged set are
+/// ridden (ADR-0010 §2.2), once per node: (1) a pinned start on the block played first after
+/// the set, (2) a pinned end on the block played last in a rep. Each message names the power
+/// to write instead: the written power of the block that is its neighbour at the set's
+/// minimum, without progression.
+fn ranged_pins(
+    raws: &[Raw<'_>],
+    groups: &[Group<'_>],
+    written: &[[bool; 2]],
+    ftp: f64,
+    athlete: &Athlete,
+    issues: &mut Vec<ValidationIssue>,
+) {
+    let mut seen: Vec<*const StepNode> = Vec::new();
+    let written_pct = |i: Option<usize>, side: usize| -> Num {
+        let w = i
+            .and_then(|i| raws.get(i))
+            .and_then(|r| target_watts(&r.step.target, ftp, Offset::default(), athlete).ok())
+            .map_or(0., |p| p[side]);
+        Num::Lit(if ftp > 0. { w / ftp * 100. } else { 0. })
+    };
+    let mut report = |r: &Raw<'_>, message: String| {
+        let key = std::ptr::from_ref(r.step);
+        if !seen.contains(&key) {
+            seen.push(key);
+            issue(
+                issues,
+                ValidationKind::PinAcrossRangedRep,
+                Severity::Error,
+                Some(&r.step.id),
+                message,
+            );
+        }
+    };
+    for g in groups {
+        if g.end > g.first
+            && let Some(after) = raws.get(g.end)
+            && written[g.end][0]
+            && let PowerTarget::AutoRamp { to, .. } = &after.step.target
+        {
+            let fixed = PowerTarget::AutoRamp {
+                from: Some(written_pct(Some(g.end - 1), 1)),
+                to: to.clone(),
+            };
+            report(
+                after,
+                format!(
+                    "'{}' starts after a ranged set ({} reps), so its start would depend on how many reps are ridden. Write its start power (e.g. '{}') or pin its end instead.",
+                    super::dsl::print_target(&after.step.target),
+                    set_text(g),
+                    super::dsl::print_target(&fixed)
+                ),
+            );
+        }
+        for d in g.decisions.iter().flatten() {
+            if !written[*d][1] {
+                continue;
+            }
+            let r = &raws[*d];
+            let PowerTarget::AutoRamp { from, .. } = &r.step.target else {
+                continue;
+            };
+            let fixed = PowerTarget::AutoRamp {
+                from: from.clone(),
+                to: Some(written_pct(Some(d + 1), 0)),
+            };
+            report(
+                r,
+                format!(
+                    "'{}' can end a rep of a ranged set ({} reps), so its end would depend on whether the set goes on. Write its end power (e.g. '{}') or pin its start instead.",
+                    super::dsl::print_target(&r.step.target),
+                    set_text(g),
+                    super::dsl::print_target(&fixed)
+                ),
+            );
+        }
+    }
+}
+/// `TriggerOutsideRange` (ADR-0010 §2.6): the trigger's bpm outside the athlete's resting and
+/// maximum HR, the check `RecoveryTargetOutsideRange` makes; once per node.
+fn trigger_range(
+    groups: &[Group<'_>],
+    athlete: &Athlete,
+    issues: &mut Vec<ValidationIssue>,
+) -> Result<(), CompileError> {
+    let mut seen: Vec<&str> = Vec::new();
+    for g in groups {
+        let (bpm, _) = trigger_text(g.trigger)?;
+        if (bpm <= athlete.rest_hr || bpm >= athlete.max_hr) && !seen.contains(&g.node.id.as_str())
+        {
+            seen.push(&g.node.id);
+            issue(
+                issues,
+                ValidationKind::TriggerOutsideRange,
+                Severity::Error,
+                Some(&g.node.id),
+                format!(
+                    "HR trigger {} bpm is outside {}–{}",
+                    display_number(bpm),
+                    display_number(athlete.rest_hr),
+                    display_number(athlete.max_hr)
+                ),
+            );
+        }
+    }
+    Ok(())
+}
+/// `TriggerNotWatched` (ADR-0010 §2.4, §2.6): the trigger is watched only in work blocks of
+/// reps `min` and later, and must hold [`TRIGGER_HOLD_S`] consecutive seconds, so a set whose
+/// watched reps have no run of adjacent work blocks that long (each at its longest) could
+/// never latch; once per node.
+fn not_watched(
+    groups: &[Group<'_>],
+    blocks: &[FlatBlock],
+    issues: &mut Vec<ValidationIssue>,
+) -> Result<(), CompileError> {
+    let mut seen: Vec<&str> = Vec::new();
+    for g in groups {
+        let depth = g.iteration.len();
+        let (mut run, mut best) = (0_f64, 0_f64);
+        for b in blocks.get(g.first..g.end).unwrap_or_default() {
+            if b.iteration.get(depth).is_none_or(|k| k + 1 < g.min) {
+                continue;
+            }
+            if b.phase == Phase::Work {
+                run += b.dur_range_s.map_or(b.dur_s, |r| r[1]);
+                best = best.max(run);
+            } else {
+                run = 0.;
+            }
+        }
+        if best < TRIGGER_HOLD_S && !seen.contains(&g.node.id.as_str()) {
+            seen.push(&g.node.id);
+            let (_, trigger) = trigger_text(g.trigger)?;
+            issue(
+                issues,
+                ValidationKind::TriggerNotWatched,
+                Severity::Error,
+                Some(&g.node.id),
+                format!(
+                    "'{trigger}' is watched only during work (≥ {} % FTP) from rep {} on and must hold {} s: this set has no such work",
+                    display_number(WORK_THRESHOLD_PCT),
+                    g.min,
+                    display_number(TRIGGER_HOLD_S)
+                ),
+            );
+        }
+    }
+    Ok(())
 }
 /// The Coggan power zone (0 = Z1 … 6 = Z7) of `power` at `ftp`, both W: the upper bounds of
 /// Z1–Z6 are 55, 75, 90, 105, 120 and 150 % of FTP, each rounded to a whole watt, a bound
@@ -890,15 +1207,29 @@ pub fn compile_workout(
         })?;
         &resolved
     };
+    let mut compiled = compile_at(w, opts, At::Max)?;
+    if !compiled.ranged_groups.is_empty() {
+        // The lower ends of the ranges: the same compiler with every ranged instance at its
+        // `min` (ADR-0010 §2.8); its issues are not the workout's, which are the maximum's.
+        let min = compile_at(w, opts, At::Min)?;
+        compiled.tss_range = Some([min.tss, compiled.tss]);
+        compiled.total_range_s[0] = min.total_range_s[0];
+    }
+    Ok(compiled)
+}
+/// [`compile_workout`] of a resolved workout with every ranged repeat expanded to `at`.
+fn compile_at(w: &Workout, opts: &CompileOptions, at: At) -> Result<CompiledWorkout, CompileError> {
     input_finite(w.ftp)?;
     let a = opts.athlete.clone().unwrap_or_default();
     athlete_finite(&a)?;
     let tau = input_finite(opts.usual_tau_s.unwrap_or(55.))?;
     let mut flat = Flatten {
         raws: Vec::new(),
+        groups: Vec::new(),
         issues: Vec::new(),
         visits: 0,
         ftp: w.ftp,
+        at,
     };
     if w.ftp <= 0. {
         issue(
@@ -910,10 +1241,19 @@ pub fn compile_workout(
         );
     }
     for (i, n) in w.nodes.iter().enumerate() {
-        flat.visit(n, vec![i], vec![], Offset::default())?;
+        flat.visit(n, vec![i], vec![], Offset::default(), None)?;
     }
     let phases = phases(&flat.raws, w.ftp)?;
     let (powers, pinned) = pinned_powers(&flat.raws, w.ftp, &a, &mut flat.issues);
+    ranged_pins(
+        &flat.raws,
+        &flat.groups,
+        &pinned,
+        w.ftp,
+        &a,
+        &mut flat.issues,
+    );
+    trigger_range(&flat.groups, &a, &mut flat.issues)?;
     let mut timeline = Timeline {
         ftp: w.ftp,
         athlete: &a,
@@ -927,6 +1267,7 @@ pub fn compile_workout(
     for (((r, p), power), pinned) in flat.raws.into_iter().zip(phases).zip(powers).zip(pinned) {
         blocks.push(timeline.block(r, p, power?, pinned)?);
     }
+    not_watched(&flat.groups, &blocks, &mut timeline.issues)?;
     let (trace, owner) = power_trace(&blocks)?;
     let np = normalized_power(&trace)?;
     let intensity = if w.ftp > 0. { finite(np / w.ftp)? } else { 0. };
@@ -974,5 +1315,7 @@ pub fn compile_workout(
         intensity_factor: js_round(finite(intensity * 1000.)?) / 1000.,
         time_in_zone_s: tiz,
         issues: timeline.issues,
+        tss_range: None,
+        ranged_groups: flat.groups.iter().map(Group::output).collect(),
     })
 }

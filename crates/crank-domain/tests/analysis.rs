@@ -752,6 +752,7 @@ fn intervals_per_block_with_pauses_on_target_and_end() {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     };
     let mut s: Vec<RecordSecond> = (0..60)
         .map(|i| RecordSecond {

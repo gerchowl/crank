@@ -1247,6 +1247,13 @@ export type RepeatNode = {
 	progression: Progression | null,
 	/**  Skip the last child on the final iteration. */
 	skipLastRest: boolean | null,
+	/**
+	 *  A ranged repeat's lower bound and end condition (ADR-0010 §2.3): `count` is then the
+	 *  maximum. `None` for a fixed count; a tree stored before ranged repeats existed reads
+	 *  unchanged (`default`). Always written, as `Workout::vars` is: `skip_serializing_if`
+	 *  would split the generated TypeScript type into serialize and deserialize twins.
+	 */
+	until?: Until | null,
 };
 
 /**  A resolved parameter value ([`Resolved`]) as it crosses the boundary. */
@@ -1827,6 +1834,19 @@ export type SubscribeOpts = {
 };
 
 /**
+ *  A ranged repeat's ride-time end condition (ADR-0010 §2.4); tagged, so a later trigger is a
+ *  new variant without a migration.
+ */
+export type Trigger = 
+/**
+ *  Heart rate rises to `bpm` or above (`hr>=N`), held for [`super::TRIGGER_HOLD_S`]
+ *  watched seconds.
+ */
+{ kind: "hr_at_least"; 
+/**  Beats per minute. */
+bpm: Num };
+
+/**
  *  Rider tuning for one ride (ADR-0001 §7.2). Frozen at `ride_load`: a change takes effect
  *  at the next load.
  */
@@ -1884,6 +1904,17 @@ export type Unit =
 /**  A plain number (`3`, `0.5`). */
 "number";
 
+/**
+ *  The lower bound and end condition of a ranged repeat (ADR-0010 §2.3): at least `min` reps,
+ *  at most the repeat's `count`, ending after the rep in which `trigger` has held.
+ */
+export type Until = {
+	/**  Fewest reps, a whole number ≥ 1 below the repeat's `count`. */
+	min: Num,
+	/**  The ride-time condition that ends the set. */
+	trigger: Trigger,
+};
+
 /**  Machine-readable prescription diagnostics; messages retain reference wording. */
 export type ValidationKind = 
 /**  FTP is not positive. */
@@ -1924,7 +1955,19 @@ export type ValidationKind =
  */
 "auto_ramp_facing" | 
 /**  An auto ramp with no `auto` end, only reachable by building or deserialising a tree. */
-"auto_ramp_not_pinned";
+"auto_ramp_not_pinned" | 
+/**
+ *  A pinned ramp end whose neighbour depends on how many reps of a ranged set are ridden
+ *  (ADR-0010 §2.2).
+ */
+"pin_across_ranged_rep" | 
+/**  A ranged set's heart-rate trigger is outside the athlete's resting and maximum HR. */
+"trigger_outside_range" | 
+/**
+ *  A ranged set's watched reps have no work block, or no run of work as long as the
+ *  trigger's hold (ADR-0010 §2.4).
+ */
+"trigger_not_watched";
 
 /**  One `$name = expr` declaration; its value is derived, never stored. */
 export type VarDecl = {
