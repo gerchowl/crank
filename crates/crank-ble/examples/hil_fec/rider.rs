@@ -4828,6 +4828,35 @@ mod tests {
         assert!(d.t_gap_max_ms.is_some_and(|ms| ms >= 42_500), "{d:?}");
     }
 
+    /// #816, as the NEO showed it on macOS: btleplug keeps the trainer's handle across the drop,
+    /// and a link through it connects and takes writes but delivers nothing, so the observe step
+    /// went unanswered and §6's silence guard aborted 2 s after the reconnect. Each reconnect
+    /// goes through a handle the central built after the drop ([`crate::session::renewed`]).
+    #[tokio::test(start_paused = true)]
+    async fn check11d_reconnects_through_a_new_handle_not_the_one_held_before_the_drop() {
+        use crate::bluetooth::Radio as _;
+        let sim = Sim::new(Plan::default()).with_dropout(dropout11d(crate::sim::RadioOff::Holds));
+        let stale = sim.held();
+        sim.power(false).expect("off");
+        sim.power(true).expect("on");
+        assert_eq!(sim.connect_through(stale).await, None, "connected");
+        let mark = sim.mark();
+        let request = frame(&ControlPage::Request { page: 71, times: 1 }).expect("frame");
+        assert_eq!(sim.send(request).await, None, "the write goes through");
+        sleep(Duration::from_secs(3)).await;
+        assert!(
+            sim.since(mark).is_empty(),
+            "the held handle delivers nothing"
+        );
+
+        let (sim, report, v) = run11d(crate::sim::RadioOff::Holds, &["held"]).await;
+        assert_eq!(report.procedure, Ok(()));
+        assert_eq!(sim.held(), 4, "one new handle per gap");
+        for k in 0..4 {
+            assert_eq!(gap(&v, k)["predicate"], json!("holds"), "{v}");
+        }
+    }
+
     fn event_at_bytes(sim: &Sim, tag: &str, bytes: &[u8]) -> u64 {
         sim.notes()
             .iter()

@@ -298,6 +298,11 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Fixed
 
+- `hil_fec check11d` (and check 11b) no longer abort with "no page 25 for 2 s" right after a reconnect on macOS:
+  btleplug keeps the trainer's peripheral handle across a drop, and a link through it takes writes but delivers no
+  notification (deviceplug/btleplug#413). The harness reconnect now forgets that handle and retrieves a new one first.
+  The product's reconnect has the same exposure, tracked in [#817](https://github.com/gerchowl/crank/issues/817)
+  ([#816](https://github.com/gerchowl/crank/issues/816))
 - A saved workout that uses a variable no longer breaks the library after the rider's FTP falls: the ≤ 400 % FTP
   plausibility check is the parser's input check, as for a literal, never a refusal to compile a stored workout
   (ADR-0008 §2.8), so `$p = 700w` saved at 250 W lists and opens at 170 W as `700w` does, and `ride_load` refuses
