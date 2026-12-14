@@ -1193,7 +1193,9 @@ async fn drop_and_back<W: Wire, O: Operator>(
     r.guard = Guard::Sim;
     r.cue(Cue::BluetoothOff(g));
     r.note(WINDOW, &[OFF, g])?;
-    let off = Off::new(radio).map_err(|e| Stop::Failed(format!("Bluetooth off: {e}")))?;
+    let off = Off::new(radio)
+        .await
+        .map_err(|e| Stop::Failed(format!("Bluetooth off: {e}")))?;
     let until = Instant::now() + Duration::from_secs(g.into());
     let mut dropped = false;
     loop {
@@ -1211,6 +1213,7 @@ async fn drop_and_back<W: Wire, O: Operator>(
     }
     let mark = r.w.mark();
     off.restore()
+        .await
         .map_err(|e| Stop::Failed(format!("Bluetooth on: {e}")))?;
     r.note(WINDOW, &[ON])?;
     if !dropped {
@@ -4823,9 +4826,31 @@ mod tests {
         // Two such runs confirm every gap: T_gap_max 40 s.
         let text = fecap(&sim, &report);
         let run = crate::check11d::outcomes(&text).expect("completed");
-        let d = crate::check11d::decide(&[run.clone(), run]);
+        let d = crate::check11d::decide(&[run.clone(), run]).expect("complete runs");
         assert_eq!(d.t_gap_max_s, Some(40));
         assert!(d.t_gap_max_ms.is_some_and(|ms| ms >= 42_500), "{d:?}");
+        // The same capture cut by hand before the 15 s gap, its outcome lines kept: the 5 s gap
+        // reconnected, so 15 s and 40 s are missing, not "not run" (#814).
+        let lines: Vec<&str> = text.lines().collect();
+        let off15 = format!(
+            "# {WINDOW} {} {}",
+            event_at_bytes(&sim, WINDOW, &[OFF, 15]),
+            crate::frames::hex(&[OFF, 15])
+        );
+        let cut = lines
+            .iter()
+            .position(|l| *l == off15)
+            .expect("the 15 s gap's note");
+        let mut cut_short = lines[..cut].join("\n");
+        for l in &lines[lines.len() - 2..] {
+            cut_short.push('\n');
+            cut_short.push_str(l);
+        }
+        let e = crate::check11d::outcomes(&cut_short).expect_err("cut short");
+        assert!(
+            e.starts_with("it ends after the 5 s gap, which reconnected"),
+            "{e}"
+        );
     }
 
     fn event_at_bytes(sim: &Sim, tag: &str, bytes: &[u8]) -> u64 {
@@ -4867,7 +4892,7 @@ mod tests {
         assert_eq!(after[1], Control::Erg(0.0));
         assert_eq!(after[7], Control::Erg(150.0), "{after:?}");
         let run = crate::check11d::outcomes(&fecap(&sim, &report)).expect("completed");
-        let d = crate::check11d::decide(&[run.clone(), run]);
+        let d = crate::check11d::decide(&[run.clone(), run]).expect("complete runs");
         assert!(d.premise_refuted && d.t_gap_max_s.is_none(), "{d:?}");
     }
 
@@ -4887,7 +4912,11 @@ mod tests {
             (&json!(true), &json!(false))
         );
         let run = crate::check11d::outcomes(&fecap(&sim, &report)).expect("completed");
-        assert!(crate::check11d::decide(&[run.clone(), run]).stale_echo);
+        assert!(
+            crate::check11d::decide(&[run.clone(), run])
+                .expect("complete runs")
+                .stale_echo
+        );
     }
 
     #[tokio::test(start_paused = true)]
@@ -4974,6 +5003,12 @@ mod tests {
         fn power(&self, on: bool) -> Result<(), String> {
             self.1.power(on)?;
             self.0.power(on)
+        }
+        fn switch(&self, on: bool) -> futures_util::future::LocalBoxFuture<'_, Result<(), String>> {
+            Box::pin(async move {
+                self.1.switch(on).await?;
+                self.0.power(on)
+            })
         }
     }
 

@@ -687,15 +687,17 @@ came). `decide11d` lists those gaps as `third_run_for_s` until a third run is gi
 ends there, so it never runs the larger gaps: each of them counts in that run as not confirmed with a cause in its capture
 (the reconnect that never came), exactly as the gap that gave up. Where the other run confirms them, a third run may
 confirm them; where neither run reached a gap, it stays unconfirmed, and by "the largest g confirmed together with every
-smaller g" `T_gap_max` stays below it. `decide11d` refuses a `--target` list that names one run twice: the same file
+smaller g" `T_gap_max` stays below it. Only a gap without a reconnect ends a run early: a completed capture whose last gap
+reconnected but which stops before 40 s (cut short, say by hand) is refused as a capture without a result, naming the
+missing gap (#814). `decide11d` refuses a `--target` list that names one run twice: the same file
 (after resolving links), or two captures with the same page-81 serial and the same `# hil_fec finished:` stamp (a copy).
 The FE states and the page-71 status in the rows use the names of `crank_devices::FeState` and `CommandStatus` (`InUse`,
 `Ready`, `Pass`, …).
 
 | Outcome over both runs | Decision |
 |---|---|
-| A gap g with echo page 49 at 150 W `Pass`, FE state `IN_USE`, P4 holding and `held`, in both runs | the NEO holds ERG through a BLE-only drop of g s; `T_gap_max` = the largest g confirmed together with every smaller g (`t_gap_max_ms`: the shortest gap of a confirming run at that g, as P0 measures it) |
-| No echo, echo `0x30`, or FE state `READY` after every gap | the NEO resets its control on a link drop; §6.1 is withdrawn |
+| A gap g with echo page 49 at 150 W `Pass`, FE state `InUse`, P4 holding and `held`, in both runs | the NEO holds ERG through a BLE-only drop of g s; `T_gap_max` = the largest g confirmed together with every smaller g (`t_gap_max_ms`: the shortest gap of a confirming run at that g, as P0 measures it) |
+| No echo, echo `0x30`, or FE state `Ready` after every gap | the NEO resets its control on a link drop; §6.1 is withdrawn |
 | Echo page 49 at 150 W while P2 or P4 fails, or the answer is `dropped` | a stale echo exists on the NEO (FMEA FM-STEADY-28); §6.1 is amended with the numbers before the engine work |
 | Not monotone (e.g. 2 s fails, 5 s holds), or the two runs disagree on a g (and no third run confirms it, above) | `T_gap_max` stays below the smallest g not confirmed; none if 2 s is not confirmed (ADR-0002 §6.1.6) |
 
