@@ -848,11 +848,18 @@ fn reserve_diagnostic(
     }
     Ok(())
 }
+/// Whether any step has an HR target or an `hr<` end, so its plan depends on HR max and resting HR.
+fn hr_bearing(raws: &[Raw<'_>]) -> bool {
+    raws.iter().any(|r| {
+        matches!(r.step.target, PowerTarget::Hr { .. })
+            || matches!(r.step.end, StepEnd::HrRecovery { .. })
+    })
+}
 /// The whole-workout warning that an HR-bearing step was planned at an HR max or resting HR that is not measured,
 /// naming the values: "HR plan assumes HR max 180 (estimated) / resting 60 (default)" (ADR-0009 §2.1.4). Nothing
-/// when both are measured.
-fn hr_assumed(a: &Athlete, bases: HrBases, issues: &mut Vec<ValidationIssue>) {
-    if bases.max_hr == HrBasis::Measured && bases.rest_hr == HrBasis::Measured {
+/// when the workout has no HR-bearing step or both are measured.
+fn hr_assumed(hr_bearing: bool, a: &Athlete, bases: HrBases, issues: &mut Vec<ValidationIssue>) {
+    if !hr_bearing || (bases.max_hr == HrBasis::Measured && bases.rest_hr == HrBasis::Measured) {
         return;
     }
     let named = |value: f64, basis: HrBasis| {
@@ -953,10 +960,7 @@ pub fn compile_workout(
     for (i, n) in w.nodes.iter().enumerate() {
         flat.visit(n, vec![i], vec![], Offset::default())?;
     }
-    let hr_bearing = flat.raws.iter().any(|r| {
-        matches!(r.step.target, PowerTarget::Hr { .. })
-            || matches!(r.step.end, StepEnd::HrRecovery { .. })
-    });
+    let hr_bearing = hr_bearing(&flat.raws);
     let phases = phases(&flat.raws, w.ftp)?;
     let (powers, pinned) = pinned_powers(&flat.raws, w.ftp, &a, &mut flat.issues);
     let mut timeline = Timeline {
@@ -1012,9 +1016,7 @@ pub fn compile_workout(
             "No cool-down (≥ 3 min easy) at the end".into(),
         );
     }
-    if hr_bearing {
-        hr_assumed(&a, opts.hr_bases, &mut timeline.issues);
-    }
+    hr_assumed(hr_bearing, &a, opts.hr_bases, &mut timeline.issues);
     Ok(CompiledWorkout {
         blocks,
         total_s: timeline.total,

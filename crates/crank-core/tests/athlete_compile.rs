@@ -303,7 +303,7 @@ async fn athlete_revert_is_refused_when_the_copy_breaks_lthr_below_hr_max() {
         .expect("LTHR");
     let old = match &core.athlete_history("lthr".into()).await.expect("history")[0] {
         HistoryEntry::Estimate(e) => e.id,
-        h => panic!("expected the LTHR row: {h:?}"),
+        h @ HistoryEntry::Cleared { .. } => panic!("expected the LTHR row: {h:?}"),
     };
     core.athlete_set("lthr".into(), 165., Some(4.))
         .await

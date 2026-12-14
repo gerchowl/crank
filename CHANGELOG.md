@@ -310,7 +310,6 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   (estimated) / resting 60 (default)", the new `ValidationKind::HrReferencesAssumed`). An `hr<` target outside resting
   HR to HR max is an error only against a measured bound, and a warning otherwise. `Athlete.weight_kg` is now optional
   ([#751](https://github.com/gerchowl/crank/issues/751))
-
 - A saved workout that uses a variable no longer breaks the library after the rider's FTP falls: the ≤ 400 % FTP
   plausibility check is the parser's input check, as for a literal, never a refusal to compile a stored workout
   (ADR-0008 §2.8), so `$p = 700w` saved at 250 W lists and opens at 170 W as `700w` does, and `ride_load` refuses
