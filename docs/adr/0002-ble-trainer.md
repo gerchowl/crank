@@ -2250,7 +2250,7 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
        the state already moves
        (its slope once the curvature is unwound): it meets the line from below and moves with it. It is judged on every
        step while that piece is in force, not only rising ones (within ε/2 rising, ε falling: it may not pass above
-       the fall), and its falls are held to the floor until it stops rising (then the floor's landing below);
+       the fall); from where it stops rising and its piece is in force, the floor's landing below is held to the floor;
      - **the landing on the floor along the fall**: the closed-form landing at rest on the floor (below), its slopes no
        steeper than the fall's: it changes slope towards the falling line's, follows it, and lands on the floor, never
        under it; a landing that lasts longer than `H` has each tick of its fall held to P9's envelope known ahead (the
@@ -2261,9 +2261,8 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
        passes above the fall while that piece is in force and the state itself was accepted on that landing, so the
        brake turns onto the fall in time (with the stop standing in, the chase went on until the stop itself failed,
        then rested and the fall came down past it). It does stand in where the state was accepted on something else
-       (after a jump down onto a fall not seen before, refusing the step only stopped sooner: 73 W above), and where
-       the landing is still rising only past its piece's end (a long approach from far below before a jump down: the
-       command crawled up in pulses for 40 s, D5).
+       (after a jump down onto a fall not seen before, refusing the step only stopped sooner: 73 W above; a long
+       approach from far below crawled up in pulses for 40 s, D5).
 
      Elsewhere the stop alone, as before. The stop alone, from a rise into a fall, ends where the line has fallen past
      it, so the probe refused the lead into it (a rise at r↑ into a fall at 0.99·r↓ at (50, ×1, 2): 48.5 W above at
@@ -2335,19 +2334,17 @@ falling rate `r↓ = f·r↑` in `τ·(1 + f)/2`.
      - **A brake onto the falling line** (fix round 4) goes on through rest, and is not replaced by its sample's
        landing on the floor, until that line's piece is in force: ended at rest, the command lagged 6 W above the fall
        at (5, ×4, 4); followed on past its piece, it dived along the line extended at −108 W/s to 0 W (X4). Its probe
-       below covers each tick to there, held to the floor, and from there the floor's landing (what follows on: past
-       that tick a sample with no fresh fallback takes the floor's landing, not the line's). A landing onto a falling
-       line that an event has changed (a cap drop clamps it, an offset scales it) is the stop: a brake onto the old
-       line stalled at rest 10 W under a cap's level for 8 s (P4). A piece that simply ended is not changed.
+       below follows it to there, and from there holds the floor's landing to the floor. A landing onto a falling line
+       that an event has changed (a cap drop clamps it, a skip rebuilds it, an offset scales it) is the stop (`_live`):
+       a brake onto the old line stalled at rest 10 W under a cap's level for 8 s, and a skip's (seed 1005, plan 4020)
+       missed P4's bound. A piece that simply ended is not changed.
      - **A brake's sample** takes its own fallback where one is safe against the line as it is now (a fall that
-       steepened after the one the brake landed onto: 8 W above at (50, ×3, 2)); where none is, the landing onto the
-       line as it is now judged on its rising steps only, else the brake's own (it was probed whole). Where that
+       steepened after the one the brake landed onto: 8 W above at (50, ×3, 2)), else the brake's own (it was probed
+       whole). Where that
        fallback is of another kind or onto another line, the brake follows it from there (a planned jump onto a
        steeper fall: the brake went on along the floor's landing at the slope before it).
-     - **Across a discontinuity** a planned jump was known to the probe that accepted the state (its piece was in the
-       line the step before), so its fallback stays; an unforeseeable change (an event, an engagement; a skip rebuilds
-       the line, so its new piece is new) was not, so the state's fallback is the stop again (a skip up to 80 W left a
-       landing onto the old fall in force, which dived to 0 W, X4). A falling state's floor is raised to the line's
+     - **Across a discontinuity** the state's fallback stays, unless `_live` finds its line changed (above). A falling
+       state's floor is raised to the line's
        floor now where the line jumped up since (a landing on a floor from before a jump up fell 70 W under the new
        line); a rising state's is kept (raised, it could become a stop that rises past the line).
    - This eases without a cut: a short block followed by a lower one (at rest by the boundary, below the plan), a fall
@@ -2795,12 +2792,15 @@ The properties:
     starts from the line's own state there:
     - **a lead** into the vertex from a piece within the rates: from the tick before the lead starts (the first tick
       from which half the change of slope from the line's own to `s2`, plus a tick, reaches the vertex), under the
-      lead's caps (`[−r↓, min(r↑, s1)]`, or `[max(−r↓, s1), r↑]` where the fall eases);
-    - **a piece at or beyond a rate before it**, chased (step 4) from the line's state where it starts, the piece
-      before that within the rates: a fall beyond `r↓` easing into this one is led into from the chase (step 3's timing
-      from the chase's own state, under the rates); a rise at or beyond `r↑` reversing into it is followed by the
-      landing onto the falling line, never faster upwards than the chase, taken at the latest tick from which it stays
-      at or below the plan line;
+      rates (round 9: fix round 4 used the lead's caps, which were never tighter: of 400 references one differed, the
+      rates' 0.01 W tighter, and the design passes it);
+    - **a piece at or beyond a rate before it** (chased, step 4), the piece before that within the rates: the landing
+      onto the fall's line from the line's state where the chased piece starts, under the rates, never faster upwards
+      than that state (round 9: fix round 4 followed the chase first, then turned at the latest safe tick or led at
+      step 3's timing; both clauses are implied, since a reversal's height is 0 either way, where the height bound
+      alone holds the command within ε of the line over the whole window and so the turn's tick adds nothing, and from
+      a chase at `r↓` the landing onto a line far below cruises at `r↓` as the chase does; on 464 references the
+      heights were identical);
     - **a jump**: from the line's state before it, under the rates.
   - **Tier b, from the command's own state** (fix round 3), on every such piece: the state its lead starts from (the
     command on the line in force, or above it with that line not rising; or a fall that eases), else the state before
@@ -3018,6 +3018,43 @@ about the workout, not the rider.
      - 5 older mutants make the model raise (its input-layer assertions, an index or a division error); since fix
        round 4 the suite reports that as a failure, cleanly, but it is not a property's.
      Every other mutant is killed with the golden sums on as well.
+   - Round 9 (the architect's ruling on fix round 4's residuals: decide per rule, with evidence; golden sums are a
+     regression net, not a justification). For each step-6 rule no property killed, a trace-diff search (the model with
+     and without the rule on the same plans: a family built from the rules' guards, with falls of 1-40 ticks, near-rate
+     rises, jumps, 1-tick steps and holds, and skips, caps, offsets and engagements near the vertices, over every
+     valid tuning; round 7's generator at seeds 585, 1001 and 166; the chase family and f712f's grids; up to 32 323
+     plans a rule), then the plans that differ compared on height above a fall, depth under the line, time off it and
+     cuts (6 000 targeted plans and the families). Removals were re-run together: the suite with golden sums off, the
+     f712g and fix round 3 repros, every pin, and the 151 667-plan sweep battery, all passing.
+
+     | Rule or clause | Outcome |
+     |---|---|
+     | The line brake handed to the floor's landing past its piece (fix round 4) | removed, unreachable: no trace differed on 32 323 plans |
+     | The floor landing's rise judged only to its first slope change (fix round 3) | removed, unreachable: implied by the per-step rising test, no trace differed on 32 323 plans |
+     | A fallback dropped at a jump an event made (fix round 3, `known_before`) | removed, unjustified: 13 of 6 000 traces differed, each better without it (up to 27 W less above a fall); its intent (no dive along an old line, P4) is `_live`'s, which kills the mutant by P4 on seed 1005 plan 4020 once alone |
+     | A fallback dropped at any unforeseeable change (fix round 3) | removed, unjustified: 78 differed, better without it in sum (40.5 s less off the line); the properties it served (X2–X4 domains, P4) hold without it |
+     | A brake's sample's relaxed fallback (fix round 3) | removed, unjustified: 2 of 32 323 differed, mixed (0.45 W less above, 1.5 s more off), every property holds |
+     | The stop barred only up to the piece's end (fix round 4) | removed, unjustified: 1 of 32 323 differed (one more in-domain cut), every property holds |
+     | The line landing's falls held to the floor before its brake ends (fix round 3) | removed, unjustified: 27 differed, mostly better without it; P9, which it served, holds without it |
+     | `_live`: a fallback onto a line an event changed is the stop (fix round 4) | kept: killed by P4 on seed 1005 plan 4020 (pinned) |
+     | P10 tier a: a reversal's latest safe turn; a chase's lead timing | removed, implied (one-line notes in P10) |
+     | P10 tier a: the lead's caps | removed, the bound only tightens (P10) |
+     | A brake's sample takes a fresh safe fallback (fix round 3) | kept: killed by X2's domain on f712g 2 (pinned) once the removals above are in |
+     | P10 tier a: a lead's reference from the line's state, not the command's | equivalent within ε: listed in the mutants' equivalents |
+     | Five rules whose removal makes the trace worse on P10's intent | open: see below |
+
+     The five: a brake follows its sample's other fallback (71 traces differ; without it up to 14.5 W more above a
+     fall); the floor's
+     window is timed from the step's own tick (277; up to 107.8 W more above a fall, 166 s more off the line); a due
+     lead ends a brake (93; up to 4 s more off the line); a cut ends a brake (101; up to 17 W more above a fall); the
+     landing onto the falling line is never faster upwards than the state (367; a trade: 981 W less under, 142 W more
+     above). Each serves P10's intent, no lag above a falling line, where P10 cannot see it: tier a anchors only where
+     the command is settled at the reference's start, and tier b is relative. Anchoring tier a on any tick the command
+     was settled since the piece began (independent of the command, the plan's state at the lead's start) would state
+     that intent, and fails the current design on 11 of 15 175 plans (a jump 394.08 W against 392.60 W, a chase easing
+     into a fall 55.9 W against 50.9 W, a chased reversal 64.56 W against 0 W): stating it changes the owner-ruled
+     design, so it is put to the owner. Two P10 failures of the current design on the guard family are filed as #813.
+     {{MUT9}}
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
      rate: the chase's own profile (it survived the full run).
