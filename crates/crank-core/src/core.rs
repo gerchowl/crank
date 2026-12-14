@@ -2388,7 +2388,7 @@ impl Core {
     ///
     /// **The athlete model is frozen here** (ADR-0009 §2.1.4): the snapshot is read from the
     /// store once, before anything else; the workout is compiled at its FTP, HR max, resting HR
-    /// and weight ([`CompileAt`]), and the same
+    /// and weight (`AthleteSnapshot::compile_options`), and the same
     /// snapshot goes to the engine (`RideSetup.athlete`, #247), the plan (`ride_plan`) and
     /// the record (`ride.athlete_json`). A change to the model afterwards (`athlete_set`)
     /// never reaches the loaded ride.
