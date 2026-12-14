@@ -53,6 +53,7 @@ fn block(dur_s: f64) -> FlatBlock {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     }
 }
 #[derive(Clone, Copy, Debug)]

@@ -150,6 +150,38 @@ pub struct RepeatNode {
     pub progression: Option<Progression>,
     /// Skip the last child on the final iteration.
     pub skip_last_rest: Option<bool>,
+    /// A ranged repeat's lower bound and end condition (ADR-0010 §2.3): `count` is then the
+    /// maximum. `None` for a fixed count; a tree stored before ranged repeats existed reads
+    /// unchanged (`default`). Always written, as `Workout::vars` is: `skip_serializing_if`
+    /// would split the generated TypeScript type into serialize and deserialize twins.
+    #[serde(default)]
+    #[cfg_attr(feature = "specta", specta(optional))]
+    pub until: Option<Until>,
+}
+
+/// The lower bound and end condition of a ranged repeat (ADR-0010 §2.3): at least `min` reps,
+/// at most the repeat's `count`, ending after the rep in which `trigger` has held.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct Until {
+    /// Fewest reps, a whole number ≥ 1 below the repeat's `count`.
+    pub min: Num,
+    /// The ride-time condition that ends the set.
+    pub trigger: Trigger,
+}
+
+/// A ranged repeat's ride-time end condition (ADR-0010 §2.4); tagged, so a later trigger is a
+/// new variant without a migration.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Trigger {
+    /// Heart rate rises to `bpm` or above (`hr>=N`), held for [`super::TRIGGER_HOLD_S`]
+    /// watched seconds.
+    HrAtLeast {
+        /// Beats per minute.
+        bpm: Num,
+    },
 }
 
 /// Recursive workout tree.
@@ -319,6 +351,19 @@ pub enum DslErrorKind {
     UnclosedParenthesis,
     /// The keyword `auto` outside a ramp end (`5m auto`; ADR-0008 §2.1, §2.14).
     AutoOutsideRamp,
+    /// A rep range (`3..10x`) without an end condition (ADR-0010 §2.11).
+    RangeWithoutTrigger,
+    /// An end condition (`hr>=170`) on a repeat without a rep range.
+    TriggerWithoutRange,
+    /// A second end condition on one repeat.
+    DuplicateTrigger,
+    /// A rep range whose minimum is not below its maximum (`5..5x`).
+    InvalidRepRange {
+        /// Supplied minimum reps.
+        min: f64,
+        /// Supplied maximum reps.
+        max: f64,
+    },
 }
 
 /// Parse failure selecting a span in the original text using UTF-16 code units.

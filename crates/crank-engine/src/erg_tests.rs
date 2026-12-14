@@ -954,6 +954,37 @@ fn a_ramp_above_the_cap_is_refused_at_start() {
     assert_eq!(started, Err(CommandError::CapExceededTarget));
     r.engine.command(EngineCmd::Stop).expect("unload");
 }
+/// ADR-0010 §2.6: the guard sees a ranged set at its maximum, so a progressed rep beyond
+/// `min` above the cap refuses the start although the set may end at `min` (#746).
+#[test]
+fn a_ranged_sets_maximum_is_checked_against_the_cap() {
+    use crank_domain::workout::{CompileOptions, Workout, compile_workout, parse_dsl};
+    let mut n = 0;
+    let doc = parse_dsl(
+        "3..10x[hr>=170, +5w](30s 120%, 15s 50%)",
+        280.0,
+        &mut || {
+            n += 1;
+            format!("n{n}")
+        },
+    )
+    .expect("parses");
+    let w = Workout {
+        id: "w".into(),
+        name: "w".into(),
+        ftp: 280.0,
+        nodes: doc.nodes,
+        vars: doc.vars,
+    };
+    let blocks = compile_workout(&w, &CompileOptions::default())
+        .expect("compiles")
+        .blocks;
+    // Rep 3, the minimum, peaks at 346 W; rep 10 at 381 W.
+    let (_, started) = capped(Some(370), blocks.clone());
+    assert_eq!(started, Err(CommandError::CapExceededTarget));
+    let (_, started) = capped(Some(381), blocks);
+    assert_eq!(started, Ok(()));
+}
 #[test]
 fn the_soft_start_from_above_the_cap_never_commands_above_it() {
     let (mut r, started) = capped(Some(180), vec![work(150.0)]);

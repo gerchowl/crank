@@ -10,6 +10,15 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- Ranged repeats in the workout language, domain part (ADR-0010, 1 of 5): `3..10x[hr>=170, !last](…)` rides 3 to 10
+  reps ending on a heart-rate condition. The parser and printer read and write it (`$lo..$hi x[hr>=$hrv]` with
+  variables), with four new errors (`RangeWithoutTrigger`, `TriggerWithoutRange`, `DuplicateTrigger`,
+  `InvalidRepRange`); the tree gains `RepeatNode.until`. The compiler expands a ranged set to its maximum, so every
+  gate checks the worst case, marks the reps a ride may drop (`FlatBlock.ranged`, `CompiledWorkout.ranged_groups`),
+  and gives the length and TSS as ranges (`total_range_s`, `tss_range`). New errors: `PinAcrossRangedRep`,
+  `TriggerOutsideRange`, `TriggerNotWatched`. Stored workouts and ride snapshots read unchanged. A ranged set still
+  rides all its reps until the engine evaluates the condition (#748)
+  ([#746](https://github.com/gerchowl/crank/issues/746))
 - HIL check 11d, `hil_fec check11d` (ADR-0002 §6.1.6, step 2 of #801): with the trainer plugged in and the rider at
   ERG 150 W, the harness turns the host's Bluetooth off (`blueutil`, now in the macOS devShell) for 2, 5, 15 and 40 s,
   reconnects, runs the §6.1.1 observe step itself, records 3 s with no write and whether a page-54 request overwrites

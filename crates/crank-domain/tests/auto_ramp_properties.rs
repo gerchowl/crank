@@ -111,6 +111,7 @@ fn item() -> impl Strategy<Value = (WorkoutNode, [f64; 2])> {
                         children: children.into_iter().map(|c| c.0).collect(),
                         progression: None,
                         skip_last_rest: skip.then_some(true),
+                        until: None,
                     }),
                     [first, last],
                 )
@@ -233,6 +234,7 @@ fn any_nodes() -> impl Strategy<Value = Vec<WorkoutNode>> {
                             pct_per_rep: Some(f64::from(p).into()),
                         }),
                         skip_last_rest: skip.then_some(true),
+                        until: None,
                     })
                 })
         }),

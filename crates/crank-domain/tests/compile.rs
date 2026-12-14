@@ -59,6 +59,7 @@ fn repeat(children: Vec<WorkoutNode>, count: f64) -> WorkoutNode {
             pct_per_rep: Some(Num::from(-1.0)),
         }),
         skip_last_rest: Some(true),
+        until: None,
     })
 }
 fn valid_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {

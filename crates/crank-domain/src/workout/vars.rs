@@ -8,8 +8,8 @@
 //! with the DSL's own number parser.
 use super::dsl::{format_duration, number, parse_duration_word};
 use super::{
-    MAX_NESTING_DEPTH, PowerTarget, Progression, RepeatNode, StepEnd, StepNode, Workout,
-    WorkoutNode,
+    MAX_NESTING_DEPTH, PowerTarget, Progression, RepeatNode, StepEnd, StepNode, Trigger, Until,
+    Workout, WorkoutNode,
 };
 use num_rational::Ratio;
 use num_traits::{CheckedAdd, CheckedDiv, CheckedMul, CheckedSub};
@@ -522,6 +522,10 @@ pub(crate) enum Slot {
     Count,
     /// A progression: watts or % FTP, any sign.
     Progression,
+    /// A ranged repeat's heart-rate trigger (ADR-0010 §2.2): a plain number of bpm, used as a
+    /// whole number (the printer's precision); a value outside the athlete's HR is the
+    /// compiler's `TriggerOutsideRange`, as for a literal.
+    Bpm,
 }
 /// Why a variable's value cannot stand in a slot.
 #[derive(Clone, Copy, Debug)]
@@ -557,7 +561,7 @@ pub(crate) fn use_value(slot: Slot, v: Value) -> Result<(Unit, f64), UseError> {
         (Slot::Count, Unit::Number) if !v.r.is_integer() || *v.r.numer() < 1 => {
             Err(UseError::Count)
         }
-        (Slot::Count, Unit::Number) => Ok((Unit::Number, round(0)?)),
+        (Slot::Count | Slot::Bpm, Unit::Number) => Ok((Unit::Number, round(0)?)),
         _ => Err(UseError::Type),
     }
 }
@@ -577,6 +581,7 @@ pub(crate) fn use_message(name: &str, slot: Slot, e: UseError, v: Value) -> Stri
                 match slot {
                     Slot::Duration => "a duration is expected here, e.g. 4m",
                     Slot::Count => "a repeat count is a plain number, e.g. $n = 3",
+                    Slot::Bpm => "a heart rate is a plain number of bpm, e.g. $hrv = 170",
                     Slot::Progression => "a progression is in watts or % FTP, e.g. $p = 5w",
                     _ => "a power target is expected here, e.g. 95% or 250w",
                 }
@@ -813,6 +818,12 @@ impl Resolver<'_> {
         }
         let id = r.id.clone();
         self.num(&mut r.count, Slot::Count, &id)?;
+        if let Some(Until { min, trigger }) = &mut r.until {
+            self.num(min, Slot::Count, &id)?;
+            match trigger {
+                Trigger::HrAtLeast { bpm } => self.num(bpm, Slot::Bpm, &id)?,
+            };
+        }
         if let Some(Progression {
             watts_per_rep,
             pct_per_rep,
@@ -897,7 +908,13 @@ pub(crate) fn has_refs(nodes: &[WorkoutNode]) -> bool {
                         p.watts_per_rep.as_ref().is_some_and(is_var)
                             || p.pct_per_rep.as_ref().is_some_and(is_var)
                     });
-                    if is_var(&r.count) || prog {
+                    let until = r.until.as_ref().is_some_and(|u| {
+                        is_var(&u.min)
+                            || match &u.trigger {
+                                Trigger::HrAtLeast { bpm } => is_var(bpm),
+                            }
+                    });
+                    if is_var(&r.count) || prog || until {
                         return true;
                     }
                     stack.push(&r.children);
