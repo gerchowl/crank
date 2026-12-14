@@ -2301,6 +2301,8 @@ impl Core {
                 intensity_factor: 0.0,
                 time_in_zone_s: [0; 7],
                 issues: Vec::new(),
+                tss_range: None,
+                ranged_groups: Vec::new(),
             };
             return Ok((workout, compiled));
         };

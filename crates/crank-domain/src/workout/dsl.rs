@@ -5,7 +5,7 @@ use super::vars::{
 use super::{
     Cadence, DslDoc, DslError, DslErrorKind, Expr, MAX_EXPRESSION_DEPTH, MAX_VARIABLE_NAME,
     MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode, StepEnd, StepNode,
-    Unit, VarDecl, WorkoutNode,
+    Trigger, Unit, Until, VarDecl, WorkoutNode,
 };
 /// Maximum number of enclosing repeats accepted from untrusted text.
 pub const MAX_NESTING_DEPTH: usize = 32;
@@ -226,6 +226,42 @@ struct Read {
     value: Value,
     depth: usize,
 }
+/// A repeat's head: its count (the maximum of a range) as written, the words that wrote it,
+/// and its rep range, if it has one (ADR-0010 §2.3).
+struct Head {
+    count: Num,
+    text: String,
+    range: Option<RangeHead>,
+}
+/// A rep range as read: its lower bound and the span of the words `min..max x`.
+struct RangeHead {
+    min: Num,
+    offset: usize,
+    length: usize,
+}
+impl RangeHead {
+    fn error(&self, kind: DslErrorKind, message: impl Into<String>) -> DslError {
+        DslError {
+            kind,
+            message: message.into(),
+            offset: self.offset,
+            length: self.length,
+        }
+    }
+}
+/// The two ends of a word that writes a rep range, `END ".." END` with an optional glued `x`:
+/// each end is digits or a `$` word (ADR-0010 §2.3). `None` for any other word, which keeps
+/// today's meaning (a step's end, or its error).
+fn range_parts(word: &str) -> Option<(&str, &str)> {
+    let (lo, hi) = word.split_once("..")?;
+    let end =
+        |p: &str| p.starts_with('$') || (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let bare = hi
+        .strip_suffix(['x', 'X'])
+        .filter(|h| !h.starts_with('$'))
+        .unwrap_or(hi);
+    (end(lo) && end(bare)).then_some((lo, hi))
+}
 /// A field read from a word: as written (`Num`) and as its value (the use's rounded literal).
 struct Field {
     num: Num,
@@ -406,9 +442,8 @@ impl Parser<'_> {
                 },
             ));
         }
-        if let Some((count, head)) = self.repeat_head(&t, depth)? {
-            self.repeat(count, &t, &head, label, depth)
-                .map(WorkoutNode::Repeat)
+        if let Some(head) = self.repeat_head(&t, depth)? {
+            self.repeat(head, &t, label, depth).map(WorkoutNode::Repeat)
         } else {
             self.step(&t, label).map(WorkoutNode::Step)
         }
@@ -417,7 +452,11 @@ impl Parser<'_> {
     /// §2.9); `None` for a step. Kept out of the recursive `seq`/`item`/`repeat` frames, which
     /// bound the stack at the deepest nesting.
     #[inline(never)]
-    fn repeat_head(&mut self, t: &Token, depth: usize) -> Result<Option<(Num, String)>, DslError> {
+    fn repeat_head(&mut self, t: &Token, depth: usize) -> Result<Option<Head>, DslError> {
+        if let Some((lo, hi)) = range_parts(&t.text) {
+            Self::nesting(t, depth)?;
+            return self.range_head(t, lo, hi).map(Some);
+        }
         if let Some(count) = suffix(&t.text.to_ascii_lowercase(), "x", false) {
             Self::nesting(t, depth)?;
             if count < 1.0 {
@@ -426,7 +465,11 @@ impl Parser<'_> {
                     "Repeat count must be ≥ 1",
                 ));
             }
-            return Ok(Some((Num::Lit(count), t.text.clone())));
+            return Ok(Some(Head {
+                count: Num::Lit(count),
+                text: t.text.clone(),
+                range: None,
+            }));
         }
         if t.text.starts_with('$')
             && self.peek().kind == 'w'
@@ -435,9 +478,100 @@ impl Parser<'_> {
             Self::nesting(t, depth)?;
             let count = self.use_var(t, 0, t.text.len(), Slot::Count)?;
             let x = self.next();
-            return Ok(Some((count.num, format!("{} {}", t.text, x.text))));
+            return Ok(Some(Head {
+                count: count.num,
+                text: format!("{} {}", t.text, x.text),
+                range: None,
+            }));
         }
         Ok(None)
+    }
+    /// One end of a rep range at bytes `start..start + part.len()` of `t`: a count or a count
+    /// variable, as written and as its value.
+    fn range_end(&self, t: &Token, start: usize, part: &str) -> Result<(Num, f64), DslError> {
+        if part.starts_with('$') {
+            let f = self.use_var(t, start, start + part.len(), Slot::Count)?;
+            return Ok((f.num, f.value));
+        }
+        let n = number(part, false).unwrap_or(f64::NAN);
+        if !n.is_finite() {
+            return Err(t.error_at(
+                start,
+                start + part.len(),
+                DslErrorKind::NumericOverflow,
+                "Number exceeds finite numeric range",
+            ));
+        }
+        if n < 1.0 {
+            return Err(t.error_at(
+                start,
+                start + part.len(),
+                DslErrorKind::InvalidRepeatCount { count: n },
+                "Repeat count must be ≥ 1",
+            ));
+        }
+        Ok((Num::Lit(n), n))
+    }
+    /// A rep range `lo..hi` (the word `t`, ADR-0010 §2.3): `x` glued after a number upper end,
+    /// spaced after a variable one, as for a count (ADR-0008 §2.9); `1 ≤ min < max`.
+    fn range_head(&mut self, t: &Token, lo: &str, hi: &str) -> Result<Head, DslError> {
+        let spaced = self.peek().kind == 'w' && self.peek().text.eq_ignore_ascii_case("x");
+        let hi_start = t.text.len() - hi.len();
+        let (hi, glued) = match hi.strip_suffix(['x', 'X']) {
+            Some(h) if !hi.starts_with('$') => (h, true),
+            _ => (hi, false),
+        };
+        let range_text = &t.text[..hi_start + hi.len()];
+        if !hi.starts_with('$') && !glued {
+            let fix = format!("{range_text}x(…)");
+            return Err(t.error(
+                DslErrorKind::MissingUnit,
+                if spaced {
+                    format!("Write the 'x' right after the number: {fix}")
+                } else {
+                    format!("'{range_text}' needs an 'x' for a repeat: {fix}")
+                },
+            ));
+        }
+        let (min, min_v) = self.range_end(t, 0, lo)?;
+        let (max, max_v) = self.range_end(t, hi_start, hi)?;
+        if hi.starts_with('$') && !spaced {
+            return Err(t.error(
+                DslErrorKind::MissingUnit,
+                format!("'{range_text}' needs ' x' for a repeat: {range_text} x(…)"),
+            ));
+        }
+        let (text, length) = if glued {
+            (t.text.clone(), t.length)
+        } else {
+            let x = self.next();
+            (
+                format!("{} {}", t.text, x.text),
+                x.offset + x.length - t.offset,
+            )
+        };
+        let range = RangeHead {
+            min,
+            offset: t.offset,
+            length,
+        };
+        if min_v >= max_v {
+            let (a, b) = (fmt_whole(min_v), fmt_whole(max_v));
+            return Err(range.error(
+                DslErrorKind::InvalidRepRange {
+                    min: min_v,
+                    max: max_v,
+                },
+                format!(
+                    "A rep range needs min below max ({a}..{b}); write {b}x(…) for a fixed count"
+                ),
+            ));
+        }
+        Ok(Head {
+            count: max,
+            text,
+            range: Some(range),
+        })
     }
     fn nesting(t: &Token, depth: usize) -> Result<(), DslError> {
         if depth == MAX_NESTING_DEPTH {
@@ -452,28 +586,42 @@ impl Parser<'_> {
     }
     fn repeat(
         &mut self,
-        count: Num,
+        head: Head,
         t: &Token,
-        head: &str,
         label: Option<String>,
         depth: usize,
     ) -> Result<RepeatNode, DslError> {
         let mut node = RepeatNode {
             id: (self.ids)(),
             label,
-            count,
+            count: head.count,
             children: Vec::new(),
             progression: None,
             skip_last_rest: None,
+            until: None,
         };
-        if self.peek().kind == '[' {
-            self.options(&mut node)?;
+        let trigger = if self.peek().kind == '[' {
+            self.options(&mut node, head.range.is_some())?
+        } else {
+            None
+        };
+        if let Some(range) = head.range {
+            let Some(trigger) = trigger else {
+                return Err(range.error(
+                    DslErrorKind::RangeWithoutTrigger,
+                    "A rep range needs an end condition, e.g. 3..10x[hr>=170](…)",
+                ));
+            };
+            node.until = Some(Until {
+                min: range.min,
+                trigger,
+            });
         }
         let open = self.next();
         if open.kind != '(' {
             return Err(open.error(
                 DslErrorKind::MissingRepeatBody,
-                format!("Expected '(' after '{head}'"),
+                format!("Expected '(' after '{}'", head.text),
             ));
         }
         node.children = self.seq(Some(&open), depth + 1)?;
@@ -488,11 +636,17 @@ impl Parser<'_> {
         }
         Ok(node)
     }
-    /// `[…]` repeat options into `node`; out of line for the same stack bound as `repeat_head`.
+    /// `[…]` repeat options into `node`, and the end condition of a ranged repeat (`ranged`);
+    /// out of line for the same stack bound as `repeat_head`.
     #[inline(never)]
-    fn options(&mut self, node: &mut RepeatNode) -> Result<(), DslError> {
+    fn options(
+        &mut self,
+        node: &mut RepeatNode,
+        ranged: bool,
+    ) -> Result<Option<Trigger>, DslError> {
         let open = self.next();
         let mut prog = Progression::default();
+        let mut trigger: Option<(Trigger, String)> = None;
         loop {
             let o = self.next();
             match o.kind {
@@ -538,6 +692,25 @@ impl Parser<'_> {
                 ));
             }
             let x = o.text.to_ascii_lowercase();
+            if let Some(t) = self.trigger(&o)? {
+                if !ranged {
+                    return Err(o.error(
+                        DslErrorKind::TriggerWithoutRange,
+                        format!("'{}' needs a rep range, e.g. 3..10x[hr>=170](…)", o.text),
+                    ));
+                }
+                if let Some((_, first)) = &trigger {
+                    return Err(o.error(
+                        DslErrorKind::DuplicateTrigger,
+                        format!(
+                            "A repeat has one end condition ('{first}'); remove '{}'",
+                            o.text
+                        ),
+                    ));
+                }
+                trigger = Some((t, o.text.clone()));
+                continue;
+            }
             let signed = |unit| {
                 let (sign, tail) = x.split_at_checked(1)?;
                 let factor = match sign {
@@ -563,7 +736,34 @@ impl Parser<'_> {
         if prog != Progression::default() {
             node.progression = Some(prog);
         }
-        Ok(())
+        Ok(trigger.map(|(t, _)| t))
+    }
+    /// A repeat option that is an end condition, `hr>=N` or `hr>=$v` (ADR-0010 §2.3); `None`
+    /// for any other word.
+    fn trigger(&self, o: &Token) -> Result<Option<Trigger>, DslError> {
+        const HR: &str = "hr>=";
+        if !o
+            .text
+            .get(..HR.len())
+            .is_some_and(|p| p.eq_ignore_ascii_case(HR))
+        {
+            return Ok(None);
+        }
+        let rest = &o.text[HR.len()..];
+        if rest.starts_with('$') {
+            let f = self.use_var(o, HR.len(), o.text.len(), Slot::Bpm)?;
+            return Ok(Some(Trigger::HrAtLeast { bpm: f.num }));
+        }
+        let Some(bpm) = number(rest, false) else {
+            return Ok(None);
+        };
+        if !bpm.is_finite() {
+            return Err(o.error(
+                DslErrorKind::NumericOverflow,
+                "Number exceeds finite numeric range",
+            ));
+        }
+        Ok(Some(Trigger::HrAtLeast { bpm: Num::Lit(bpm) }))
     }
     fn end(&mut self, t: &Token) -> Result<StepEnd, DslError> {
         if t.text.starts_with('$') {
@@ -1318,6 +1518,26 @@ fn pct_pair(a: &Num, b: &Num) -> String {
         format!("{}-{}", end(a), end(b))
     }
 }
+/// A step's target as the DSL writes it (`120%`, `ramp auto-40%`).
+pub(crate) fn print_target(t: &PowerTarget) -> String {
+    match t {
+        PowerTarget::PctFtp { value } => num_text(value, |v| format!("{}%", fmt_num(v))),
+        PowerTarget::Watts { value } => num_text(value, |v| format!("{}w", fmt_whole(v))),
+        PowerTarget::Range { lo, hi } => pct_pair(lo, hi),
+        PowerTarget::Ramp { from, to } => format!("ramp {}", pct_pair(from, to)),
+        PowerTarget::AutoRamp { from, to } => {
+            let end = |n: &Option<Num>| {
+                n.as_ref().map_or_else(
+                    || AUTO.to_owned(),
+                    |n| num_text(n, |v| format!("{}%", fmt_num(v))),
+                )
+            };
+            format!("ramp {}-{}", end(from), end(to))
+        }
+        PowerTarget::Hr { bpm } => format!("{}bpm", fmt_whole(*bpm)),
+        PowerTarget::Free => "free".into(),
+    }
+}
 pub(crate) fn print_node(node: &WorkoutNode) -> String {
     let label = match node {
         WorkoutNode::Step(n) => &n.label,
@@ -1345,14 +1565,21 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
             if n.skip_last_rest == Some(true) {
                 opts.push("!last".into());
             }
+            if let Some(u) = &n.until {
+                let Trigger::HrAtLeast { bpm } = &u.trigger;
+                opts.insert(0, format!("hr>={}", num_text(bpm, fmt_whole)));
+            }
             let options = if opts.is_empty() {
                 String::new()
             } else {
                 format!("[{}]", opts.join(", "))
             };
+            let min = n.until.as_ref().map_or_else(String::new, |u| {
+                format!("{}..", num_text(&u.min, |c| c.to_string()))
+            });
             let count = match &n.count {
-                Num::Lit(c) => format!("{c}x"),
-                Num::Var { var } => format!("${var} x"),
+                Num::Lit(c) => format!("{min}{c}x"),
+                Num::Var { var } => format!("{min}${var} x"),
             };
             format!(
                 "{label}{count}{options}({})",
@@ -1388,23 +1615,7 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
                     )
                 }
             };
-            let target = match &n.target {
-                PowerTarget::PctFtp { value } => num_text(value, |v| format!("{}%", fmt_num(v))),
-                PowerTarget::Watts { value } => num_text(value, |v| format!("{}w", fmt_whole(v))),
-                PowerTarget::Range { lo, hi } => pct_pair(lo, hi),
-                PowerTarget::Ramp { from, to } => format!("ramp {}", pct_pair(from, to)),
-                PowerTarget::AutoRamp { from, to } => {
-                    let end = |n: &Option<Num>| {
-                        n.as_ref().map_or_else(
-                            || AUTO.to_owned(),
-                            |n| num_text(n, |v| format!("{}%", fmt_num(v))),
-                        )
-                    };
-                    format!("ramp {}-{}", end(from), end(to))
-                }
-                PowerTarget::Hr { bpm } => format!("{}bpm", fmt_whole(*bpm)),
-                PowerTarget::Free => "free".into(),
-            };
+            let target = print_target(&n.target);
             let cad = n.cadence.as_ref().map_or_else(String::new, |c| {
                 if c.lo.partial_cmp(&c.hi) == Some(std::cmp::Ordering::Equal) {
                     format!(" {}rpm", c.lo + 0.0)

@@ -8,8 +8,10 @@ aside), and `print_dsl` of that is byte-identical. Loosely inspired by intervals
 Variables (`$thr = 95%`, [ADR-0008](adr/0008-dsl-auto-ramps-variables.md) §2.6–§2.11, #742) and auto ramps pinned to
 the neighbouring block (`ramp auto-75%`, ADR-0008 §2.1–§2.5, #743) are implemented; see [Variables](#variables) and
 [Auto ramps](#auto-ramps).
-Accepted, not implemented: ranged repeats that end on a ride-time HR condition (`3..10x[hr>=170](…)`) and no
-script layer, [ADR-0010](adr/0010-workout-language-ranged-repeats.md) (#736, accepted 2026-11-27).
+Ranged repeats that end on a ride-time HR condition (`3..10x[hr>=170](…)`, [ADR-0010](adr/0010-workout-language-ranged-repeats.md),
+#736) are implemented in the domain (#746): grammar, tree, compiling at the maximum, the length and TSS ranges and their
+errors; see [Ranged repeats](#ranged-repeats). A ranged set does not yet end on its condition during a ride: the
+evaluator, the engine, the app and the analysis are #747–#750, so until #748 a ranged set rides all its `max` reps.
 
 ```text
 "Warm-up" 8m ramp 45-75% 90rpm
@@ -27,10 +29,12 @@ sep       = "," | ";" | newline ;              (* all three are equivalent *)
 item      = [ label ] ( repeat | step ) ;
 label     = '"' { char | '\' any } '"' ;      (* '\' any = that character, a newline included; a raw newline is unterminated *)
 
-repeat    = COUNT "x" [ "[" option { [","] option } "]" ] "(" workout ")" ;
+repeat    = ( COUNT | RANGE ) "x" [ "[" option { [","] option } "]" ] "(" workout ")" ;
+RANGE     = END ".." END ;                     (* min..max reps, 1 ≤ min < max: see Ranged repeats *)
 option    = SIGNED "w"                         (* progression.wattsPerRep, e.g. +5w, -10w *)
           | SIGNED "%"                         (* progression.pctPerRep (% FTP), e.g. +2% *)
-          | "!last" ;                          (* skipLastRest *)
+          | "!last"                            (* skipLastRest *)
+          | "hr>=" INT ;                       (* until.trigger, a RANGE's end condition, bpm *)
 
 step      = end attr* ;                        (* exactly one power target is required *)
 end       = DURATION                           (* { kind: "time" } *)
@@ -90,7 +94,9 @@ target    = … | VAR                                  (* % FTP gives a % target
           | "ramp" pend "-" pend ;                   (* ramp $a-$b, ramp $a-75%, ramp 45%-$b *)
 pend      = NUMBER "%" | VAR ;                       (* % FTP only; every number carries its own % *)
 repeat    = … | VAR " " "x" [ options ] "(" workout ")" ;   (* $sets x(…): two words *)
-option    = … | "+" VAR ;                            (* [+$p]: watts or % FTP *)
+END       = COUNT | VAR ;                            (* a RANGE's ends: $lo..10x, 3..$hi x, $lo..$hi x *)
+option    = … | "+" VAR                              (* [+$p]: watts or % FTP *)
+          | "hr>=" VAR ;                             (* [hr>=$hrv]: a plain number, bpm *)
 ```
 
 **Types** are the unit of the value, with no annotations: % FTP (`95%`), watts (`250w`), duration (`4m`, `1m30s`)
@@ -112,7 +118,8 @@ more, a range ordered and at most 400 % FTP, as for a literal; a progression may
 
 **The tree keeps names.** A field a block can bind is a `Num`: a number, or `{ "var": "thr" }` (serde untagged;
 TypeScript `number | { var: string }`), in `StepEnd::Time.s`, `HrRecovery.{min_s, max_s}`, every `PowerTarget` power
-field, `RepeatNode.count` and `Progression.{watts_per_rep, pct_per_rep}`. `Workout.vars` holds the declarations
+field, `RepeatNode.count`, `Progression.{watts_per_rep, pct_per_rep}` and a ranged repeat's `Until.min` and
+`Trigger::HrAtLeast.bpm` (a plain number used as whole bpm). `Workout.vars` holds the declarations
 (`VarDecl { name, expr }`, `Expr` = `lit` (its exact decimal text and unit) | `var` | `neg` | `bin`); it defaults to
 empty, so every stored workout reads unchanged. `resolve_vars(&Workout)` evaluates the declarations and returns the
 tree with only literals; `compile_workout` runs it first when the workout declares or uses a variable, and its
@@ -184,13 +191,72 @@ Valid: `5m 50%, 30s ramp auto-auto, 10m 95%` (a bridge) and `ramp 40%-80%, ramp 
 start meets a number end). Every pinned end is one look-up: a neighbour's adjacent end is never `auto`, so there are
 no chains. A pin is worked out at compile time only; the coach's and the rider's ride-time changes apply to the
 compiled blocks (ADR-0008 §2.13), and re-pinning after the rider's `repeat_once` is #745. A pin across a ranged
-repeat's end (ADR-0010 `PinAcrossRangedRep`) comes with ranged repeats, #746.
+repeat's end is refused as `PinAcrossRangedRep` (see [Ranged repeats](#ranged-repeats)).
 
 Parse errors of `auto` (with the variables' ones below): `ramp 45-auto` is `MissingPercent` ("Write the % on the
 number in a ramp with 'auto', e.g. ramp 45%-auto", the word selected), and `auto` anywhere but a ramp end
 (`5m auto`, `5m auto-80%`, `5m $a-auto`) is `AutoOutsideRamp` ("'auto' is only a ramp end, e.g. ramp auto-75%",
 the `auto` selected). For the editor's "did you mean" fixes (ADR-0011, #757) the vocabulary is: `auto` is a ramp end
 only; its fix is the ramp form the message names, and a bare number beside `auto` gets its `%`.
+
+## Ranged repeats
+
+A ranged repeat rides at least `min` and at most `max` reps and ends after the rep in which its condition has held
+(ADR-0010 §2.3–§2.5):
+
+```text
+"Warm-up" 10m ramp 45-70%
+"VO2 HR sets" 3x("Pump" 3..10x[hr>=170, !last](30s 120%, 15s 50%), "Long rest" 4m 40%)
+"Cool-down" 8m ramp 55-40%
+```
+
+`3..10x[hr>=170](…)` is 3 to 10 reps ending once HR has reached 170 bpm. The range sits in the count position and
+needs exactly one condition; a condition needs a range; `min` is at least 1 and below `max`. With variables the
+upper end follows ADR-0008's count rule, `x` glued after a number and spaced after a variable: `$lo..10x[…]`,
+`3..$hi x[…]`, `$lo..$hi x[hr>=$hrv](…)`; `$lo..10 x` and `3..10 x` are refused as `3 x(…)` is. The only v1
+condition is `hr>=N` (bpm, held 5 consecutive watched seconds, `TRIGGER_HOLD_S`), watched only in the work blocks of
+reps `min` and later: blocks of the compiler's phase `work` (≥ 80 % FTP, or the strongest blocks of a ride with none). Progression applies per rep index as for any repeat; `!last` drops the final rep's last child,
+whichever rep that turns out to be. Ranged repeats nest in fixed ones and in each other.
+
+**Canonical printing:** `3..10x[hr>=170, +5w, !last](…)`: the condition first, then today's options in today's order.
+Every text that parsed before parses to the same tree and prints byte-identically.
+
+**Tree:** `RepeatNode.until: Option<Until>` with `Until { min: Num, trigger: Trigger }` and `Trigger::HrAtLeast { bpm:
+Num }` (JSON `"until": {"min": 3, "trigger": {"kind": "hr_at_least", "bpm": 170}}`); `count` is the maximum. `until`
+defaults to `null`, so every stored tree reads unchanged; like `Workout.vars` it is always written (`"until": null`),
+because a conditionally omitted field would split the generated TypeScript type.
+
+**Compilation** (ADR-0010 §2.6, §2.8) expands a ranged repeat to its `max`, so the blocks, `path`/`iteration`,
+progression and phases are exactly those of `count = max`, and every gate runs on the maximum: the errors, the
+health-cap start guard (#218), W′bal, `ExpansionLimit` and `TraceLimit` (and #627's ERG reachability warning once it
+lands). What is new:
+
+- `FlatBlock.ranged: Option<RangedRep { group_depth, rep, min, max }>` on every block the ride may drop: each block
+  of a rep beyond `min`, and with `!last` the last child of rep `min`. `rep` is 0-based and `group_depth` indexes
+  `iteration`; inside nested ranged groups the outermost one that may drop the block is named. Omitted when `None`.
+- `CompiledWorkout.ranged_groups`: one `RangedGroup { path, iteration, node_id, min, max, trigger, skip_last_rest }`
+  per instance (DESIGN §17.1's `GroupId`: one per enclosing iteration), in timeline order; omitted when empty.
+- `total_s` is the maximum; `total_range_s[0]` is the length with every ranged instance at its `min`.
+- `CompiledWorkout.tss_range = Some([TSS at all-min, TSS at all-max])`, each from the same compiler with those fixed
+  counts. It is `None` (and omitted) without ranged repeats, where `tss` is exact, so a snapshot compiled before
+  ranged repeats reads unchanged; `tss_bounds()` gives `[tss, tss]` then. ADR-0010 writes the field as `[f64; 2]`;
+  the `Option` is what lets an old snapshot read without inventing a range. IF and time in zone are at the maximum.
+
+**Validation** (each an `Error` on the repeat's or the ramp's `node_id`, once per node):
+
+| case | kind | message |
+| --- | --- | --- |
+| `3..10x[hr>=195](…)` at max HR 190 | `TriggerOutsideRange` | HR trigger 195 bpm is outside 50–190 |
+| no work block in reps `min` and later, or no run of adjacent work blocks as long as the 5 s hold (`3..10x[hr>=170](4s 120%, 15s 50%)`) | `TriggerNotWatched` | 'hr>=170' is watched only during work (≥ 80 % FTP) from rep 3 on and must hold 5 s: this set has no such work |
+| a pinned start on the block played first after the set (`10m 50%, 3..10x[hr>=170, +5w, !last](30s 120%, 15s 50%), 2m ramp auto-40%`) | `PinAcrossRangedRep` | 'ramp auto-40%' starts after a ranged set (3..10 reps), so its start would depend on how many reps are ridden. Write its start power (e.g. 'ramp 120%-40%') or pin its end instead. |
+| a pinned end on the block played last in a rep (`3..10x[hr>=170, !last](30s 120%, 10s ramp 100%-auto, 15s 50%)`) | `PinAcrossRangedRep` | 'ramp 100%-auto' can end a rep of a ranged set (3..10 reps), so its end would depend on whether the set goes on. Write its end power (e.g. 'ramp 100%-50%') or pin its start instead. |
+| a tree (not text) whose range is not `1 ≤ min < max` | `InvalidRepeatCount` | Repeat range must be whole numbers with 1 ≤ min < max (got 5..5) |
+
+The power each `PinAcrossRangedRep` message suggests is the written power (without progression) of the block the
+ramp meets at the set's minimum. A pinned start on a rep's first child, a pin between two children of a rep, a
+pinned end on the block before the set and, with `!last`, a pinned end on the last child are unaffected (ADR-0010
+§2.2), except that a set which both starts and ends an outer iteration puts its first child after the previous
+iteration's set (`3x(3..10x[hr>=170](30s ramp auto-120%, 15s 50%))` is refused).
 
 ## Compilation semantics (owned by #69)
 
@@ -243,6 +309,18 @@ recovery bounds and implausible intensities also carry numeric details. Examples
 | `hr<120 4m 40%` | Expected min..max duration after 'hr<120', e.g. 2m..4m | `4m` |
 | `5m 900%` | 900 % FTP is implausible (max 400 %) | `900%` |
 | `10 50%` | '10' needs a unit: 30s, 4m, 1h, 10kj — or '10x(...)' for a repeat | `10` |
+
+Ranged repeats (ADR-0010 §2.11; tested with their spans in `crates/crank-domain/tests/ranged_repeats.rs`):
+
+| text | kind | message | highlighted |
+| --- | --- | --- | --- |
+| `3..10x(30s 120%, 15s 50%)` | `RangeWithoutTrigger` | A rep range needs an end condition, e.g. 3..10x[hr>=170](…) | `3..10x` |
+| `10x[hr>=170](30s 120%)` | `TriggerWithoutRange` | 'hr>=170' needs a rep range, e.g. 3..10x[hr>=170](…) | `hr>=170` |
+| `5..5x[hr>=170](30s 120%)` | `InvalidRepRange { min, max }` | A rep range needs min below max (5..5); write 5x(…) for a fixed count | `5..5x` (`$lo..$hi x` with a variable) |
+| `3..10x[hr>=170, hr>=175](…)` | `DuplicateTrigger` | A repeat has one end condition ('hr>=170'); remove 'hr>=175' | `hr>=175` |
+| `3..10 x[hr>=170](…)` | `MissingUnit` | Write the 'x' right after the number: 3..10x(…) | `3..10` |
+| `$lo..$hi[hr>=170](…)` | `MissingUnit` | '$lo..$hi' needs ' x' for a repeat: $lo..$hi x(…) | `$lo..$hi` |
+| `0..3x[hr>=170](…)` | `InvalidRepeatCount { count }` | Repeat count must be ≥ 1 | `0` |
 
 Variables and `auto` (ADR-0008 §2.14; each with its typed kind, all tested with their UTF-16 spans in
 `crates/crank-domain/tests/dsl_vars.rs` and `auto_ramps.rs`). A fault of one variable inside a word (`$lo-$nope`, `$min..$max`) selects
