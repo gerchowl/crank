@@ -228,7 +228,7 @@ proptest! {
     fn adversarial_numbers_are_values(input in prop_oneof![(adversarial_tree(true),finite_number(),finite_number(),finite_number(),finite_number()),(adversarial_tree(false),any::<f64>(),any::<f64>(),any::<f64>(),any::<f64>())]) {
         let (nodes,ftp,tau,rest,max)=input;
         let w=workout(nodes,ftp);
-        let options=CompileOptions { usual_tau_s: Some(tau), athlete:Some(Athlete { rest_hr:rest,max_hr:max,..Athlete::default() }) };
+        let options=CompileOptions { usual_tau_s: Some(tau), athlete:Some(Athlete { rest_hr:rest,max_hr:max,..Athlete::default() }), ..CompileOptions::default() };
         let finite_input=ftp.is_finite() && tau.is_finite() && rest.is_finite() && max.is_finite() && nodes_are_finite(&w.nodes);
         let result=compile_workout(&w,&options);
         if let Err(error)=&result {

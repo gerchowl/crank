@@ -11,6 +11,9 @@
 
 ## For the owner
 
+Amended by the owner on 2026-12-14 (#751, "Estimate + warn"): HR-bearing workout steps compile at the prior HR max or a
+named fallback, with a warning; decision 5, §2.1.2 "Compile fallbacks", §2.1.4 "HR-bearing steps".
+
 Accepted by the owner on 2026-11-24: decisions 1–7 and 9–19 as written; decision 8 amended at the owner's request
 ("why not downward on degradation? it's a suggestion after all"). Nothing is implemented yet. The section in brackets
 has the reasons and the rejected alternatives.
@@ -25,7 +28,9 @@ has the reasons and the rejected alternatives.
    never rewrites history (§2.1.4, §2.2.3).
 5. **Priors are explicit**: FTP 250 W ± 25 % (today's constant), CP = the FTP prior, W′ 20 kJ ± 30 %, HR max by
    Tanaka (208 − 0.7 × age) ± 10 bpm, no LTHR or resting-HR prior. **HR zones are never drawn from a prior HR max**:
-   the ride shows no HR zone until HR max or LTHR is measured or typed in (§2.1.2).
+   the ride shows no HR zone until HR max or LTHR is measured or typed in (§2.1.2). (Amended by the owner 2026-12-14,
+   #751, "Estimate + warn": a workout's HR-bearing *steps* are planned at the prior HR max, or a named fallback, and
+   say so in a warning; they are not zones, §2.1.4.)
 6. **No silent writes to the eight parameters.** Analysis only *proposes*; the rider confirms each proposal. Derived
    baselines that set no prescription (HR at power, usual HR-recovery τ, typical distributions) update on their own,
    versioned and visible (§2.2.5).
@@ -181,6 +186,19 @@ constants (`library.rs` `FTP_W`, the CP and W′ in `compile.rs`, #247's fallbac
 | `hr_max` | 208 − 0.7 × age (needs the age; none without it) | 10 bpm | evidence: [T01] meta-analysis, 351 studies; individual error near ±10 bpm |
 | `lthr`, `hr_rest`, `pmax`, `weight` | none | — | unknown is shown as "Not set" |
 
+**Compile fallbacks** (amended by the owner 2026-12-14, #751). Two named constants of `athlete::prior` stand in for an
+unset value **only when a workout is compiled** (§2.1.4 "HR-bearing steps"). They are not priors: no row holds them,
+`athlete_model` shows the parameter as unset, and they are never a zone reference.
+
+| Constant | Value | Used when | Class |
+|---|---|---|---|
+| `HR_MAX_FALLBACK_BPM` | 190 bpm | HR max is unset (no row and no age, so no Tanaka prior) | convention: the compiler's old reference value; Tanaka's estimate for a 25-year-old, so above most adult riders' HR max |
+| `HR_REST_FALLBACK_BPM` | 60 bpm | resting HR is unset (it has no prior) | convention: the bottom of the adult normal range of 60–100 bpm [AHA]; above the compiler's old 50 bpm |
+
+Both sit on the safe side. A higher HR max or resting HR plans fewer watts for a bpm target and a longer `hr<`
+recovery, so the plan does not overstate the load of a rider whose values are unknown. The engine steers an HR step
+from live HR in any case (ADR-0002 §7 item 7).
+
 A prior is never a zone reference: the HR zone of DESIGN §18.3 reads only a non-prior `lthr` or `hr_max`, so a new
 rider sees no HR zone rather than a zone that can be 10 bpm off. ADR-0004 §2.6 already refuses to stop a test on a prior
 HR max for the same reason. Onboarding's self-reported numbers (ONBOARDING §1 item 3) are `self_report` rows with the
@@ -219,6 +237,17 @@ The DESIGN §5.9 amendment comes with the app issue.
 - **Workouts stay in % FTP.** The library and stored workouts are compiled at load with the snapshot's FTP: the
   `Workout.ftp` the core passes to `compile_workout` comes from the snapshot, never from `FTP_W` (removed).
   `workout.ftp_at_creation` stays informative (the editor's preview at creation time).
+- **HR-bearing steps** (amended by the owner 2026-12-14, #751, "Estimate + warn"). An HR target (`140bpm`) and an
+  `hr<N` recovery end compile with the snapshot's HR max, resting HR and weight (`AthleteSnapshot::compile_options`),
+  never with hidden constants. HR max is the measured value, else the Tanaka prior, else `HR_MAX_FALLBACK_BPM`.
+  Resting HR is the measured value, else `HR_REST_FALLBACK_BPM` (§2.1.2). An unset weight stays unset, never 0.
+  - If the workout has an HR-bearing step and either value is not measured, it carries one warning
+    (`HrReferencesAssumed`) that names the values: "HR plan assumes HR max 180 (estimated) / resting 60 (default)".
+  - The `hr<` range check (`RecoveryTargetOutsideRange`: the target at or below resting HR, or at or above HR max) is
+    an **error** only against a measured bound, and a **warning** against a prior or a fallback. An error refuses the
+    save and the load, as before.
+  - ADR-0010's `TriggerOutsideRange` (`hr>=N`) is "the same check" and follows the same rule.
+  - This is not a zone: decision 5 stands, and HR zones never come from a prior HR max.
 - **Zones.** Power zones (Coggan 7, `compile.rs`) use the snapshot FTP; HR zones use the snapshot's non-prior LTHR,
   else HR max, through the domain tables of #645. The live ride reads its zones from the loaded ride (the snapshot),
   not from Settings, so the live label and the stored ride agree.
@@ -944,6 +973,8 @@ Follow-ups filed on acceptance: rider tags (§2.4.3); OmPD and Pmax fit, with th
   (convention).
 - [T01] Tanaka H, Monahan KD, Seals DR (2001). Age-predicted maximal heart rate revisited. *J Am Coll Cardiol*
   37(1):153–156, doi:10.1016/S0735-1097(00)01054-8.
+- [AHA] American Heart Association, "All About Heart Rate (Pulse)", heart.org (checked 2026-12-14): "A normal resting
+  heart rate is between 60 and 100 beats per minute".
 - [K21] Karsten et al. (2021), *Front Physiol* 11:613151 (as ADR-0004).
 - [L22] Leo et al. (2022), *Eur J Appl Physiol* 122(2):301–316 (as ADR-0004).
 - Knowledge pack (`spec/knowledge-pack/references.bib`): [leo2021], [skiba2012], [vanerp2019], [busso2023],

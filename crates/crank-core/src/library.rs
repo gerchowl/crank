@@ -2,13 +2,15 @@
 //! start-up and read-only, then the rider's own, stored (`crank-store`'s `workout` table). One
 //! library: `workouts_list`, `workout_get` and `ride_load` all read it.
 //!
-//! **FTP (ADR-0009 §2.1.4).** Workouts are in % FTP and are compiled when read, at the FTP the
-//! caller passes: the athlete model's current FTP for the library and the editor's previews
-//! (labelled with it, `CompiledView::ftp_w`), the ride's frozen snapshot for `ride_load`. A
-//! stored tree's own `ftp` (`workout.ftp_at_creation`) is informative only.
+//! **The athlete (ADR-0009 §2.1.4).** Workouts are in % FTP and are compiled when read, at the
+//! athlete snapshot the caller passes ([`CompileAt`]): the athlete model's current one for the
+//! library and the editor's previews (labelled with its FTP, `CompiledView::ftp_w`), the ride's
+//! frozen one for `ride_load`. Its FTP, HR max, resting HR and weight are used; an HR-bearing step
+//! at an HR value that is not measured carries a warning naming it. A stored tree's own `ftp`
+//! (`workout.ftp_at_creation`) is informative only.
 use crate::dto::{CompiledView, WorkoutDetail, WorkoutDraft, WorkoutSummary};
 use crate::error::{ApiError, ErrorCode};
-use crank_domain::athlete::{AthleteParam, prior};
+use crank_domain::athlete::AthleteSnapshot;
 use crank_domain::workout::{
     CompileOptions, CompiledWorkout, Severity, Workout, compile_workout, parse_dsl, print_dsl,
 };
@@ -41,6 +43,35 @@ const BUILTIN: [(&str, &str, &str); 3] = [
     ),
 ];
 
+/// The FTP of a snapshot, W. FTP always resolves: it has a prior that needs no age
+/// (ADR-0009 §2.1.2), so an unset FTP is a bug, never a silent default.
+pub(crate) fn snapshot_ftp(snapshot: &AthleteSnapshot) -> Result<f64, ApiError> {
+    snapshot
+        .ftp
+        .map(|f| f.value)
+        .ok_or_else(|| ApiError::new(ErrorCode::Internal, "the athlete model has no FTP"))
+}
+
+/// What a workout is compiled at: one athlete snapshot's FTP and compile options (HR max,
+/// resting HR and weight, with how each HR value was obtained; ADR-0009 §2.1.4).
+pub(crate) struct CompileAt {
+    /// The snapshot's FTP, W, which replaces the workout's own.
+    pub(crate) ftp: f64,
+    options: CompileOptions,
+}
+impl CompileAt {
+    /// The compile inputs of `snapshot`.
+    ///
+    /// # Errors
+    /// `Internal` for a snapshot without FTP.
+    pub(crate) fn of(snapshot: &AthleteSnapshot) -> Result<Self, ApiError> {
+        Ok(Self {
+            ftp: snapshot_ftp(snapshot)?,
+            options: snapshot.compile_options(),
+        })
+    }
+}
+
 /// A library entry, compiled at one FTP: `workout.ftp` is the FTP it was compiled at.
 #[derive(Clone)]
 pub(crate) struct Entry {
@@ -49,13 +80,17 @@ pub(crate) struct Entry {
     pub(crate) builtin: bool,
 }
 impl Entry {
-    /// Compile `workout` at `ftp`, which replaces its own.
+    /// Compile `workout` at `at`: its FTP replaces the workout's own.
     ///
     /// # Errors
     /// [`crank_domain::workout::CompileError`] as `InvalidInput`.
-    pub(crate) fn at(mut workout: Workout, ftp: f64, builtin: bool) -> Result<Self, ApiError> {
-        workout.ftp = ftp;
-        let compiled = compile_workout(&workout, &CompileOptions::default())?;
+    pub(crate) fn at(
+        mut workout: Workout,
+        at: &CompileAt,
+        builtin: bool,
+    ) -> Result<Self, ApiError> {
+        workout.ftp = at.ftp;
+        let compiled = compile_workout(&workout, &at.options)?;
         Ok(Self {
             workout,
             compiled,
@@ -91,13 +126,13 @@ pub(crate) fn refuse_errors(compiled: &CompiledWorkout) -> Result<(), ApiError> 
     }
 }
 
-/// A stored workout, compiled at `ftp`. A stored tree that no longer compiles (only a newer,
+/// A stored workout, compiled at `at`. A stored tree that no longer compiles (only a newer,
 /// stricter domain can make one: saving refuses it) is a store failure, as a row that does not
 /// parse.
-fn stored(s: &StoredWorkout, ftp: f64) -> Result<Entry, ApiError> {
+fn stored(s: &StoredWorkout, at: &CompileAt) -> Result<Entry, ApiError> {
     let workout = s.tree.workout().clone();
     let id = workout.id.clone();
-    Entry::at(workout, ftp, false).map_err(|e| {
+    Entry::at(workout, at, false).map_err(|e| {
         ApiError::new(
             ErrorCode::Storage,
             format!("stored workout {id:?} does not compile: {}", e.message),
@@ -105,22 +140,22 @@ fn stored(s: &StoredWorkout, ftp: f64) -> Result<Entry, ApiError> {
     })
 }
 
-/// The FTP prior (ADR-0009 §2.1.2): the reference the built-ins are parsed and checked at once,
-/// at start-up. Their steps are in % FTP, so the tree does not depend on it; every read compiles
-/// them again at the caller's FTP.
-fn reference_ftp() -> Result<f64, ApiError> {
-    prior::prior(AthleteParam::Ftp, None)
-        .map(|p| p.value)
-        .ok_or_else(|| ApiError::new(ErrorCode::Internal, "FTP has no prior"))
+/// The athlete with nothing set (ADR-0009 §2.1.2): the priors, and no age, so HR max and resting
+/// HR are their compile fallbacks. The built-ins are parsed and checked at it once, at start-up.
+/// Their steps are in % FTP, so the tree does not depend on it; every read compiles them again
+/// at the caller's snapshot.
+fn reference() -> Result<CompileAt, ApiError> {
+    CompileAt::of(&AthleteSnapshot::resolve(&[], None))
 }
 
 /// The built-ins, parsed; the rider's workouts are read from the store on each call.
 pub(crate) struct Library(Vec<Workout>);
 impl Library {
     /// Parse every built-in, and check that it compiles without an error-severity issue at the
-    /// FTP prior.
+    /// priors ([`reference`]).
     pub(crate) fn builtin() -> Result<Self, ApiError> {
-        let ftp = reference_ftp()?;
+        let at = reference()?;
+        let ftp = at.ftp;
         let internal = |id: &str, e: String| {
             ApiError::new(ErrorCode::Internal, format!("built-in workout {id}: {e}"))
         };
@@ -141,7 +176,7 @@ impl Library {
                     vars: doc.vars,
                 };
                 let checked =
-                    Entry::at(workout.clone(), ftp, true).map_err(|e| internal(id, e.message))?;
+                    Entry::at(workout.clone(), &at, true).map_err(|e| internal(id, e.message))?;
                 refuse_errors(&checked.compiled).map_err(|e| internal(id, e.message))?;
                 Ok(workout)
             })
@@ -151,39 +186,39 @@ impl Library {
     fn is_builtin(id: &str) -> bool {
         id.starts_with(BUILTIN_PREFIX)
     }
-    /// The entry for `id` compiled at `ftp`: a built-in, else the rider's.
+    /// The entry for `id` compiled at `at`: a built-in, else the rider's.
     ///
     /// # Errors
     /// `NotFound`; `Storage` for a stored row that does not read or compile; `InvalidInput`
-    /// for a built-in that does not compile at `ftp`.
-    pub(crate) fn get(&self, store: &Store, id: &str, ftp: f64) -> Result<Entry, ApiError> {
+    /// for a built-in that does not compile at `at`.
+    pub(crate) fn get(&self, store: &Store, id: &str, at: &CompileAt) -> Result<Entry, ApiError> {
         let not_found = || ApiError::new(ErrorCode::NotFound, format!("no workout {id:?}"));
         if Self::is_builtin(id) {
             let workout = self.0.iter().find(|w| w.id == id).ok_or_else(not_found)?;
-            return Entry::at(workout.clone(), ftp, true);
+            return Entry::at(workout.clone(), at, true);
         }
         store
             .workout(id)?
-            .map_or_else(|| Err(not_found()), |s| stored(&s, ftp))
+            .map_or_else(|| Err(not_found()), |s| stored(&s, at))
     }
     /// The built-ins in their order, then the rider's workouts in the order first saved, each
-    /// compiled at `ftp`. A stored workout that does not compile is a row with its reason
+    /// compiled at `at`. A stored workout that does not compile is a row with its reason
     /// (`WorkoutSummary::error`), never a failure of the whole list (#793).
     ///
     /// # Errors
     /// `Storage` when the store fails or a row does not read (an error row for that too is
-    /// #795); `InvalidInput` for a built-in that does not compile at `ftp`.
+    /// #795); `InvalidInput` for a built-in that does not compile at `at`.
     pub(crate) fn summaries(
         &self,
         store: &Store,
-        ftp: f64,
+        at: &CompileAt,
     ) -> Result<Vec<WorkoutSummary>, ApiError> {
         let mut out = Vec::new();
         for w in &self.0 {
-            out.push(Entry::at(w.clone(), ftp, true)?.summary());
+            out.push(Entry::at(w.clone(), at, true)?.summary());
         }
         for s in store.workouts()? {
-            out.push(match stored(&s, ftp) {
+            out.push(match stored(&s, at) {
                 Ok(e) => e.summary(),
                 Err(e) => {
                     let w = s.tree.workout();
@@ -192,7 +227,7 @@ impl Library {
                         name: w.name.clone(),
                         total_s: None,
                         tss: None,
-                        ftp,
+                        ftp: at.ftp,
                         builtin: false,
                         error: Some(e.message),
                     }
@@ -201,7 +236,7 @@ impl Library {
         }
         Ok(out)
     }
-    /// One workout with its canonical text and compiled view, at `ftp`.
+    /// One workout with its canonical text and compiled view, at `at`.
     ///
     /// # Errors
     /// As [`Library::get`]; `Internal` if a block index exceeds `u32`.
@@ -209,12 +244,12 @@ impl Library {
         &self,
         store: &Store,
         id: &str,
-        ftp: f64,
+        at: &CompileAt,
     ) -> Result<WorkoutDetail, ApiError> {
-        let e = self.get(store, id, ftp)?;
+        let e = self.get(store, id, at)?;
         Ok(WorkoutDetail {
             dsl: print_dsl(&e.workout.vars, &e.workout.nodes),
-            compiled: CompiledView::new(&e.compiled, ftp, &e.workout.vars)?,
+            compiled: CompiledView::new(&e.compiled, at.ftp, &e.workout.vars)?,
             workout: e.workout,
             builtin: e.builtin,
         })
@@ -230,9 +265,10 @@ impl Library {
     }
     /// Store `draft` as the rider's workout `id` (an update), or as a new one when `id` is
     /// `None`; answers the stored id. The name is trimmed. The draft's own `ftp` is stored as
-    /// the informative `ftp_at_creation`, so the tree is checked at it, and again at `ftp`, the
-    /// athlete model's current FTP (the editor previewed it there and `ride_load` compiles it
-    /// at the model's FTP too).
+    /// the informative `ftp_at_creation`, so the tree is checked at it, and again at `at`'s FTP,
+    /// the athlete model's current one (the editor previewed it there and `ride_load` compiles it
+    /// at the model's FTP too); both checks use `at`'s HR references, so an `hr<` target outside
+    /// a measured HR max or resting HR is refused (ADR-0009 §2.1.4).
     ///
     /// # Errors
     /// `InvalidInput` for a blank or too long name, a built-in id, a tree that does not
@@ -242,7 +278,7 @@ impl Library {
         store: &Store,
         id: Option<&str>,
         draft: WorkoutDraft,
-        ftp: f64,
+        at: &CompileAt,
         now: i64,
     ) -> Result<String, ApiError> {
         let name = draft.name.trim();
@@ -269,8 +305,8 @@ impl Library {
             vars: draft.vars,
         };
         // At its own FTP (stored, so it must be one: positive and finite), then at the model's.
-        refuse_errors(&compile_workout(&workout, &CompileOptions::default())?)?;
-        refuse_errors(&Entry::at(workout.clone(), ftp, false)?.compiled)?;
+        refuse_errors(&compile_workout(&workout, &at.options)?)?;
+        refuse_errors(&Entry::at(workout.clone(), at, false)?.compiled)?;
         let dsl = print_dsl(&workout.vars, &workout.nodes);
         let tree = WorkoutTreeJson::new(&workout)?;
         let saved = workout.id;

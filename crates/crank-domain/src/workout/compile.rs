@@ -1,9 +1,9 @@
 //! Frozen TS compiler port, ADR-0001 §3. Resource/finite-arithmetic divergences:
 //! <https://github.com/gerchowl/crank/issues/160>.
 use super::{
-    Athlete, CompileError, CompileOptions, CompiledWorkout, FlatBlock, MAX_NESTING_DEPTH, Num,
-    Offset, Phase, PowerTarget, ResolveError, Severity, StepEnd, StepNode, ValidationIssue,
-    ValidationKind, Workout, WorkoutNode, resolve_vars,
+    Athlete, CompileError, CompileOptions, CompiledWorkout, FlatBlock, HrBases, HrBasis,
+    MAX_NESTING_DEPTH, Num, Offset, Phase, PowerTarget, ResolveError, Severity, StepEnd, StepNode,
+    ValidationIssue, ValidationKind, Workout, WorkoutNode, resolve_vars,
 };
 use crate::js_round;
 
@@ -75,7 +75,7 @@ pub fn hr_steady(power: f64, ftp: f64, a: &Athlete) -> f64 {
     }
 }
 fn athlete_finite(a: &Athlete) -> Result<(), CompileError> {
-    for x in [a.ftp, a.weight_kg, a.max_hr, a.rest_hr] {
+    for x in [a.ftp, a.max_hr, a.rest_hr].into_iter().chain(a.weight_kg) {
         input_finite(x)?;
     }
     Ok(())
@@ -378,6 +378,7 @@ fn phases(raws: &[Raw<'_>], ftp: f64) -> Result<Vec<Phase>, CompileError> {
 struct Timeline<'a> {
     ftp: f64,
     athlete: &'a Athlete,
+    bases: HrBases,
     tau: f64,
     hr: f64,
     total: f64,
@@ -448,10 +449,20 @@ impl Timeline<'_> {
                         "HR recovery: min duration exceeds max".into(),
                     );
                 }
-                if target_bpm <= self.athlete.rest_hr || target_bpm >= self.athlete.max_hr {
+                let below = target_bpm <= self.athlete.rest_hr;
+                let above = target_bpm >= self.athlete.max_hr;
+                if below || above {
+                    // An error only against a measured bound (ADR-0009 §2.1.4): a prior or a fallback is no
+                    // reason to refuse the rider's workout.
+                    let measured = (below && self.bases.rest_hr == HrBasis::Measured)
+                        || (above && self.bases.max_hr == HrBasis::Measured);
                     self.diagnostic(
                         ValidationKind::RecoveryTargetOutsideRange,
-                        Severity::Error,
+                        if measured {
+                            Severity::Error
+                        } else {
+                            Severity::Warning
+                        },
                         s,
                         format!(
                             "HR recovery target {} bpm is outside {}–{}",
@@ -837,8 +848,38 @@ fn reserve_diagnostic(
     }
     Ok(())
 }
+/// The whole-workout warning that an HR-bearing step was planned at an HR max or resting HR that is not measured,
+/// naming the values: "HR plan assumes HR max 180 (estimated) / resting 60 (default)" (ADR-0009 §2.1.4). Nothing
+/// when both are measured.
+fn hr_assumed(a: &Athlete, bases: HrBases, issues: &mut Vec<ValidationIssue>) {
+    if bases.max_hr == HrBasis::Measured && bases.rest_hr == HrBasis::Measured {
+        return;
+    }
+    let named = |value: f64, basis: HrBasis| {
+        let value = display_number(js_round(value));
+        match basis {
+            HrBasis::Measured => value,
+            HrBasis::Estimated => format!("{value} (estimated)"),
+            HrBasis::Default => format!("{value} (default)"),
+        }
+    };
+    issue(
+        issues,
+        ValidationKind::HrReferencesAssumed,
+        Severity::Warning,
+        None,
+        format!(
+            "HR plan assumes HR max {} / resting {}",
+            named(a.max_hr, bases.max_hr),
+            named(a.rest_hr, bases.rest_hr)
+        ),
+    );
+}
 /// Flatten and estimate a workout using the frozen reference algorithms (ADR-0001 §3).
 /// Invalid prescriptions remain typed diagnostics; unsafe arithmetic/size returns an error.
+/// HR-bearing steps use `opts.athlete`'s HR max and resting HR; `opts.hr_bases` says whether each is measured,
+/// which decides the severity of `RecoveryTargetOutsideRange` and whether `HrReferencesAssumed` is reported
+/// (ADR-0009 §2.1.4).
 /// Limits: 32 enclosing repeats, 100,000 expanded node visits (each visit to a repeat
 /// or step counts once, including revisits of the same source node; skipped children
 /// are not visited), 604,800 duration seconds per block and
@@ -912,11 +953,16 @@ pub fn compile_workout(
     for (i, n) in w.nodes.iter().enumerate() {
         flat.visit(n, vec![i], vec![], Offset::default())?;
     }
+    let hr_bearing = flat.raws.iter().any(|r| {
+        matches!(r.step.target, PowerTarget::Hr { .. })
+            || matches!(r.step.end, StepEnd::HrRecovery { .. })
+    });
     let phases = phases(&flat.raws, w.ftp)?;
     let (powers, pinned) = pinned_powers(&flat.raws, w.ftp, &a, &mut flat.issues);
     let mut timeline = Timeline {
         ftp: w.ftp,
         athlete: &a,
+        bases: opts.hr_bases,
         tau,
         hr: a.rest_hr + 10.,
         total: 0.,
@@ -965,6 +1011,9 @@ pub fn compile_workout(
             None,
             "No cool-down (≥ 3 min easy) at the end".into(),
         );
+    }
+    if hr_bearing {
+        hr_assumed(&a, opts.hr_bases, &mut timeline.issues);
     }
     Ok(CompiledWorkout {
         blocks,

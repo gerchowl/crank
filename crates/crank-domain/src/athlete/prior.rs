@@ -22,6 +22,18 @@ pub const W_PRIME_SD_FRACTION: f64 = 0.30;
 /// meta-analysis of 351 studies; evidence).
 pub const HR_MAX_SD_BPM: f64 = 10.;
 
+/// HR max a workout's HR-bearing steps are planned at when HR max is unset (no age, so no prior), bpm (ADR-0009
+/// §2.1.4, convention). It is today's compile reference (`Athlete::default`), Tanaka's estimate for a 25-year-old: above
+/// most adult riders' HR max, which plans fewer watts for a bpm target and a longer `hr<` recovery, the safe side. Never
+/// a zone reference, never written to the model; the compile names it in a warning.
+pub const HR_MAX_FALLBACK_BPM: f64 = 190.;
+/// Resting HR a workout's HR-bearing steps are planned at when resting HR is unset (it has no prior), bpm (ADR-0009
+/// §2.1.4, convention). The bottom of the adult normal range of 60–100 bpm (American Heart Association, "All About
+/// Heart Rate (Pulse)"), above the 50 bpm of the old reference: a higher resting HR plans fewer watts for a bpm target
+/// and a longer `hr<` recovery, the safe side for a rider who never typed theirs in. Never written to the model; the
+/// compile names it in a warning.
+pub const HR_REST_FALLBACK_BPM: f64 = 60.;
+
 /// A prior's value and sd, in the parameter's unit.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Prior {

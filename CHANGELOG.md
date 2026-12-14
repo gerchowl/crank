@@ -303,6 +303,14 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   notification (deviceplug/btleplug#413). The harness reconnect now forgets that handle and retrieves a new one first.
   The product's reconnect has the same exposure, tracked in [#817](https://github.com/gerchowl/crank/issues/817)
   ([#816](https://github.com/gerchowl/crank/issues/816))
+- Workouts compile with the rider's HR max, resting HR and weight from the athlete model, not hidden reference values
+  (HR max 190, resting 50, 72 kg). HR max is the measured value, else the age (Tanaka) prior, else a named fallback of
+  190 bpm; resting HR is the measured value, else a fallback of 60 bpm (ADR-0009 §2.1.2, §2.1.4, amended 2026-12-14).
+  A workout with an HR target or an `hr<` end then warns which values it assumed ("HR plan assumes HR max 180
+  (estimated) / resting 60 (default)", the new `ValidationKind::HrReferencesAssumed`). An `hr<` target outside resting
+  HR to HR max is an error only against a measured bound, and a warning otherwise. `Athlete.weight_kg` is now optional
+  ([#751](https://github.com/gerchowl/crank/issues/751))
+
 - A saved workout that uses a variable no longer breaks the library after the rider's FTP falls: the ≤ 400 % FTP
   plausibility check is the parser's input check, as for a literal, never a refusal to compile a stored workout
   (ADR-0008 §2.8), so `$p = 700w` saved at 250 W lists and opens at 170 W as `700w` does, and `ride_load` refuses

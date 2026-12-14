@@ -23,7 +23,7 @@ use crate::dto::{
 use crate::error::{ApiError, ErrorCode};
 use crate::keeper::channel::{Channels, LinkSink};
 use crate::keeper::run::{self as keeper, Hold, Note};
-use crate::library::{Entry as LibraryEntry, Library, refuse_errors};
+use crate::library::{CompileAt, Entry as LibraryEntry, Library, refuse_errors, snapshot_ftp};
 use crate::recorder::{RideMeta, StoreRecorder};
 use crate::ui::{RideSlot, Ui, UiSink};
 use crank_ble::{Pairing, RideGate};
@@ -1103,15 +1103,6 @@ struct Rendezvous {
 #[derive(Clone)]
 pub struct Core(Arc<Inner>);
 
-/// The FTP of a snapshot, W. FTP always resolves: it has a prior that needs no age
-/// (ADR-0009 §2.1.2), so an unset FTP is a bug, never a silent default.
-fn snapshot_ftp(snapshot: &AthleteSnapshot) -> Result<f64, ApiError> {
-    snapshot
-        .ftp
-        .map(|f| f.value)
-        .ok_or_else(|| ApiError::new(ErrorCode::Internal, "the athlete model has no FTP"))
-}
-
 /// An athlete parameter by its stored name (`ftp`, `w_prime`, …).
 ///
 /// # Errors
@@ -1822,7 +1813,7 @@ impl Core {
         reason = "every facade method is async (ADR-0001 §4)"
     )]
     pub async fn workouts_list(&self) -> Result<Vec<WorkoutSummary>, ApiError> {
-        self.0.library.summaries(&self.0.store, self.current_ftp()?)
+        self.0.library.summaries(&self.0.store, &self.compile_at()?)
     }
 
     /// One workout with its DSL and compiled timeline.
@@ -1836,7 +1827,7 @@ impl Core {
     pub async fn workout_get(&self, id: String) -> Result<WorkoutDetail, ApiError> {
         self.0
             .library
-            .detail(&self.0.store, &id, self.current_ftp()?)
+            .detail(&self.0.store, &id, &self.compile_at()?)
     }
 
     /// The draft the editor's new workout starts from: a name, the athlete model's current FTP,
@@ -1874,7 +1865,7 @@ impl Core {
             &self.0.store,
             id.as_deref(),
             draft,
-            self.current_ftp()?,
+            &self.compile_at()?,
             unix_now(),
         )
     }
@@ -1974,7 +1965,8 @@ impl Core {
     /// Compile a workout (an editor draft) to its timeline and summary, issues included: an
     /// error-severity issue is part of the answer, not a failure. A preview: it is compiled at
     /// the athlete model's current FTP, never the draft's own `ftp`, and labelled with it
-    /// (`CompiledView::ftp_w`, ADR-0009 §2.1.4).
+    /// (`CompiledView::ftp_w`, ADR-0009 §2.1.4), and at its HR max, resting HR and weight: an
+    /// HR-bearing step at a value that is not measured carries a warning naming it.
     ///
     /// # Errors
     /// `InvalidInput` when the workout does not compile (a nonfinite input, nesting, expansion
@@ -1985,9 +1977,9 @@ impl Core {
         reason = "every facade method is async (ADR-0001 §4)"
     )]
     pub async fn compile_workout(&self, workout: Workout) -> Result<CompiledView, ApiError> {
-        let ftp = self.current_ftp()?;
-        let entry = LibraryEntry::at(workout, ftp, false)?;
-        CompiledView::new(&entry.compiled, ftp, &entry.workout.vars)
+        let at = self.compile_at()?;
+        let entry = LibraryEntry::at(workout, &at, false)?;
+        CompiledView::new(&entry.compiled, at.ftp, &entry.workout.vars)
     }
 
     // ---- athlete model (ADR-0009 §2.1.3) ---------------------------------------
@@ -2278,13 +2270,15 @@ impl Core {
         })
     }
 
-    /// The workout and compiled timeline to ride, at `ftp` (the ride's snapshot, ADR-0009
-    /// §2.1.4: `Workout.ftp` is what it is ridden at); `None` is a free ride.
+    /// The workout and compiled timeline to ride, at `at` (the ride's snapshot, ADR-0009
+    /// §2.1.4: `Workout.ftp` is what it is ridden at, with the snapshot's HR max, resting HR and
+    /// weight); `None` is a free ride.
     fn resolve_workout(
         &self,
         id: Option<&str>,
-        ftp: f64,
+        at: &CompileAt,
     ) -> Result<(Workout, CompiledWorkout), ApiError> {
+        let ftp = at.ftp;
         let Some(id) = id else {
             let workout = Workout {
                 id: "free-ride".into(),
@@ -2304,7 +2298,7 @@ impl Core {
             };
             return Ok((workout, compiled));
         };
-        let e = self.0.library.get(&self.0.store, id, ftp)?;
+        let e = self.0.library.get(&self.0.store, id, at)?;
         refuse_errors(&e.compiled)?;
         Ok((e.workout, e.compiled))
     }
@@ -2317,9 +2311,14 @@ impl Core {
         Ok(self.0.store.athlete_snapshot()?)
     }
 
-    /// The athlete model's current FTP, W, which previews compile at.
+    /// The athlete model's current FTP, W, which new drafts start at.
     fn current_ftp(&self) -> Result<f64, ApiError> {
         snapshot_ftp(&self.athlete_now()?)
+    }
+
+    /// What previews compile at: the athlete model as it is now.
+    fn compile_at(&self) -> Result<CompileAt, ApiError> {
+        CompileAt::of(&self.athlete_now()?)
     }
 
     /// The first step of a load: a loaded-but-unstarted or finished ride is replaced, but only
@@ -2388,7 +2387,8 @@ impl Core {
     /// the status is idle. A cancelled or panicking load leaves the core usable.
     ///
     /// **The athlete model is frozen here** (ADR-0009 §2.1.4): the snapshot is read from the
-    /// store once, before anything else; the workout is compiled at its FTP, and the same
+    /// store once, before anything else; the workout is compiled at its FTP, HR max, resting HR
+    /// and weight ([`CompileAt`]), and the same
     /// snapshot goes to the engine (`RideSetup.athlete`, #247), the plan (`ride_plan`) and
     /// the record (`ride.athlete_json`). A change to the model afterwards (`athlete_set`)
     /// never reaches the loaded ride.
@@ -2402,8 +2402,9 @@ impl Core {
         // Nothing is touched until the request is known to be good: a failed load leaves
         // the previous status as it was.
         let athlete = self.athlete_now()?;
-        let ftp = snapshot_ftp(&athlete)?;
-        let (workout, compiled) = self.resolve_workout(workout_id.as_deref(), ftp)?;
+        let at = CompileAt::of(&athlete)?;
+        let ftp = at.ftp;
+        let (workout, compiled) = self.resolve_workout(workout_id.as_deref(), &at)?;
         let plan_view = (
             workout.clone(),
             CompiledView::new(&compiled, ftp, &workout.vars)?,
