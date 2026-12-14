@@ -1,6 +1,6 @@
 //! Live BLE session over the real `crank-ble` transport; every frame goes to a `.fecap`.
 use btleplug::{
-    api::{Central as _, CentralEvent, Manager as _, Peripheral as _},
+    api::{Central as _, CentralEvent, Manager as _, Peripheral as _, RetrievePeripheralsOptions},
     platform::{Adapter, Manager, Peripheral},
 };
 use crank_ble::{
@@ -145,6 +145,53 @@ pub async fn relink(
     Ok(info)
 }
 
+/// The peripheral handles a central keeps, as a reconnect after a drop needs them.
+pub trait Handles {
+    /// One peripheral's handle (btleplug's [`Peripheral`]).
+    type Handle;
+    /// Drop every handle the central keeps; the next [`Handles::retrieve`] builds a new one.
+    fn forget(&self) -> impl std::future::Future<Output = Result<()>>;
+    /// The handle the central now gives for the peripheral `stale` names.
+    fn retrieve(
+        &self,
+        stale: &Self::Handle,
+    ) -> impl std::future::Future<Output = Result<Self::Handle>>;
+}
+
+/// The handle a reconnect after a drop goes through: never the one held before it. btleplug 0.13
+/// on `CoreBluetooth` keeps a disconnected peripheral's handle in the adapter, but the
+/// notification channel behind it died with the link, and the peripheral's next discovery sends
+/// its new channel nowhere (deviceplug/btleplug#413). A reconnect through that handle connects,
+/// subscribes and writes, and receives nothing (#816): so the central forgets it first and builds
+/// a new one.
+///
+/// # Errors
+///
+/// The central's, or that it no longer knows the peripheral.
+pub async fn renewed<H: Handles>(central: &H, stale: &H::Handle) -> Result<H::Handle> {
+    central.forget().await?;
+    central.retrieve(stale).await
+}
+
+impl Handles for Adapter {
+    type Handle = Peripheral;
+    async fn forget(&self) -> Result<()> {
+        bounded("forget the stale peripherals", self.clear_peripherals()).await
+    }
+    async fn retrieve(&self, stale: &Peripheral) -> Result<Peripheral> {
+        let id = stale.id();
+        let options = RetrievePeripheralsOptions {
+            identifiers: Some(vec![id.clone()]),
+            services: None,
+        };
+        bounded("retrieve the trainer", self.retrieve_peripherals(options))
+            .await?
+            .into_iter()
+            .find(|p| p.id() == id)
+            .ok_or_else(|| "the host no longer knows the trainer (retrieve by its id)".into())
+    }
+}
+
 /// Default adapter of the first BLE manager.
 pub async fn adapter() -> Result<Adapter> {
     let manager = Manager::new().await?;
@@ -203,7 +250,8 @@ pub struct Exchange {
 
 /// Connected FE-C peripheral with a recording rx pump.
 pub struct Session {
-    pub transport: BtleplugTransport,
+    /// The current connection's transport; a reconnect replaces it ([`renewed`]).
+    transport: Mutex<BtleplugTransport>,
     pub clock: Arc<MonotonicClock>,
     pub capture: Arc<Capture>,
     pub capture_path: std::path::PathBuf,
@@ -212,7 +260,8 @@ pub struct Session {
     adv: BtleplugAdvertisements,
     adapter: Adapter,
     started: MonoTime,
-    peripheral: Peripheral,
+    /// The current connection's peripheral handle; a reconnect replaces it ([`renewed`]).
+    peripheral: Mutex<Peripheral>,
     cps_pump: Option<tokio::task::JoinHandle<Option<String>>>,
     log: Arc<Mutex<Vec<Rx>>>,
     /// The rx pump of the current connection; a reconnect starts a new one.
@@ -302,7 +351,7 @@ impl Session {
             clock.clone(),
         ));
         Ok(Self {
-            transport,
+            transport: Mutex::new(transport),
             clock,
             capture,
             capture_path: capture_path.to_path_buf(),
@@ -311,7 +360,7 @@ impl Session {
             adv: adv.clone(),
             adapter,
             started,
-            peripheral,
+            peripheral: Mutex::new(peripheral),
             cps_pump: None,
             log,
             pump,
@@ -322,7 +371,7 @@ impl Session {
     /// each notification in the capture as a `# cps` line (check 5). Fails when the device has
     /// no such characteristic; nothing is written to the trainer.
     pub async fn subscribe_cps(&mut self) -> Result<()> {
-        let p = self.peripheral.clone();
+        let p = self.peripheral();
         let characteristic = p
             .characteristics()
             .into_iter()
@@ -350,17 +399,18 @@ impl Session {
         attributed(&self.adv, self.device.clone())
     }
 
-    /// After a drop: connect again, discover and subscribe, and pump the new link's frames into
-    /// the same log and capture ([`relink`]). A unit whose DIS serial differs from the one first
-    /// connected is refused (its link is up, so the caller's release still reaches it).
+    /// After a drop: connect again through a new handle ([`renewed`]), discover and subscribe,
+    /// and pump the new link's frames into the same log and capture ([`relink`]); writes go to
+    /// the new link from then on. A unit whose DIS serial differs from the one first connected is
+    /// refused (its link is up, so the caller's release still reaches it).
     pub async fn reconnect(&self) -> Result<()> {
+        let peripheral = renewed(&self.adapter, &self.peripheral()).await?;
+        let transport = BtleplugTransport::new(peripheral.clone(), self.adapter.clone());
         let events = self.adapter.events().await?.map(|e| match e {
             CentralEvent::DeviceConnected(p) => Some(p.to_string()),
             _ => None,
         });
-        let open = self
-            .transport
-            .connect(self.device.clone(), self.clock.clone());
+        let open = transport.connect(self.device.clone(), self.clock.clone());
         let info = relink(
             open,
             events,
@@ -371,7 +421,31 @@ impl Session {
             &self.pump,
         )
         .await?;
+        *self
+            .peripheral
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = peripheral;
+        *self
+            .transport
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = transport;
         same_unit(&self.info, &info)
+    }
+
+    /// The current connection's transport.
+    fn transport(&self) -> BtleplugTransport {
+        self.transport
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The current connection's peripheral handle.
+    fn peripheral(&self) -> Peripheral {
+        self.peripheral
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Number of frames received so far (use as a `since` mark).
@@ -434,10 +508,11 @@ impl Session {
             Ok(at) => at,
             Err(e) => return (self.clock.now(), Some(format!("capture: {e}"))),
         };
+        let transport = self.transport();
         let result = if with_response {
-            FecTransport::write(&self.transport, frame).await
+            FecTransport::write(&transport, frame).await
         } else {
-            self.transport.write_without_response(frame).await
+            transport.write_without_response(frame).await
         };
         (at, result.err().map(|e| e.to_string()))
     }
@@ -464,7 +539,7 @@ impl Session {
 
     /// Release the peripheral; once this returns the pump no longer writes the capture.
     pub async fn close(self) {
-        let _ = FecTransport::disconnect(&self.transport).await;
+        let _ = FecTransport::disconnect(&self.transport()).await;
         let pump = self
             .pump
             .into_inner()

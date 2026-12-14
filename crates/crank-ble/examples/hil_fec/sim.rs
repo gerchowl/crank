@@ -302,6 +302,25 @@ struct State {
     confirmations: u8,
     /// Page 16 and page 25 byte 7 (FE state in bits 4–6): `0x30` in use, `0x20` ready.
     fe_byte: u8,
+    /// The handle the central gives for the trainer: bumped when it forgets its handles.
+    handle: u32,
+    /// The handle the harness connects through.
+    held: u32,
+    /// The handle whose notification channel died with the last link (`CoreBluetooth`): a link
+    /// through it connects and takes writes, but delivers nothing (deviceplug/btleplug#413).
+    dead: Option<u32>,
+}
+
+impl State {
+    /// The link goes down: the held handle's notification channel with it.
+    fn unlink(&mut self) {
+        (self.linked, self.dead) = (false, Some(self.held));
+    }
+
+    /// The link is up and the trainer's frames reach the harness.
+    fn delivers(&self) -> bool {
+        self.linked && self.dead != Some(self.held)
+    }
 }
 
 /// The simulator: a [`Wire`] and the rider's [`Operator`] in one.
@@ -391,6 +410,9 @@ impl Sim {
                 still_since: None,
                 confirmations: 0,
                 fe_byte: 0x30,
+                handle: 0,
+                held: 0,
+                dead: None,
             }),
             panicked: std::sync::atomic::AtomicBool::new(false),
             dropout: None,
@@ -483,7 +505,8 @@ impl Sim {
             };
             if st.still_since.is_some_and(|t| now >= t + d.off_after_us) {
                 self.up_at.store(u64::MAX, Ordering::SeqCst);
-                (st.linked, st.applied, st.still_since) = (false, Applied::Resistance(0.0), None);
+                st.unlink();
+                (st.applied, st.still_since) = (Applied::Resistance(0.0), None);
             }
         }
     }
@@ -535,7 +558,7 @@ impl Sim {
             st.crank_event_us = now;
         }
         self.power_off(st, now);
-        if silent || !st.linked {
+        if silent || !st.delivers() {
             return;
         }
         if let Some(c) = self.plan.cps.filter(|_| now.is_multiple_of(1_000_000)) {
@@ -652,23 +675,14 @@ impl Wire for Sim {
         None
     }
     async fn reconnect(&self) -> Option<String> {
-        let Some(d) = self.dropout else {
+        if self.dropout.is_none() {
             return Some("not scripted".into());
-        };
-        loop {
-            let up = self.up_at.load(Ordering::SeqCst);
-            if up != u64::MAX && self.now_us() >= up {
-                break;
-            }
-            tokio::time::sleep(Duration::from_micros(STEP_US)).await;
         }
-        tokio::time::sleep(Duration::from_micros(d.connect_us)).await;
-        self.note(crate::check11::LINK, &[crate::check11::CONNECTED]);
-        tokio::time::sleep(Duration::from_micros(d.discover_us)).await;
-        self.advance();
-        let mut s = self.lock();
-        (s.linked, s.rebooted) = (true, true);
-        None
+        let held = self.lock().held;
+        match crate::session::renewed(self, &held).await {
+            Ok(handle) => self.connect_through(handle).await,
+            Err(e) => Some(e.to_string()),
+        }
     }
     fn adverts(&self) -> BoxStream<'static, bool> {
         let up_at = self.up_at.clone();
@@ -706,6 +720,19 @@ impl Wire for Sim {
     }
 }
 
+/// The central's handles as btleplug 0.13 keeps them on `CoreBluetooth`: the handle stays the same
+/// across a drop until the central forgets it.
+impl crate::session::Handles for Sim {
+    type Handle = u32;
+    async fn forget(&self) -> crate::session::Result<()> {
+        self.lock().handle += 1;
+        Ok(())
+    }
+    async fn retrieve(&self, _stale: &u32) -> crate::session::Result<u32> {
+        Ok(self.lock().handle)
+    }
+}
+
 impl crate::bluetooth::Radio for Sim {
     /// The host's radio (check 11d): off drops the link and the trainer stops advertising to us,
     /// and it does what [`Dropout::radio_off`] says; on lets it advertise again after
@@ -720,7 +747,7 @@ impl crate::bluetooth::Radio for Sim {
             return Ok(());
         }
         self.up_at.store(u64::MAX, Ordering::SeqCst);
-        s.linked = false;
+        s.unlink();
         match d.radio_off {
             RadioOff::Holds => {}
             RadioOff::Resets => {
@@ -734,6 +761,34 @@ impl crate::bluetooth::Radio for Sim {
 }
 
 impl Sim {
+    /// The handle the harness connects through ([`crate::session::Handles`]).
+    pub fn held(&self) -> u32 {
+        self.lock().held
+    }
+
+    /// A reconnect's connect through `handle`, once the trainer advertises again: the connect
+    /// (stamped `# link 03`), the discovery, then the link is up with `handle` held. Through the
+    /// handle held at the last drop it takes writes and delivers nothing (`CoreBluetooth`).
+    pub async fn connect_through(&self, handle: u32) -> Option<String> {
+        let Some(d) = self.dropout else {
+            return Some("not scripted".into());
+        };
+        loop {
+            let up = self.up_at.load(Ordering::SeqCst);
+            if up != u64::MAX && self.now_us() >= up {
+                break;
+            }
+            tokio::time::sleep(Duration::from_micros(STEP_US)).await;
+        }
+        tokio::time::sleep(Duration::from_micros(d.connect_us)).await;
+        self.note(crate::check11::LINK, &[crate::check11::CONNECTED]);
+        tokio::time::sleep(Duration::from_micros(d.discover_us)).await;
+        self.advance();
+        let mut s = self.lock();
+        (s.linked, s.rebooted, s.held) = (true, true, handle);
+        None
+    }
+
     /// Bring the simulation to the present, and panic once if [`Plan::panic_at_us`] has passed:
     /// the harness reading telemetry or the link then panics.
     fn panic_once(&self) {
