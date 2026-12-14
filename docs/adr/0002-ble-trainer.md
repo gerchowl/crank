@@ -3054,7 +3054,11 @@ about the workout, not the rider.
      that intent, and fails the current design on 11 of 15 175 plans (a jump 394.08 W against 392.60 W, a chase easing
      into a fall 55.9 W against 50.9 W, a chased reversal 64.56 W against 0 W): stating it changes the owner-ruled
      design, so it is put to the owner. Two P10 failures of the current design on the guard family are filed as #813.
-     {{MUT9}}
+     The full run on this head (138 mutants, 2 equivalents listed): with golden sums off 118 killed, 15 survived, 5
+     crashed (crashes are not counted as kills); with golden sums on 129 killed, 4 survived, 5 crashed. The survivors
+     with golden sums off are the five above and ten older rules pinned by golden traces only (the lead's timing, the chase's gap, the meet above a rising line,
+     the held floor past a jump, the aimed floor's lags, the clamped jump read as joined). With golden sums on the four
+     left are the five above but the cap at the state's slope, which a golden sum kills.
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
      rate: the chase's own profile (it survived the full run).
