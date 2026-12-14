@@ -277,3 +277,127 @@ fn fe_state_is_decoded_from_page_16_and_page_25() {
         TrainerEvent::Sample(ref s) if s.fe_state == Some(FeState::Ready)
     ));
 }
+
+/// Advance virtual time to `us` after `start`, in 50 ms steps, letting the connect run.
+async fn advance_to(fake: &Fake, start: u64, us: u64) {
+    while fake.clock.now().0 < start + us {
+        tokio::time::advance(Duration::from_millis(50)).await;
+        settle().await;
+    }
+}
+
+/// A link drop inside the observe step (#811): the transport's `Err(Disconnected)` on the
+/// notification stream (as `gatt.rs` reports a peripheral's disconnect) fails the connect with
+/// it, the peripheral is released once, nothing after the step is written, and the driver
+/// admits a new connect.
+#[tokio::test(start_paused = true)]
+async fn a_link_drop_in_the_observe_step_fails_the_connect_and_releases_it() {
+    let fake = Fake::new(Arc::new(MonotonicClock::default()));
+    fake.lost_echoes.store(usize::MAX, Ordering::SeqCst);
+    let start = fake.clock.now().0;
+    let driver = driver(&fake);
+    let connecting = tokio::spawn(driver.connect(&DeviceRef("fake".into()), rider()));
+    // Between the second and the third request.
+    advance_to(&fake, start, 400_000).await;
+    assert_eq!(written(&fake), [(70, Some(71)), (70, Some(71))]);
+    fake.sender.send(Err(DeviceError::Disconnected)).unwrap();
+    settle().await;
+    let error = connecting.await.unwrap().err().expect("the connect fails");
+    assert_eq!(error, DeviceError::Disconnected);
+    assert_eq!(fake.disconnects.load(Ordering::SeqCst), 1);
+    assert_eq!(written(&fake), [(70, Some(71)), (70, Some(71))]);
+    // Admission is free again: the next connect reaches the (spent) fake transport.
+    let again = driver
+        .connect(&DeviceRef("fake".into()), rider())
+        .await
+        .err();
+    assert_eq!(
+        again,
+        Some(DeviceError::ConnectFailed("transport reused".into()))
+    );
+}
+
+/// A write error inside the observe step (#811), on the first request and on a repeated one:
+/// the connect fails with the write's error, the peripheral is released once, and nothing
+/// else is written.
+#[tokio::test(start_paused = true)]
+async fn a_write_error_in_the_observe_step_fails_the_connect_and_releases_it() {
+    for failing in [0, 1] {
+        let fake = Fake::new(Arc::new(MonotonicClock::default()));
+        fake.lost_echoes.store(usize::MAX, Ordering::SeqCst);
+        let start = fake.clock.now().0;
+        fake.fail.store(failing == 0, Ordering::SeqCst);
+        let connecting = tokio::spawn(driver(&fake).connect(&DeviceRef("fake".into()), rider()));
+        settle().await;
+        if failing == 1 {
+            assert_eq!(written(&fake), [(70, Some(71))]);
+            fake.fail.store(true, Ordering::SeqCst);
+            advance_to(&fake, start, ECHO_WAIT_US).await;
+        }
+        let error = connecting.await.unwrap().err().expect("the connect fails");
+        assert_eq!(
+            error,
+            DeviceError::Gatt("write rejected".into()),
+            "request {failing}"
+        );
+        assert_eq!(
+            fake.disconnects.load(Ordering::SeqCst),
+            1,
+            "request {failing}"
+        );
+        assert_eq!(
+            written(&fake),
+            vec![(70, Some(71)); failing],
+            "request {failing}"
+        );
+    }
+}
+
+/// A page 71 that arrives after the observe step but before `Ready` (#811) is a late reply to
+/// the step's requests: it describes the trainer before this connect. It is not the echo (the
+/// step ended without one and says so), and it is not passed on as an `Observed`, which the
+/// following machine would take as a reply of the new link (ADR-0002 §6.1.1: the step's
+/// result is reported once, as `ConnectEcho`). The same holds for a late copy after an echo.
+#[tokio::test(start_paused = true)]
+async fn a_page_71_after_the_observe_step_and_before_ready_is_ignored() {
+    for answered in [false, true] {
+        let fake = Fake::new(Arc::new(MonotonicClock::default()));
+        if !answered {
+            fake.lost_echoes.store(usize::MAX, Ordering::SeqCst);
+        }
+        let start = fake.clock.now().0;
+        let connecting = tokio::spawn(driver(&fake).connect(&DeviceRef("fake".into()), rider()));
+        // The step ends at 0.9 s and page 55 goes out; the page-54 request is 0.25 s later.
+        advance_to(&fake, start, OBSERVE_US + 50_000).await;
+        let requests = if answered { 1 } else { 3 };
+        let mut expected = vec![(70, Some(71)); requests];
+        expected.push((55, None));
+        assert_eq!(written(&fake), expected, "answered {answered}");
+        let late = fake.clock.now();
+        fake.sender.send(Ok((late, frame(POWER_ON_ECHO)))).unwrap();
+        settle().await;
+        advance_to(&fake, start, OBSERVE_US + 300_000).await;
+        let mut link = connecting.await.unwrap().unwrap();
+        let events = until_ready(&mut link);
+        let (echo, _) = connect_echo(&events);
+        assert_eq!(echo.is_some(), answered, "{events:?}");
+        assert!(echo.is_none_or(|e| e.at != late), "{events:?}");
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, TrainerEvent::Observed(_))),
+            "answered {answered}: {events:?}"
+        );
+        // After `Ready` the reader passes page 71 on as before.
+        fake.sender
+            .send(Ok((fake.clock.now(), frame(POWER_ON_ECHO))))
+            .unwrap();
+        settle().await;
+        assert!(matches!(
+            link.events.try_recv(),
+            Ok(TrainerEvent::Observed(o)) if o.source == ObservationSource::Page71Echo
+        ));
+        link.control.send(TrainerCommand::Disconnect).await.unwrap();
+        tick().await;
+    }
+}
