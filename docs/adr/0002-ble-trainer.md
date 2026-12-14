@@ -3059,6 +3059,30 @@ about the workout, not the rider.
      with golden sums off are the five above and ten older rules pinned by golden traces only (the lead's timing, the chase's gap, the meet above a rising line,
      the held floor past a jump, the aimed floor's lags, the clamped jump read as joined). With golden sums on the four
      left are the five above but the cap at the state's slope, which a golden sum kills.
+   - Round 10 (the owner's ruling, 2026-12-14, on round 9's design question: "State it, fix the 11"). P10 states its
+     intent, no lag above a falling target: tier a anchors where the command was settled on the line at any tick since
+     the piece before the reference began (no event, engagement or invalid input since), not only at the reference's
+     start, its reference still the plan's own state there and P10's own closed forms (never the easer's state or
+     `landing()`). On round 9's head it fails 11 of 15 175 plans (guard 9001#875, 901, 906, 942, 1203, 5849; random
+     585#515, 792, 848, 1045, 1877), #813's two among them. Root causes, each fixed and each plan pinned (FIX "round 10"):
+     - Safe braking below's floor window ended at a vertex where a falling line in force falls further (a steeper fall,
+       a chased fall, a jump down): a command on the line could not be at rest there, was braked and lagged (7 plans,
+       up to 394.08 W against 392.60 W). The window now crosses such a vertex (`floor_envelope`).
+     - Step 3 led into a fall only from on the line or from above a line that does not rise: below a rise beyond `r↑`
+       (chased, never caught) the command kept rising into the vertex and passed 1.72 W above the fall (#813, 942). It
+       now also leads from below such a rise; the lead's caps hold nothing back there.
+     - P10's chase clause read "entered by a jump" on the tick before the vertex, where the trace never sets it: a
+       chased rise entered by a jump was anchored after the jump, a state no command under the limits could be in
+       (792: 162 W below the command at the same tick). It reads it on the piece's first tick, as round 9's head did.
+     - P10's window ran on while the reference's own stop would end under 0 W, which X4 forbids every command (#813,
+       1203: P10b's reference, the lead's own plan, ends its stop 0.127 W under 0 W; safe braking refuses that plan, the
+       0.9 W past it). The window now also ends there.
+     - The five mutants that crashed now fail cleanly: the easer no longer asserts on a cap that is not a number ≥ 0
+       (it holds, X5) and the check requires the cap the easer is given to be the input layer's, a number ≥ 0; with no
+       line known X5 probes nothing; the root finder bisects where a bracket's ends agree.
+     With these, the 15 175 plans pass (2 097 tier-a references). Not yet run on this round's head (the host's disk
+     stood under the heavy wrapper's 25 GiB floor): the suite, the sweeps, the golden sums, the mutation runs, and the
+     per-rule treatment of round 9's five open rules and ten golden-only rules.
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
      rate: the chase's own profile (it survived the full run).
