@@ -298,6 +298,13 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Fixed
 
+- A page 71 that reaches the FE-C connect after its observe step but before `Link(Ready)` is ignored, like any later
+  copy of the step's reply: it describes the trainer before this connect and is reported only through `ConnectEcho`,
+  never as an `Observed` of the new link (ADR-0002 §6.1.1) ([#811](https://github.com/gerchowl/crank/issues/811))
+- `hil_fec decide11d` refuses a check 11d capture that stops before 40 s after a gap that reconnected (cut short)
+  instead of counting the missing gaps as not run. Check 11d switches Bluetooth without blocking the harness's runtime,
+  and a signal during a switch waits for it to end before switching the radio back on, so a run never leaves Bluetooth
+  off ([#814](https://github.com/gerchowl/crank/issues/814))
 - `hil_fec check11d` (and check 11b) no longer abort with "no page 25 for 2 s" right after a reconnect on macOS:
   btleplug keeps the trainer's peripheral handle across a drop, and a link through it takes writes but delivers no
   notification (deviceplug/btleplug#413). The harness reconnect now forgets that handle and retrieves a new one first.

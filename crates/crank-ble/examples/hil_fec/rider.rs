@@ -5033,12 +5033,6 @@ mod tests {
             self.1.power(on)?;
             self.0.power(on)
         }
-        fn switch(&self, on: bool) -> futures_util::future::LocalBoxFuture<'_, Result<(), String>> {
-            Box::pin(async move {
-                self.1.switch(on).await?;
-                self.0.power(on)
-            })
-        }
     }
 
     #[tokio::test(start_paused = true)]

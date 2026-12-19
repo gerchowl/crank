@@ -10,10 +10,12 @@
 //!
 //! The procedure is async: it switches the radio with [`Radio::switch`], which runs a blocking
 //! `blueutil` call on the blocking pool and waits between restore tries with a timer, so the
-//! runtime (the guards, the capture) keeps running meanwhile. Only the drop of [`Off`] switches
-//! the radio on synchronously, since a drop cannot wait: it blocks its thread for at most
-//! [`RESTORE_TRIES`] × [`SWITCH_WAIT`] plus the pauses, and only on a path that ends the run.
-use futures_util::future::LocalBoxFuture;
+//! runtime (the guards, the capture) keeps running meanwhile. A switch is never abandoned while
+//! it runs: dropping its [`Switching`] (a signal drops the procedure mid-switch) waits for the
+//! call to end, so the drop of [`Off`] that follows never races a `--power 0` still in flight
+//! (#820 review). Those drops block their thread, at most [`SWITCH_WAIT`] for the switch and
+//! [`RESTORE_TRIES`] × [`SWITCH_WAIT`] plus the pauses for the restore, and only on a path that
+//! ends the run.
 use std::{
     io::Read,
     path::PathBuf,
@@ -44,8 +46,8 @@ pub trait Radio {
 
     /// [`Radio::power`] for an async caller: it must not block the runtime's thread. The default
     /// calls `power` in place, for a radio that does not block (the simulator).
-    fn switch(&self, on: bool) -> LocalBoxFuture<'_, Result<(), String>> {
-        Box::pin(std::future::ready(self.power(on)))
+    fn switch(&self, on: bool) -> Switching {
+        Switching::done(self.power(on))
     }
 
     /// Tell the operator `text` at once, whatever ends the run: stdout (the window) and stderr.
@@ -139,13 +141,86 @@ impl Radio for Blueutil {
     }
 
     /// The same call, on the blocking pool: it polls a child process for up to its wait.
-    fn switch(&self, on: bool) -> LocalBoxFuture<'_, Result<(), String>> {
+    fn switch(&self, on: bool) -> Switching {
         let blueutil = self.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || blueutil.power(on))
-                .await
-                .map_err(|e| format!("{PROGRAM} --power {}: {e}", u8::from(on)))?
+        Switching::blocking(format!("{PROGRAM} --power {}", u8::from(on)), move || {
+            blueutil.power(on)
         })
+    }
+}
+
+/// One switch of the radio in flight ([`Radio::switch`]); [`Switching::wait`] for its result.
+///
+/// Dropped before it ends (the future awaiting it was dropped: a signal), it blocks until the
+/// call has ended, so whatever runs next (the drop of [`Off`]) acts on a radio no call is still
+/// switching. The call itself is bounded ([`SWITCH_WAIT`] for `blueutil`).
+pub struct Switching {
+    /// The result, once known.
+    result: Option<Result<(), String>>,
+    /// The call on the blocking pool, until it is awaited.
+    task: Option<tokio::task::JoinHandle<Result<(), String>>>,
+    /// Closed (its sender dropped) when the call has ended or will never start.
+    ended: Option<std::sync::mpsc::Receiver<()>>,
+    /// What the call is, for a failure of the task itself.
+    call: String,
+}
+
+impl Switching {
+    /// A switch that already happened, with `result`.
+    pub fn done(result: Result<(), String>) -> Self {
+        Self {
+            result: Some(result),
+            task: None,
+            ended: None,
+            call: String::new(),
+        }
+    }
+
+    /// `power` on the blocking pool (`call` names it in a failure of the task).
+    pub fn blocking(
+        call: String,
+        power: impl FnOnce() -> Result<(), String> + Send + 'static,
+    ) -> Self {
+        let (ended, receiver) = std::sync::mpsc::channel::<()>();
+        let task = tokio::task::spawn_blocking(move || {
+            let _ended = ended;
+            power()
+        });
+        Self {
+            result: None,
+            task: Some(task),
+            ended: Some(receiver),
+            call,
+        }
+    }
+
+    /// The switch's result, once the call has ended.
+    ///
+    /// # Errors
+    ///
+    /// Why the radio could not be switched.
+    pub async fn wait(mut self) -> Result<(), String> {
+        if let Some(task) = self.task.as_mut() {
+            let joined = task.await;
+            self.task = None;
+            self.ended = None;
+            self.result = Some(joined.unwrap_or_else(|e| Err(format!("{}: {e}", self.call))));
+        }
+        self.result
+            .take()
+            .unwrap_or_else(|| Err(format!("{}: no result", self.call)))
+    }
+}
+
+impl Drop for Switching {
+    fn drop(&mut self) {
+        // Still in flight: wait until the call has ended (its sender is dropped then, also when
+        // the runtime shut down before it started).
+        if self.task.take().is_some()
+            && let Some(ended) = self.ended.take()
+        {
+            let _ = ended.recv();
+        }
     }
 }
 
@@ -170,7 +245,7 @@ fn switch_on(radio: &dyn Radio) -> Result<(), String> {
 async fn switch_on_async(radio: &dyn Radio) -> Result<(), String> {
     let mut errors = Vec::new();
     for k in 0..RESTORE_TRIES {
-        match radio.switch(true).await {
+        match radio.switch(true).wait().await {
             Ok(()) => return Ok(()),
             Err(e) => errors.push(e),
         }
@@ -209,7 +284,7 @@ impl<'a> Off<'a> {
             radio,
             restored: false,
         };
-        if let Err(e) = radio.switch(false).await {
+        if let Err(e) = radio.switch(false).wait().await {
             if let Err(still) = switch_on_async(radio).await {
                 radio.alert(&still);
             }
@@ -295,6 +370,9 @@ pub mod tests {
         fn power(&self, on: bool) -> Result<(), String> {
             self.0.power(on)
         }
+        fn switch(&self, on: bool) -> Switching {
+            self.0.switch(on)
+        }
         fn alert(&self, text: &str) {
             self.1.borrow_mut().push(text.to_string());
         }
@@ -375,52 +453,77 @@ pub mod tests {
         );
     }
 
-    /// Switching the radio does not block the runtime (#814): on a single-threaded runtime, a
-    /// task that ticks every 10 ms keeps ticking while `blueutil` takes 150 ms per call, through
-    /// the switch off, a failed switch on, the pause and the switch on that succeeds.
-    #[tokio::test(flavor = "current_thread")]
-    async fn switching_the_radio_never_blocks_the_runtime() {
+    /// A fake `blueutil` in `dir` that logs each call when it ends and writes the radio's state
+    /// (`0`|`1`) to `dir/state`; a call waits first, as the shell snippet `wait` (with `$2` the
+    /// state asked for) says.
+    fn fake_with(dir: &Path, wait: &str) -> Blueutil {
         use std::os::unix::fs::PermissionsExt;
-        let dir = tempfile::tempdir().expect("tmp");
-        let program = dir.path().join(PROGRAM);
-        let count = dir.path().join("count");
+        let program = dir.join(PROGRAM);
         std::fs::write(
             &program,
             format!(
-                "#!/bin/sh\nsleep 0.15\nif [ \"$2\" = 1 ]; then\n  c=$(cat '{count}' 2>/dev/null || echo 0); c=$((c+1)); echo $c > '{count}'\n  [ $c -le 1 ] && exit 1\nfi\nexit 0\n",
-                count = count.display()
+                "#!/bin/sh\ncd '{dir}'\n{wait}\necho \"$*\" >> calls\necho \"$2\" > state\nexit 0\n",
+                dir = dir.display()
             ),
         )
         .expect("write fake");
         std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).expect("chmod");
-        let b = Blueutil::at(&program, SWITCH_WAIT);
-        let ticks = std::rc::Rc::new(std::cell::Cell::new(0_u32));
+        Blueutil::at(&program, SWITCH_WAIT)
+    }
+
+    /// Switching the radio does not block the runtime (#814): each call of the fake `blueutil`
+    /// waits until another task on the same single-threaded runtime lets it go, which that task
+    /// can only do while the runtime runs. A blocked runtime would leave the call waiting until
+    /// [`SWITCH_WAIT`] kills it, a failed switch; no timing margin is involved.
+    #[tokio::test(flavor = "current_thread")]
+    async fn switching_the_radio_never_blocks_the_runtime() {
+        let dir = tempfile::tempdir().expect("tmp");
+        let b = fake_with(
+            dir.path(),
+            "touch \"waiting.$2\"\nwhile [ ! -f \"go.$2\" ]; do sleep 0.01; done",
+        );
+        let path = dir.path().to_path_buf();
         let local = tokio::task::LocalSet::new();
-        let counter = ticks.clone();
-        let ticker = local.spawn_local(async move {
+        let releaser = local.spawn_local(async move {
             loop {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-                counter.set(counter.get() + 1);
+                tokio::time::sleep(Duration::from_millis(5)).await;
+                for state in ["0", "1"] {
+                    if path.join(format!("waiting.{state}")).exists() {
+                        std::fs::write(path.join(format!("go.{state}")), "").expect("go");
+                    }
+                }
             }
         });
-        let started = Instant::now();
         local
             .run_until(async {
-                let off = Off::new(&b).await.expect("off");
-                let during_off = ticks.get();
-                off.restore().await.expect("on at the second try");
-                assert!(during_off >= 5, "{during_off} ticks during the switch off");
+                let off = Off::new(&b).await.expect("off while the runtime runs");
+                off.restore().await.expect("on while the runtime runs");
             })
             .await;
-        ticker.abort();
-        // Three calls of 150 ms and a 500 ms pause: about 950 ms, so about 95 ticks.
-        let elapsed = started.elapsed();
-        let expected = u32::try_from(elapsed.as_millis() / 10).expect("ms");
-        assert!(
-            ticks.get() >= expected / 2,
-            "{} ticks in {elapsed:?}",
-            ticks.get()
-        );
+        releaser.abort();
+        assert_eq!(calls(dir.path()), ["--power 0", "--power 1"]);
+    }
+
+    /// A signal while `--power 0` is still running (the procedure future is dropped at its await,
+    /// #820 review): the drop waits for that call to end before it switches the radio on, so the
+    /// radio ends on, with no alert. Racing it, the late `--power 0` would land last and leave
+    /// the radio off while the restore reported success.
+    #[tokio::test(flavor = "current_thread")]
+    async fn a_signal_during_the_switch_off_still_leaves_the_radio_on() {
+        let dir = tempfile::tempdir().expect("tmp");
+        // `--power 0` ends only once the restore could already have run.
+        let b = fake_with(dir.path(), "[ \"$2\" = 0 ] && sleep 0.5");
+        let radio = Alerts(b, std::cell::RefCell::default());
+        tokio::select! {
+            off = Off::new(&radio) => panic!("the signal comes first: {:?}", off.map(|_| ())),
+            () = tokio::time::sleep(Duration::from_millis(100)) => {}
+        }
+        // Any call still in flight would end within this.
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(calls(dir.path()), ["--power 0", "--power 1"]);
+        let state = std::fs::read_to_string(dir.path().join("state")).expect("state");
+        assert_eq!(state.trim(), "1", "the radio is left on");
+        assert!(radio.1.borrow().is_empty(), "{:?}", radio.1.borrow());
     }
 
     /// The fake's calls so far, one per line.

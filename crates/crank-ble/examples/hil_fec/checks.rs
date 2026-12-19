@@ -400,8 +400,9 @@ fn decide11d(args: &Args) -> Result<Outcome> {
             crate::check11d::outcomes(text).map_err(|why| format!("{path}: no result: {why}"))?,
         );
     }
-    // `outcomes` refused any run `decide` would: this only holds the invariant.
-    let decision = crate::check11d::decide(&runs)?;
+    // `outcomes` has already refused, naming its path, every run `decide` refuses; `decide`
+    // checks again because it also takes runs built elsewhere (its tests).
+    let decision = crate::check11d::decide(&runs).map_err(|why| format!("no result: {why}"))?;
     let mut v = crate::check11d::decision_json(&decision);
     v["runs"] = json!(paths);
     if let Some(line) = v["line"].as_str() {
