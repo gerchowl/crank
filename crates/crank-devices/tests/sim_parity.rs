@@ -48,6 +48,7 @@ fn run(input: &Value) -> Streams {
         &CompileOptions {
             athlete: Some(athlete.clone()),
             usual_tau_s: None,
+            ..CompileOptions::default()
         },
     )
     .expect("vector");
@@ -64,7 +65,7 @@ fn run(input: &Value) -> Streams {
     // mass 72 kg rider + 9 kg bike, as in sim.ts (`weightKg + 9`)
     let mut core = SimCore::new(
         SimRider::new(athlete.ftp, athlete.max_hr, athlete.rest_hr),
-        athlete.weight_kg + 9.0,
+        athlete.weight_kg.expect("vector weight") + 9.0,
         seed,
     );
     let (mut block, mut block_start, mut last_hr) = (0usize, 0.0, None::<f64>);

@@ -1,15 +1,17 @@
 //! Compiler contract; seconds, watts and dimensionless training scores (ADR-0001 §3–4).
 use serde::{Deserialize, Serialize};
 
-/// Reference athlete parameters used for compile-time HR estimates.
+/// Athlete parameters used for compile-time HR estimates. The core builds them from the ride's athlete snapshot
+/// ([`crate::athlete::AthleteSnapshot::compile_options`], ADR-0009 §2.1.4); [`Athlete::default`] is the frozen
+/// reference of the TS port, which the domain's own tests compile at.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub struct Athlete {
     /// Functional threshold power, watts; compilation overrides it with workout FTP.
     pub ftp: f64,
-    /// Body mass, kilograms.
-    pub weight_kg: f64,
+    /// Body mass, kilograms; `None` when the rider has not set it (never 0). Not used by compilation yet.
+    pub weight_kg: Option<f64>,
     /// Maximum heart rate, beats per minute.
     pub max_hr: f64,
     /// Resting heart rate, beats per minute.
@@ -19,11 +21,35 @@ impl Default for Athlete {
     fn default() -> Self {
         Self {
             ftp: 280.,
-            weight_kg: 72.,
+            weight_kg: Some(72.),
             max_hr: 190.,
             rest_hr: 50.,
         }
     }
+}
+/// How a heart-rate reference that compilation uses was obtained (ADR-0009 §2.1.4).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "snake_case")]
+pub enum HrBasis {
+    /// Measured or typed in by the rider: an `hr<` target outside it is an error.
+    #[default]
+    Measured,
+    /// HR max's age prior (Tanaka): an `hr<` target outside it is a warning.
+    Estimated,
+    /// A named fallback of [`crate::athlete::prior`] for an unset value: an `hr<` target outside it is a warning.
+    Default,
+}
+/// How the athlete's HR max and resting HR were obtained. The default (both measured) is the domain's reference
+/// athlete as before ADR-0009 §2.1.4; the core passes the snapshot's.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(rename_all = "camelCase")]
+pub struct HrBases {
+    /// HR max's basis.
+    pub max_hr: HrBasis,
+    /// Resting HR's basis.
+    pub rest_hr: HrBasis,
 }
 /// Optional physiological inputs; defaults match the frozen reference.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -34,6 +60,11 @@ pub struct CompileOptions {
     pub athlete: Option<Athlete>,
     /// Usual HR recovery time constant, seconds (default 55).
     pub usual_tau_s: Option<f64>,
+    /// How `athlete`'s HR max and resting HR were obtained: a value that is not measured is named in a
+    /// [`ValidationKind::HrReferencesAssumed`] warning when the workout has an HR-bearing step, and an `hr<` target
+    /// outside it is a warning, not an error (ADR-0009 §2.1.4).
+    #[serde(default)]
+    pub hr_bases: HrBases,
 }
 /// Additive repeat progression, applied only to work steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -121,7 +152,8 @@ pub enum ValidationKind {
     InvalidKilojoules,
     /// Recovery minimum exceeds maximum.
     ReversedRecoveryBounds,
-    /// Recovery HR threshold is outside the athlete's resting and maximum HR.
+    /// Recovery HR threshold is outside the athlete's resting and maximum HR: an error against a measured bound, a
+    /// warning against a prior or fallback one (ADR-0009 §2.1.4).
     RecoveryTargetOutsideRange,
     /// Recovery HR threshold is likely unreachable.
     UnreachableRecovery,
@@ -146,6 +178,9 @@ pub enum ValidationKind {
     AutoRampFacing,
     /// An auto ramp with no `auto` end, only reachable by building or deserialising a tree.
     AutoRampNotPinned,
+    /// The workout has an HR-bearing step (an HR target or an `hr<` end) and HR max or resting HR is not measured: the
+    /// plan assumes the age prior or a named fallback, and the warning names the values (ADR-0009 §2.1.4).
+    HrReferencesAssumed,
 }
 /// Prescription diagnostic with a typed kind and human-readable reference message.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

@@ -1,7 +1,8 @@
 //! The athlete model a ride is loaded with (ADR-0009 §2.1.4), stored as `ride.athlete_json`.
-use super::prior::prior;
+use super::prior::{self, prior};
 use super::{AthleteParam, Entry, Source};
 use crate::hr_zone::{HrRefs, HrZone, hr_zone};
+use crate::workout::{Athlete, CompileOptions, HrBases, HrBasis};
 use serde::{Deserialize, Serialize};
 
 /// A parameter's resolved value.
@@ -122,6 +123,34 @@ impl AthleteSnapshot {
         HrRefs {
             lthr_bpm: measured(self.lthr),
             hr_max_bpm: measured(self.hr_max),
+        }
+    }
+
+    /// The compile options of this snapshot (ADR-0009 §2.1.4): HR max (measured, else its age prior, else
+    /// [`prior::HR_MAX_FALLBACK_BPM`]), resting HR (measured, else [`prior::HR_REST_FALLBACK_BPM`]) and weight (or
+    /// none), with how each HR value was obtained, so the compile names what it assumed. The FTP is the snapshot's (or
+    /// the FTP prior, which always resolves); compilation uses the workout's FTP in any case.
+    #[must_use]
+    pub fn compile_options(&self) -> CompileOptions {
+        let hr = |r: Option<Resolved>, fallback: f64| match r {
+            Some(r) if r.is_measured() => (r.value, HrBasis::Measured),
+            Some(r) => (r.value, HrBasis::Estimated),
+            None => (fallback, HrBasis::Default),
+        };
+        let (max_hr, max_basis) = hr(self.hr_max, prior::HR_MAX_FALLBACK_BPM);
+        let (rest_hr, rest_basis) = hr(self.hr_rest, prior::HR_REST_FALLBACK_BPM);
+        CompileOptions {
+            athlete: Some(Athlete {
+                ftp: self.ftp.map_or(prior::FTP_W, |f| f.value),
+                weight_kg: self.weight.map(|w| w.value),
+                max_hr,
+                rest_hr,
+            }),
+            usual_tau_s: None,
+            hr_bases: HrBases {
+                max_hr: max_basis,
+                rest_hr: rest_basis,
+            },
         }
     }
 

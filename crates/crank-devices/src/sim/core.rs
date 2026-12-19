@@ -65,7 +65,7 @@ impl SimRider {
     fn athlete(&self) -> Athlete {
         Athlete {
             ftp: self.ftp_w,
-            weight_kg: 0.0,
+            weight_kg: None,
             max_hr: self.max_hr,
             rest_hr: self.rest_hr,
         }
