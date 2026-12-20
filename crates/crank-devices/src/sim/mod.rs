@@ -15,8 +15,13 @@
 //! track), and `SetRider` on a live link is a protocol fault. A lost link follows the
 //! sequence of the real stack, `Reconnecting<FecTrainer>` (#206, ADR-0002 §6): `Lost`,
 //! then per attempt after [`reconnect_backoff`] a `Reconnecting { attempt }` plus a
-//! `Fault` while the outage lasts, then `Connecting`, `Ready` and no control mode (the
-//! engine re-issues `SetMode`); commands sent meanwhile are discarded. The strap
+//! `Fault` while the outage lasts, then `Connecting`, the connect's observe step
+//! (`ConnectEcho`, ADR-0002 §6.1.1), `Ready`, and no control mode (the engine re-issues
+//! `SetMode`); commands sent meanwhile are discarded. A [`SimFault::Dropout`] is a power cycle:
+//! the trainer comes back in its power-on state, echoing page 48 at 0 % with no page 25 in the
+//! step. A [`SimFault::LinkDrop`] drops only the BLE link: the trainer keeps applying its control
+//! through the gap and echoes it, with the step's page 25 (or, `stale_echo`, it falls back to its
+//! standalone mode while its echo still names the last control page). The strap
 //! follows the same sequence through `HrEvent`. A connect while a loss is still in
 //! progress fails with `ConnectFailed`, as the real stack's first connect does; losses
 //! that overlap in time are one outage (their schedules would otherwise interleave). The
@@ -106,12 +111,26 @@ pub enum EchoFault {
 /// [`SimConfig::faults`], or a loss started at the present by [`SimRig::inject`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SimFault {
-    /// Trainer link lost at `at` for `down`; recovers with no control mode.
+    /// Trainer link lost at `at` for `down`, as by a power cycle: the trainer recovers with no
+    /// control mode and its power-on echo (page 48 at 0 %), no page 25 in the observe step.
     Dropout {
         /// Start.
         at: Duration,
         /// Outage length.
         down: Duration,
+    },
+    /// Only the BLE link is lost at `at` for `down` (HIL check 11d's drop, ADR-0002 §6.1.6): the
+    /// trainer keeps applying its control mode through the gap, its observe step echoes it and
+    /// carries the reconnect tick's page 25. With `stale_echo` the trainer instead leaves its
+    /// control for its standalone mode at the drop while the echo still names the last control
+    /// page (FM-STEADY-28). Overlapping it with a [`SimFault::Dropout`] makes one power cycle.
+    LinkDrop {
+        /// Start.
+        at: Duration,
+        /// Outage length.
+        down: Duration,
+        /// The trainer leaves its control at the drop; the echo is stale.
+        stale_echo: bool,
     },
     /// Component echo fault in `[from, until)`.
     Echo {
@@ -183,8 +202,9 @@ pub struct SimConfig {
     pub seed: u32,
     /// Capabilities advertised on connect.
     pub caps: TrainerCaps,
-    /// Faults to inject. Overlapping [`SimFault::Dropout`]s (and overlapping
-    /// [`SimFault::HrLoss`]es) are merged into one outage when the rig is built.
+    /// Faults to inject. Overlapping trainer losses ([`SimFault::Dropout`],
+    /// [`SimFault::LinkDrop`]) and overlapping [`SimFault::HrLoss`]es are merged into one outage
+    /// when the rig is built.
     pub faults: Vec<SimFault>,
     /// Page layout of the trainer samples.
     pub telemetry: SimTelemetry,
@@ -313,46 +333,77 @@ fn outage(at: Duration, down: Duration) -> (Vec<u64>, u64) {
         }
     }
 }
-/// Merge outages of one kind that overlap: a loss that starts before the previous one
-/// has recovered extends it. Without this two schedules would interleave their attempts.
-fn merge_outages(mut faults: Vec<SimFault>) -> Vec<SimFault> {
-    type Pick = fn(&SimFault) -> Option<(Duration, Duration)>;
-    type Make = fn(Duration, Duration) -> SimFault;
-    let kinds: [(Pick, Make); 2] = [
-        (
-            |f| match *f {
-                SimFault::Dropout { at, down } => Some((at, down)),
-                _ => None,
-            },
-            |at, down| SimFault::Dropout { at, down },
-        ),
-        (
-            |f| match *f {
-                SimFault::HrLoss { at, down } => Some((at, down)),
-                _ => None,
-            },
-            |at, down| SimFault::HrLoss { at, down },
-        ),
-    ];
-    for (pick, make) in kinds {
-        let mut losses: Vec<_> = faults.iter().filter_map(pick).collect();
-        if losses.len() < 2 {
-            continue;
-        }
-        faults.retain(|f| pick(f).is_none());
-        losses.sort_by_key(|&(at, _)| at);
-        let mut cur = losses[0];
-        for &(at, down) in &losses[1..] {
-            if us(at) < outage(cur.0, cur.1).1 {
-                cur.1 = (cur.0 + cur.1).max(at + down).saturating_sub(cur.0);
-            } else {
-                faults.push(make(cur.0, cur.1));
-                cur = (at, down);
+/// Merge outages of one device that overlap: a loss that starts before the previous one has
+/// recovered extends it. Without this two schedules would interleave their attempts. A merged
+/// trainer outage is a power cycle if either was one.
+fn merge_outages(faults: Vec<SimFault>) -> Vec<SimFault> {
+    let (mut losses, mut out): (Vec<SimFault>, Vec<SimFault>) =
+        faults.into_iter().partition(|f| f.outage().is_some());
+    losses.sort_by_key(|f| f.outage().map(|(at, _, _)| at));
+    for trainer in [true, false] {
+        let mut cur: Option<SimFault> = None;
+        for &f in &losses {
+            let Some((at, _, of_trainer)) = f.outage() else {
+                continue;
+            };
+            if of_trainer != trainer {
+                continue;
             }
+            cur = Some(match cur {
+                Some(c) if c.overlaps(at) => c.merge(f),
+                Some(c) => {
+                    out.push(c);
+                    f
+                }
+                None => f,
+            });
         }
-        faults.push(make(cur.0, cur.1));
+        out.extend(cur);
     }
-    faults
+    out
+}
+impl SimFault {
+    /// A link loss's start, length and whether it is the trainer's.
+    fn outage(&self) -> Option<(Duration, Duration, bool)> {
+        match *self {
+            Self::Dropout { at, down } | Self::LinkDrop { at, down, .. } => Some((at, down, true)),
+            Self::HrLoss { at, down } => Some((at, down, false)),
+            _ => None,
+        }
+    }
+    /// A loss starting at `at` begins before this one has recovered.
+    fn overlaps(&self, at: Duration) -> bool {
+        self.outage()
+            .is_some_and(|(a, d, _)| us(at) < outage(a, d).1)
+    }
+    /// This loss extended by `other`, which starts no earlier.
+    fn merge(self, other: Self) -> Self {
+        let (Some((at, down, _)), Some((o_at, o_down, _))) = (self.outage(), other.outage()) else {
+            return self;
+        };
+        let down = (at + down).max(o_at + o_down).saturating_sub(at);
+        match (self, other) {
+            (Self::HrLoss { .. }, _) => Self::HrLoss { at, down },
+            (Self::LinkDrop { stale_echo: a, .. }, Self::LinkDrop { stale_echo: b, .. }) => {
+                Self::LinkDrop {
+                    at,
+                    down,
+                    stale_echo: a || b,
+                }
+            }
+            _ => Self::Dropout { at, down },
+        }
+    }
+}
+/// A page-71 reply with status `Pass` naming `control`.
+fn page71(at: MonoTime, control: ObservedControl) -> TrainerObservation {
+    TrainerObservation {
+        at,
+        source: ObservationSource::Page71Echo,
+        control: Some(control),
+        status: Some(crate::CommandStatus::Pass),
+        target_limit: None,
+    }
 }
 fn outage_error() -> DeviceError {
     DeviceError::ConnectFailed("simulated outage".into())
@@ -381,6 +432,9 @@ struct TrainerSide {
     dip_until: Option<u64>,
     spiral_basis: Option<f64>,
     spiral_done: bool,
+    /// The component the trainer applied when its link dropped: what its echo names after a
+    /// [`SimFault::LinkDrop`], also a stale one.
+    held: Option<SimComponent>,
 }
 #[derive(Default)]
 struct HeartSide {
@@ -436,18 +490,27 @@ impl World {
             .any(|(from, until)| (from..until).contains(&rel))
     }
     fn trainer_down(&self, rel: u64) -> bool {
-        self.window(rel, |f| match *f {
-            SimFault::Dropout { at, down } => Some((us(at), outage(at, down).1)),
+        self.window(rel, |f| match f.outage() {
+            Some((at, down, true)) => Some((us(at), outage(at, down).1)),
             _ => None,
+        })
+    }
+    /// The trainer outage that ended in the tick at `rel`, if any.
+    fn trainer_back(&self, rel: u64) -> Option<SimFault> {
+        self.cfg.faults.iter().copied().find(|f| match f.outage() {
+            Some((at, down, true)) => {
+                let back = outage(at, down).1;
+                back <= rel && rel < back + TICK_US
+            }
+            _ => false,
         })
     }
     /// `Reconnecting`/failed-attempt pairs due in `(prev, rel]` for the given losses.
     fn reconnects(&self, prev: u64, rel: u64, trainer: bool) -> Vec<(u32, bool)> {
         let mut due = Vec::new();
         for f in &self.cfg.faults {
-            let (at, down) = match *f {
-                SimFault::Dropout { at, down } if trainer => (at, down),
-                SimFault::HrLoss { at, down } if !trainer => (at, down),
+            let (at, down) = match f.outage() {
+                Some((at, down, of_trainer)) if of_trainer == trainer => (at, down),
                 _ => continue,
             };
             let (attempts, back) = outage(at, down);
@@ -607,9 +670,20 @@ impl World {
     fn tick(&mut self, k: u64, start: MonoTime, out: &mut Out) {
         let (rel, at) = (k * TICK_US, MonoTime(start.0 + k * TICK_US));
         let down = self.trainer_down(rel);
+        // A `LinkDrop` recovery reports its observe step after this tick's sample.
+        let mut observe_step = None;
         if self.trainer.tx.is_some() {
             if down && !self.trainer.was_down {
                 out.trainer.push(TrainerEvent::Link(LinkState::Lost));
+                self.trainer.held = self.trainer.active;
+                let stale = self.cfg.faults.iter().any(|f| {
+                    matches!(*f, SimFault::LinkDrop { at, down, stale_echo: true }
+                        if (us(at)..outage(at, down).1).contains(&rel))
+                });
+                if stale {
+                    // standalone through the gap; the echo still names the last page
+                    self.trainer.active = None;
+                }
             }
             if down || self.trainer.was_down {
                 for (attempt, failed) in self.reconnects(rel.saturating_sub(TICK_US), rel, true) {
@@ -620,21 +694,36 @@ impl World {
                 }
             }
             if !down && self.trainer.was_down {
-                // the trainer fell back to standalone: the engine must re-issue SetMode
-                let (tx, acc, events) = (
-                    self.trainer.tx.take(),
-                    self.trainer.acc_power,
-                    self.trainer.events,
-                );
-                self.trainer = TrainerSide {
-                    generation: self.trainer.generation,
-                    tx,
-                    acc_power: acc,
-                    events,
-                    ..TrainerSide::default()
-                };
                 out.trainer.push(TrainerEvent::Link(LinkState::Connecting));
-                out.trainer.push(TrainerEvent::Link(LinkState::Ready));
+                if matches!(self.trainer_back(rel), Some(SimFault::LinkDrop { .. })) {
+                    // Only the link dropped: the trainer kept (or, stale, left) its control.
+                    let echo = self
+                        .trainer
+                        .held
+                        .and_then(|c| self.latest(c))
+                        .map(|control| page71(at, control));
+                    observe_step = Some(echo);
+                } else {
+                    // A power cycle: the trainer is in its power-on state, page 48 at 0 %
+                    // (ADR-0002 §6.1.1), and the engine must re-issue SetMode.
+                    let (tx, acc, events) = (
+                        self.trainer.tx.take(),
+                        self.trainer.acc_power,
+                        self.trainer.events,
+                    );
+                    self.trainer = TrainerSide {
+                        generation: self.trainer.generation,
+                        tx,
+                        acc_power: acc,
+                        events,
+                        ..TrainerSide::default()
+                    };
+                    out.trainer.push(TrainerEvent::ConnectEcho {
+                        echo: Some(page71(at, ObservedControl::Resistance { half_pct: 0 })),
+                        samples: Vec::new(),
+                    });
+                    out.trainer.push(TrainerEvent::Link(LinkState::Ready));
+                }
             }
             self.trainer.was_down = down;
             for cmd in std::mem::take(&mut self.trainer.pending) {
@@ -650,7 +739,25 @@ impl World {
             (Some(SimComponent::Erg), None) => TargetLimit::AtTarget,
             _ => TargetLimit::Undetermined,
         };
-        if self.trainer.tx.is_some() && !down {
+        if let Some(echo) = observe_step {
+            // The observe step: this tick's page 25 goes into the `ConnectEcho` only (it is no
+            // sample of the new epoch), then `Ready`; a page 16 is passed on after it.
+            let mut step = Out::default();
+            self.emit_trainer(k, at, &tick, target_limit, &mut step);
+            let mut samples = Vec::new();
+            let mut rest = Vec::new();
+            for e in step.trainer {
+                match e {
+                    TrainerEvent::Sample(s) if s.event_count.is_some() => samples.push(s),
+                    TrainerEvent::Sample(s) => rest.push(TrainerEvent::Sample(s)),
+                    _ => {}
+                }
+            }
+            out.trainer
+                .push(TrainerEvent::ConnectEcho { echo, samples });
+            out.trainer.push(TrainerEvent::Link(LinkState::Ready));
+            out.trainer.extend(rest);
+        } else if self.trainer.tx.is_some() && !down {
             self.emit_trainer(k, at, &tick, target_limit, out);
         }
         self.emit_heart(rel, at, &tick, out);
@@ -727,13 +834,8 @@ impl World {
                 let c = order[usize::try_from(self.trainer.polls).unwrap_or(0) % order.len()];
                 self.trainer.polls += 1;
                 if let Some(control) = self.echo_value(c, rel) {
-                    out.trainer.push(TrainerEvent::Observed(TrainerObservation {
-                        at,
-                        source: ObservationSource::Page71Echo,
-                        control: Some(control),
-                        status: Some(crate::CommandStatus::Pass),
-                        target_limit: None,
-                    }));
+                    out.trainer
+                        .push(TrainerEvent::Observed(page71(at, control)));
                 }
             }
         }
