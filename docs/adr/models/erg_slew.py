@@ -437,7 +437,8 @@ def stop_horizon(t: Tuning) -> int:
     return int(math.ceil((t.r_dn / t.a_max + 2 * t.a_max / t.j_max) / DT)) + 1
 
 
-def floor_envelope(segs: list[Seg], k: int, m: float, h: int, lead: bool, t: "Tuning", with_end=False):
+def floor_envelope(segs: list[Seg], k: int, m: float, h: int, lead: bool, t: "Tuning", with_end=False,
+                   falling: bool = False):
     """Safe braking below's floor (round 19, fix round 2, the f712e falsifier): the lowest value the line takes from
     tick k over the next h ticks (stop_horizon: what P9 judges ahead), along the fall the command is in or aims at.
     - Fix round 1 looked only as far as the probed stop itself lasts. A lead's first state, or a command below a falling
@@ -456,17 +457,19 @@ def floor_envelope(segs: list[Seg], k: int, m: float, h: int, lead: bool, t: "Tu
       vertex into a steeper fall or a jump down, with no lead timing: the command moves at the line's slope there and
       cannot be at rest at the vertex, so ending the window at it braked a command on the line into a lag above the
       fall that follows (7 of 15 175 plans, up to 9.5 W past tier a's reference). P9's envelope already reaches those
-      values."""
+      values. Only for a falling state (`falling`): a command below that line and rising to it can be at rest there, and
+      a window across a jump down far ahead aimed its floor's landing at the level after it and braked it to rest above
+      the fall (all 166#3262, 1.34 W past tier b's reference)."""
     end = k + h
     i = 0
     while i + 1 < len(segs) and segs[i + 1].k0 <= end:
         cur, nxt = segs[i], segs[i + 1]
         v = nxt.k0
         if not nxt.joined:
-            if clamp(nxt.r0, m) < clamp(cur.at(v), m) and not cur.s < 0:
+            if clamp(nxt.r0, m) < clamp(cur.at(v), m) and not (cur.s < 0 and falling):
                 end = v - 1                              # a jump down from a level or a rise: never led into, the window
                 break                                    # ends before it
-        elif nxt.s < cur.s and not cur.s < 0:            # the slope falls: the window crosses only once its lead may run
+        elif nxt.s < cur.s and not (cur.s < 0 and falling):            # the slope falls: the window crosses only once its lead may run
             ds = cur.s - nxt.s
             sd = ds / t.a_max + t.a_max / t.j_max
             led = (i == 0 and lead) or (-t.r_dn < nxt.s < t.r_up and (v - k) * DT <= sd / 2 + DT + 1e-9)
@@ -593,7 +596,7 @@ class Easer:
         if q is None:
             return [None]
         if rises(st, t):
-            _, last = floor_envelope(segs, k, m, h, lead, t, with_end=True)
+            _, last = floor_envelope(segs, k, m, h, lead, t, with_end=True, falling=st.v < -1e-9)
             corner = segs[0].s > 0 and len(segs) > 1 and q is segs[1] and segs[1].joined
             if corner or any(q is segs[i] for i in range(min(last, len(segs) - 1) + 1)):
                 return [("line", q.r0 - q.s * q.k0 * DT, q.s, q.k0, q.k0 + q.n - 1),
@@ -807,7 +810,7 @@ class Easer:
     def _floor(self, st: State, k: int, segs: list[Seg], m: float, lead: bool) -> float:
         """The floor safe braking below holds a state's fallback to (see _below_ok)."""
         h = stop_horizon(self.t)
-        floor = floor_envelope(segs, k, m, h, lead, self.t)
+        floor = floor_envelope(segs, k, m, h, lead, self.t, falling=st.v < -1e-9)
         if st.y < floor - EPS / 2 or st.y > line_at(segs, k, m) + EPS:
             # Not leaving the line early, so judged as P9 judges, against everything the line reaches within H:
             # - already under the floor (the line jumped up past the command, or an engagement or a cut left it below).
@@ -1616,7 +1619,10 @@ def p10_entries(tr: Trace, t: Tuning, k0: int):
         # does. On 400 references of the grids and fix round 4's plans the heights were identical).
         s0 = tr.piece[q0 - 1][1]
         if anchored(tr.piece[q0 - 1][0], q0, s0):
-            land = ref_land_on(q0, tr.r[q0], s0, 0.0, n0, s2, min(max(s0, 0.0), t.r_up), -t.r_dn, t)
+            # From the piece before's line carried one tick on (round 10): at a joined vertex that is the line at q0,
+            # but where the cap clamps the line (the raw line falling through M during the chased piece) the line at q0
+            # steps down from M by more than s0·Δt, a state no command settled before it could be in (rand 7#1814).
+            land = ref_land_on(q0, tr.r[q0 - 1] + s0 * DT, s0, 0.0, n0, s2, min(max(s0, 0.0), t.r_up), -t.r_dn, t)
             if land is not None:
                 out.append(("a", "a reversal from a chase" if s1 > 0 else "a lead from a chase", q0, land, False))
     # Tier b: from the command's own state, the state the design plans the piece from (as fix round 3's P10).
@@ -1644,7 +1650,9 @@ def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float 
     joined vertex or by a jump, is judged against references derived from the design: round 19's closed-form landing
     onto that piece's line (extended back), in its frame, computed by P10's own closed forms (ref_*), from:
     - tier a, the plan's own state (fix round 4: independent of the command), where the command was required to be
-      settled on the line (within ε, moving with it, no curvature):
+      settled on the line (within ε, moving with it, no curvature): settled on it at any tick since the piece before
+      the reference's began, with no event, engagement or invalid input since (round 10, the owner's ruling: no lag
+      above a falling target; `anchored` in p10_entries):
       - a lead (step 3) into the vertex from the piece before it, within the rates: from the line's state at the tick
         before the lead starts (the first tick from which half the change of slope from the line's own, plus a tick,
         reaches the vertex), under the lead's caps ([−r↓, min(r↑, s1)], or [max(−r↓, s1), r↑] where the fall eases);
@@ -1660,13 +1668,15 @@ def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float 
     after the vertex (at least 0) plus ε, and at or below the line (within ε) from the tick after the reference has
     landed. Judged from the vertex until the first of: the fall's end could start easing out (half a stop to rest from
     s2 plus a tick before the piece ends); the tick before the reference's own stop would end under the level the piece
-    ends at (safe braking below never falls under it); the tick before the reference would start the lead into the
+    ends at (safe braking below never falls under it), under 0 W (round 10: X4) or under P9's envelope where it bottoms
+    out (round 10: no command may fall under it); the tick before the reference would start the lead into the
     next vertex where the fall eases or ends. Not judged where an event, an engagement, X5 or an unforeseeable effect
     falls in that window, or the trace ends first. scale_h and scale_t (1 in the suite) scale the height above ε and
     the time bound (P10's self-test: half of either fails, fall_lag); `tiers` picks the tiers, `record` collects
     (tier, k0, height, k_end, kind) for the self-test."""
     n = len(tr.y)
     a_lim, j_lim = ref_limits(t)
+    h9 = stop_horizon(t)
     for k0 in range(2, n):
         p0, s2, last, jumped = tr.piece[k0]
         if p0 != k0 or not (-t.r_dn < s2 < 0) or last + 1 >= n:
@@ -1685,9 +1695,13 @@ def check_fall_lag(tr: Trace, t: Tuning, rep: Report, name: str, scale_h: float 
             for k in range(k0, kz + 1):
                 y_ref, v_ref, a_ref = path.at(k)
                 stop = ref_change(v_ref, a_ref, 0.0, t)
-                lowest = min(ref_at(y_ref, v_ref, a_ref, stop, tt)[0]
-                             for tt in [i * ref_duration(stop) / 16 for i in range(17)])
-                if lowest < max(tr.r[last] - EPS / 2, 0.0):   # round 10: nor under 0 W (X4: no command is)
+                lowest, tl = min((ref_at(y_ref, v_ref, a_ref, stop, tt)[0], tt)
+                                 for tt in [i * ref_duration(stop) / 16 for i in range(17)])
+                # Round 10: nor under 0 W (X4) nor under P9's envelope where that stop bottoms out (all 166#1501: a jump
+                # reference that keeps the steep fall to the jump bottoms 12 W under it; no command may, P9).
+                kl = min(k + int(round(tl / DT)), n - 1)
+                env = min(tr.r[max(0, kl - h9):kl + h9 + 1])
+                if lowest < max(max(tr.r[last], env) - EPS / 2, 0.0):
                     kz = k - 1
                     break
             nx0, nxs, _, nxj = tr.piece[last + 1]
@@ -2361,15 +2375,30 @@ GOLDEN = {
     "fix round 3: a falling state's floor raised after the line jumped up (40, x4, 1), v7 seed 8 plan 179": (80453.861568, 48, 88),
     'fix round 3: a fallback dropped at an offset (15, x4, 4), seed 1001 plan 2521': (77364.928031, 110, 130),
     "fix round 3: a skip's new piece is no planned jump (20, x4, 1.5), seed 1005 plan 4020": (58075.526064, 92, 123),
-    'f712g 1: a chase into short falls, a lead due while the brake runs (30, x2, 2.75) (9.38 W above at bf00b2ad)': (1173.490556, 29, 29),
-    'f712g 2: a step up still landing when a step down comes, the defaults (X2 with no event at bf00b2ad)': (18138.76435, 22, 22),
+    'f712g 1: a chase into short falls, a lead due while the brake runs (30, x2, 2.75) (9.38 W above at bf00b2ad)': (1051.547516, 23, 23),
+    'f712g 2: a step up still landing when a step down comes, the defaults (X2 with no event at bf00b2ad)': (18145.400194, 22, 22),
     'fix round 4: a 10-s rise at r↑ into a fall at 0.7·r↓ (50, x4, 4) (125.68 W above at bf00b2ad, P10 tier a)': (120044.651065, 81, 81),
     'fix round 4: a 10-s rise at r↑ into a fall at 0.95·r↓ (5, x4, 4) (39.09 W above at bf00b2ad, P10 tier a)': (176349.743512, 91, 91),
     "fix round 4: a fall beyond r↓ easing into one at 0.3·r↓, the defaults (P10 tier a's lead from a chase)": (215522.879795, 39, 39),
     'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7283.762507, 63, 128),
     'fix round 4: the stop stands in after a jump onto a fall not seen before (23, x4, 3.75), all-tunings seed 166 plan 2214': (41817.423871, 163, 196),
-    "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (3296.744042, 34, 34),
+    "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (3292.096129, 27, 27),
     "round 9: a 10-s fall at 1.5·r↓ easing into one at 0.3·r↓, the defaults (the lead's timing from a chase)": (201051.451224, 80, 80),
+    "round 10: a fall steepening (8, x2.5, 2.5) after an offset, the floor's window ended at its vertex, guard 9001#875": (65862.53486, 48, 88),
+    "round 10: a fall into a 1-tick chased fall (10, x2.75, 1.25), the floor's window ended at its vertex, guard 9001#901": (100475.178911, 48, 48),
+    "round 10: a fall steepening (15, x3.75, 2.75), the floor's window ended at its vertex, guard 9001#906": (67458.049246, 36, 36),
+    'round 10: #813: a chased 1-s rise between falls (11, x2, 2), no lead into the fall from below it, guard 9001#942': (58705.394883, 62, 82),
+    "round 10: #813: a lead after a jump down onto a slight fall to 0 W (42, x3.5, 2.5), P10b's reference under 0 W, guard 9001#1203": (11588.188644, 52, 85),
+    "round 10: a fall into a 1-tick chased fall (11, x3.0, 1.25), the floor's window ended at its vertex, guard 9001#5849": (150510.008892, 11, 11),
+    "round 10: a fall into a chased fall easing out (8, x3.0, 2.0), the floor's window ended at its vertex, rand 585#515": (389065.174126, 693, 693),
+    "round 10: a chased rise entered by a jump, then a fall (30, x1.25, 1.0): P10's chase anchored across the jump, rand 585#792": (80448.418005, 54, 99),
+    "round 10: a slow fall into a 393 W jump down (30, x1, 2), the floor's window ended before the jump, rand 585#848": (336376.057251, 234, 318),
+    "round 10: a slow fall into a jump down (30, x3.0, 2.0), the floor's window ended before the jump, rand 585#1045": (66734.032933, 165, 228),
+    "round 10: a chased rise entered by a jump, then a fall (15, x2.0, 1.5): P10's chase anchored across the jump, rand 585#1877": (27130.534594, 109, 144),
+    "round 10: a 1-tick chased fall through the cap (30, x1.25, 1.0): P10's chase reference started on the line under the cap, rand 7#1814": (71951.475781, 13, 29),
+    "round 10: a chased fall through the cap at the plan's start (40, x2.0, 3.0): P10's chase reference started on the line under the cap, rand 586#1470": (80516.992346, 169, 226),
+    "round 10: a steep fall's jump down onto a slow fall (37, x2.0, 1.75): tier a's jump reference bottoms under P9's envelope, all-tunings 166#1501": (194810.991967, 76, 136),
+    "round 10: a chased rise into a fall, a jump down 20 ticks on (8, x2.75, 3.5): the floor's window crossed it from a rising state, all-tunings 166#3262": (14088.508338, 128, 158),
     'planned fall #29, offset not a number 29..68': (86713.147774, 103, 123),
     'planned fall #202, offset not a number 35..74': (45390.863494, 52, 72),
     'planned fall #358, offset not a number 65..67': (67638.284897, 74, 94),
@@ -3612,6 +3641,18 @@ FIX = {
     "round 10: a chased rise entered by a jump, then a fall (15, x2.0, 1.5): P10's chase anchored across the jump, rand 585#1877": (
         Tuning(15, 2.0, 1.5), [Block(2, 217.0, 203.21187485865616), Block(20, 203.21187485865616, 117.18980850555516), Block(40, 72.18980850555516, 72.18980850555516), Block(1, 72.18980850555516, 84.6310608467519), Block(5, 84.6310608467519, 146.83732255273063), Block(20, 0.0, 0.0), Block(80, 0.0, 222.94256753777177), Block(20, 222.94256753777177, 222.94256753777177), Block(2, 146.83732255273063, 171.7198272351218), Block(40, 171.7198272351218, 0.0), Block(20, 565.9709709418975, 611.1953844555788), Block(4, 633.6953844555788, 633.6953844555788)],
         [], None, {}),
+    "round 10: a 1-tick chased fall through the cap (30, x1.25, 1.0): P10's chase reference started on the line under the cap, rand 7#1814": (
+        Tuning(30, 1.25, 1.0), [Block(60, 233.73595768226062, 233.73595768226062), Block(8, 323.7359576822606, 323.7359576822606), Block(20, 323.7359576822606, 733.2992666415784), Block(1, 733.2992666415784, 706.3763438868712), Block(18, 706.3763438868712, 221.7637343021502), Block(1, 221.7637343021502, 194.8408115474441), Block(4, 194.8408115474441, 191.7358401883431), Block(240, 191.7358401883431, 5082.747978571117)],
+        [Event(124, 'skip', 0.0), Event(333, 'skip', 0.0), Event(91, 'offset', 0.9)], None, dict(m0=204.98110305118445)),
+    "round 10: a chased fall through the cap at the plan's start (40, x2.0, 3.0): P10's chase reference started on the line under the cap, rand 586#1470": (
+        Tuning(40, 2.0, 3.0), [Block(8, 579.5868521648443, 181.1447016581327), Block(40, 181.1447016581327, 0.0), Block(40, 0.0, 1586.9168818682579), Block(240, 95.5, 95.5), Block(4, 0.0, 0.0), Block(20, 0.0, 320.82183704468696), Block(20, 320.82183704468696, 320.82183704468696), Block(54, 401.4400961894743, 843.8145880417824), Block(52, 843.8145880417824, 1269.804839455117), Block(14, 1269.804839455117, 1384.4945225279375)],
+        [Event(298, 'engage', 130.44862582803583), Event(47, 'cap', 309.6319439686592)], None, dict(m0=497.44508275302)),
+    "round 10: a steep fall's jump down onto a slow fall (37, x2.0, 1.75): tier a's jump reference bottoms under P9's envelope, all-tunings 166#1501": (
+        Tuning(37, 2.0, 1.75), [Block(14, 461.0950844689207, 295.2317298503007), Block(1, 295.2317298503007, 283.3843473775429), Block(5, 283.3843473775429, 224.14743501374903), Block(240, 221.07357547289007, 0.0), Block(10, 241.61005480404373, 497.7396725444691), Block(5, 497.7396725444691, 625.804481414682), Block(45, 625.804481414682, 1778.3877612466001), Block(120, 1746.0127612466001, 1746.0127612466001), Block(2, 225.61919147610016, 225.61919147610016), Block(4, 464.8418413017286, 391.9246382437489), Block(1, 424.2996382437489, 424.2996382437489), Block(240, 580.5, 580.5)],
+        [], None, dict(m0=400.7961176489505)),
+    "round 10: a chased rise into a fall, a jump down 20 ticks on (8, x2.75, 3.5): the floor's window crossed it from a rising state, all-tunings 166#3262": (
+        Tuning(8, 2.75, 3.5), [Block(2, 174.0, 181.57767867305137), Block(20, 181.57767867305137, 170.5748109249865), Block(60, 0.6537361793729435, 0.6537361793729435), Block(2, 3.811829655535126, 8.574415649752572), Block(1, 8.574415649752572, 10.955708646860911), Block(5, 10.955708646860911, 22.862173632404968), Block(77, 152.16079300093688, 54.524284158669616), Block(8, 54.524284158669616, 44.38023129193984), Block(35, 44.38023129193984, 0.0), Block(60, 0.0, 0.0), Block(4, 404.0, 404.0), Block(2, 313.6535658893048, 309.8656156670608)],
+        [], None, dict(m0=612.0822721604372)),
 }
 FINDINGS.update(FIX)
 GOLDEN_PLANS.update(FIX)

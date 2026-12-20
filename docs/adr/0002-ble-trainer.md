@@ -2789,7 +2789,11 @@ The properties:
     reference, from the command's own state at the vertex, gave a command arriving there rising fast a looser bound,
     so removing the landing onto the falling line passed P10 at 23.88 W above the reversal at (50, ×1, 2) for 9 s).
     Where the command was required to be settled on the line (within ε, moving with it, no curvature), the reference
-    starts from the line's own state there:
+    starts from the line's own state there. **No lag above a falling target** (the owner's ruling, 2026-12-14, round
+    10): the command is required settled there if it was settled on that line at any tick since the piece before the
+    reference's began, with no event, engagement or invalid input since (round 9 anchored only where it was settled at
+    the reference's start, so a command that left the line early, a lead mistimed or a brake left on, escaped tier a).
+    The reference stays the plan's own state and P10's closed forms, never the easer's state or `landing()`:
     - **a lead** into the vertex from a piece within the rates: from the tick before the lead starts (the first tick
       from which half the change of slope from the line's own to `s2`, plus a tick, reaches the vertex), under the
       rates (round 9: fix round 4 used the lead's caps, which were never tighter: of 400 references one differed, the
@@ -2802,6 +2806,11 @@ The properties:
       a chase at `r↓` the landing onto a line far below cruises at `r↓` as the chase does; on 464 references the
       heights were identical);
     - **a jump**: from the line's state before it, under the rates.
+
+    A chased piece's reference starts from the piece before's line carried on one tick (round 10: the line at the
+    chased piece's first tick is that, except where the cap clamps it, which steps it down from `M`; rand 7#1814).
+    A chased piece is "entered by a jump" by the flag on its first tick (round 10: read on the tick before the vertex,
+    which the trace never sets, it anchored a chase after a jump, a state no command under the limits could be in).
   - **Tier b, from the command's own state** (fix round 3), on every such piece: the state its lead starts from (the
     command on the line in force, or above it with that line not rising; or a fall that eases), else the state before
     a jump or at a joined vertex (the step to it belongs to the previous piece, step 2). It covers entries tier a does
@@ -2812,9 +2821,10 @@ The properties:
   vertex (at least 0) plus ε, and is at or below the line (within ε) from the tick after the reference has landed.
   Judged from the vertex until the first of: the fall's end could start easing out (half a stop from `s2` plus a tick
   before the piece ends); the tick before the reference's own stop would end under the level the piece ends at (the
-  design never falls under it, P9); the tick before the reference would start the lead into the next vertex where the
+  design never falls under it, P9), under 0 W (round 10, #813's 1203: X4 holds every command at or above it) or more
+  than ε/2 under P9's envelope where it bottoms out (round 10, all-tunings 166#1501: no command may); the tick before the reference would start the lead into the next vertex where the
   fall eases or ends. Not judged where an event, an engagement, X5 or an unforeseeable effect falls in that window, or
-  the trace ends first. Checked on every plan (`check_fall_lag`: 6 116 references in the suite).
+  the trace ends first. Checked on every plan (`check_fall_lag`: 6 181 references in the suite).
   - **The bounds are reached.** On f712f's grids (below), for each tier, P10 with half its height above ε fails on some
     plans (48 of the 2 027 for tier a, 717 for tier b) and with half its time bound on some (20 and 422) (`fall_lag`); mutants with either halved, or the
     height doubled, are killed.
@@ -3080,9 +3090,57 @@ about the workout, not the rider.
      - The five mutants that crashed now fail cleanly: the easer no longer asserts on a cap that is not a number ≥ 0
        (it holds, X5) and the check requires the cap the easer is given to be the input layer's, a number ≥ 0; with no
        line known X5 probes nothing; the root finder bisects where a bracket's ends agree.
-     With these, the 15 175 plans pass (2 097 tier-a references). Not yet run on this round's head (the host's disk
-     stood under the heavy wrapper's 25 GiB floor): the suite, the sweeps, the golden sums, the mutation runs, and the
-     per-rule treatment of round 9's five open rules and ten golden-only rules.
+     - The sweeps (below) found 12 more on the stated P10, each fixed and pinned where its class was new:
+       - P10's chase clause started its reference on the line at the chased piece's first tick. Where the cap clamps
+         the line and the raw line falls through it during the chased piece, the line there steps down from `M` by 5 to
+         35 W in one tick, a state no command settled before it could be in (10 plans, rand 585, 586, 1001, 1005, 7
+         and 9, up to 300.47 W against 288.83 W). The reference starts from the piece before's line carried on one
+         tick, which is the line at that tick at every vertex the cap does not clamp.
+       - Tier a's jump reference from a steep fall keeps the fall to the jump, and its stop bottoms 12 W under P9's
+         envelope (all-tunings 166#1501: a −47.4 W/s fall jumping 3 W onto −3.7 W/s); safe braking below holds the
+         command above that envelope and so ends 5.83 W above the line at the jump against 3.20 W. No command can be
+         within 3.20 W there and keep P9. P10's window also ends before the reference's stop would bottom more than
+         ε/2 under P9's envelope, as at 0 W (X4) and the fall's end level; 20 of the 2 097 tier-a references in the
+         15 175 plans are cut.
+       - The first fix above (the window across a falling line's vertex) is for a falling state only: a command below
+         the line and rising to it can be at rest at the vertex, and a window across a jump down 20 ticks ahead aimed
+         its floor's landing at the level after it and braked it to rest 1.34 W above the fall (all-tunings 166#3262,
+         P10b).
+     With these, the 15 175 plans pass (2 077 tier-a references). The suite passes with golden sums off and on (25 645
+     plans, 100 goldens: the 11 pins added; three moved, f712g 1 and fix round 4's 2-tick fall with 6 and 7 fewer
+     ticks off the line, f712g 2 with Σy +6.6 and the same ticks), {{SWEEP10}}. Seven new mutants: the two window
+     rules, the lead from below a chased rise, the chase clause's jump flag and the 0 W cut are each killed by their
+     pins with golden sums off; tier a anchored only at the reference's start (round 9's P10) is a weakened check, which
+     no trace of a correct design can kill; the cap passed on unchecked {{CAPMUT}}. Mutation runs: {{MUT10}}
+   - Round 10's design question (open, put to the owner): the stated P10 does not kill round 9's five open rules nor
+     its ten golden-only rules (each survives 15 235 plans with golden sums off). Removing any of them makes the trace
+     worse above a falling line on some plans and better on others (base against mutant over 27 323 plans: guard 9001,
+     random 585, 1001 and 166, the chase and fall families):
+
+     | Rule removed or moved | Plans differing | Worse / better | Worst more above a fall | Worst more ticks off |
+     |---|---|---|---|---|
+     | held level's floor past a jump down | 282 | 4 / 141 | 150.72 W (9001#5414) | 60 |
+     | lead timed from the corner | 451 | 196 / 7 | 20.26 W | 22 |
+     | aimed floor above the line and under the floor | 900 | 298 / 129 | 68.69 W | 18 |
+     | meet above a rising line | 1 014 | 24 / 62 | 54.80 W | 51 |
+     | chase gap from the line at k | 3 061 | 163 / 196 | 43.00 W | 23 |
+     | the lead's tick (two early) | 6 957 | 759 / 949 | 22.92 W | 13 |
+     | chase within ε of the line | 611 | 42 / 61 | 43.00 W | 22 |
+     | hold above a rising line at ε (2 ε) | 139 | 1 / 1 | 2.25 W | 15 |
+     | clamped jump read apart from joined | 90 | 1 / 40 | 9.40 W | 22 |
+     | lead from within ε (3 ε) | 1 248 | 16 / 189 | 2.63 W | 9 |
+     | landing onto the falling line capped at the state's slope | 778 | 265 / 87 | 25.09 W | 7 |
+     | brake follows its sample's other fallback | 110 | 8 / 10 | 14.07 W | 11 |
+     | floor window timed from the step's own tick | 197 | 98 / 15 | 107.82 W (9001#892) | 73 |
+     | a due lead ends a brake | 585 | 6 / 23 | 20.17 W | 16 |
+     | a cut ends a brake | 457 | 77 / 2 | 26.25 W | 8 |
+
+     The worst cases lie where P10 does not judge: 9001#5414's fall lasts 2 s, too short for a reference to settle before
+     the fall's end could ease out (P10's window ends before it starts), after a skip; the rule removed leaves the
+     command 212 W above the fall's end against 63 W. None of these rules is unreachable. Killing them needs P10's
+     domain extended to falls too short for its reference (a reference through the next vertex, still P10's own closed
+     forms) and to falls after an event; removing them worsens the stated intent by up to 150.72 W. Neither is done
+     without the owner's ruling. The P4/P7 closing-time trade did not arise (no plan needed it).
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
      rate: the chase's own profile (it survived the full run).
