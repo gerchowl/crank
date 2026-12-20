@@ -378,6 +378,11 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   count in between is expected to fall inside the range. This is not a proof: inserting a rep changes the 30 s NP
   windows that cross its seams. A property test over generated workouts checks it (§4.2). IF and time in zone show at
   the maximum, labelled "at 10 reps".
+  **Scope (amended in #746 review, PR #821):** the property holds over workouts with no Error-severity issue, the only
+  ones that ride. A refused workout can break it: a rep of a few low seconds between long hard blocks lowers the 30 s
+  NP windows across its seams, so `300s 300%, 1..3x[hr>=170](3s 0%), 300s 300%` gives TSS(min) above TSS(max) and
+  `…(5s 0%)…` gives 2 reps below 1. Every such case found is refused (`TriggerNotWatched`: the set has no watchable
+  work), and a refused workout's `tss_range` is `None`, never an inverted pair.
 - **Ready sheet and library:** the length and TSS ranges (for the owner's sets alone, 18:00–33:45). A ranged
   workout without a heart-rate strap paired shows on the Ready sheet: "No HR: ranged sets will ride their minimum
   (3 reps)". This is not a refusal, since §2.5 already defines the ride.
@@ -479,8 +484,8 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   byte-identically.
 - **Compile:** `compile(ranged)` equals `compile` with `count = max` in every field except the new ones. `tss_range`
   equals the TSS of the all-min and all-max fixed-count compiles. `total_range_s[0]` equals the all-min length. For
-  generated workouts, the TSS of every intermediate count lies inside `tss_range` (§2.8). A counterexample reopens §2.8
-  before release.
+  generated workouts with no Error-severity issue, the TSS of every intermediate count lies inside `tss_range` (§2.8;
+  generation includes short low reps between hard blocks). A counterexample reopens §2.8 before release.
 - **Evaluator (properties and goldens):** latch only after 5 consecutive valid, watched seconds; a NaN, paused or rest second
   resets the run.
   HR at the trigger before rep `min` never latches; a latch in rep `min` ends the set at `min` (with `!last`, a latch inside rep `min`'s

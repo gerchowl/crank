@@ -262,8 +262,10 @@ pub struct CompiledWorkout {
     /// Training stress score, rounded to tenths; at the maximum with ranged repeats.
     pub tss: f64,
     /// The TSS with every ranged instance at its `min` and at its `max` (ADR-0010 §2.8);
-    /// `None` without ranged repeats, where `tss` is exact (see [`Self::tss_bounds`]). Omitted
-    /// when `None`, so a snapshot compiled before ranged repeats existed reads unchanged.
+    /// `None` without ranged repeats, where `tss` is exact (see [`Self::tss_bounds`]), and
+    /// `None` for a refused workout (any Error-severity issue), which never rides and whose
+    /// in-between counts can fall outside the two ends. Omitted when `None`, so a snapshot
+    /// compiled before ranged repeats existed reads unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tss_range: Option<[f64; 2]>,
     /// Intensity factor (NP / FTP), rounded to thousandths.
@@ -279,8 +281,8 @@ pub struct CompiledWorkout {
     pub ranged_groups: Vec<RangedGroup>,
 }
 impl CompiledWorkout {
-    /// The TSS range before the ride: [`Self::tss_range`], or `[tss, tss]` for a workout
-    /// without ranged repeats.
+    /// The TSS range before the ride: [`Self::tss_range`], or `[tss, tss]` without one (a
+    /// workout without ranged repeats, or a refused one, whose `tss` is its maximum's).
     #[must_use]
     pub fn tss_bounds(&self) -> [f64; 2] {
         self.tss_range.unwrap_or([self.tss, self.tss])

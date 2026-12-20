@@ -468,6 +468,31 @@ fn pins_across_a_ranged_sets_end_are_refused_with_the_adr_goldens() {
 }
 
 #[test]
+fn a_pin_suggests_its_neighbours_written_power_or_nothing() {
+    let start = |fix: &str| {
+        format!(
+            "'ramp auto-40%' starts after a ranged set (3..10 reps), so its start would depend on how many reps are ridden. Write its start power{fix} or pin its end instead."
+        )
+    };
+    // The neighbour is an auto ramp whose end is pinned: that pinned end, not 0 %.
+    let c = compile("10m 50%, 3..10x[hr>=170](30s 120%, 15s ramp auto-50%), 2m ramp auto-40%");
+    assert_eq!(
+        issues_of(&c, V::PinAcrossRangedRep),
+        vec![(
+            Severity::Error,
+            Some("n5".into()),
+            start(" (e.g. 'ramp 50%-40%')")
+        )]
+    );
+    // A neighbour without a planned power: no suggestion.
+    let c = compile("10m 50%, 3..10x[hr>=170](30s 120%, 15s free), 2m ramp auto-40%");
+    assert_eq!(
+        issues_of(&c, V::PinAcrossRangedRep),
+        vec![(Severity::Error, Some("n5".into()), start(""))]
+    );
+}
+
+#[test]
 fn pins_whose_neighbour_does_not_depend_on_the_reps_compile_as_adr_0008_says() {
     let powers = |c: &CompiledWorkout| -> Vec<[f64; 2]> {
         c.blocks
@@ -570,6 +595,59 @@ fn a_set_whose_trigger_cannot_be_watched_is_an_error_on_the_repeat() {
     }
 }
 
+#[test]
+fn a_nested_ranged_set_counts_at_its_minimum_for_an_outer_trigger() {
+    let message = "'hr>=170' is watched only during work (≥ 80 % FTP) from rep 2 on and must hold 5 s: this set has no such work";
+    for text in [
+        // At its maximum the inner set gives 6 s of work; at its minimum, 3 s.
+        "2..3x[hr>=170](1..2x[hr>=160](3s 120%), 30s 50%)",
+        // With `!last`, the inner set at its minimum leaves out its last child.
+        "2..3x[hr>=170](1..2x[hr>=160, !last](3s 120%, 3s 110%), 30s 50%)",
+    ] {
+        assert_eq!(
+            issues_of(&compile(text), V::TriggerNotWatched),
+            vec![(Severity::Error, Some("n1".into()), message.to_owned())],
+            "{text}"
+        );
+    }
+    // Watchable on the shortest path.
+    let text = "2..3x[hr>=170](2..3x[hr>=160](3s 120%), 30s 50%)";
+    assert_eq!(
+        issues_of(&compile(text), V::TriggerNotWatched),
+        vec![],
+        "{text}"
+    );
+}
+
+/// The review's counterexamples to §2.8 (a short low rep between hard blocks lowers the NP
+/// windows across its seams): refused, so they never ride, and without a TSS range.
+#[test]
+fn workouts_whose_counts_fall_outside_the_tss_ends_are_refused_without_a_range() {
+    for text in [
+        "300s 300%, 1..3x[hr>=170](3s 0%), 300s 300%",
+        "300s 300%, 1..3x[hr>=170](5s 0%), 300s 300%",
+    ] {
+        let c = compile(text);
+        assert_eq!(
+            issues_of(&c, V::TriggerNotWatched).len(),
+            1,
+            "{text}: {:?}",
+            c.issues
+        );
+        assert_eq!(c.tss_range, None, "{text}");
+        assert_eq!(bits(c.tss_bounds()), bits([c.tss, c.tss]), "{text}");
+    }
+    // The same shape with watchable work and blocks W'bal allows rides, and has its range.
+    let c = compile("300s 105%, 1..3x[hr>=170](5s 100%, 3s 0%), 300s 105%");
+    assert!(
+        c.issues.iter().all(|i| i.severity != Severity::Error),
+        "{:?}",
+        c.issues
+    );
+    let [lo, hi] = c.tss_range.expect("a range");
+    assert!(lo <= hi, "{lo} > {hi}");
+}
+
 // ---- gates on the maximum (§2.6) ---------------------------------------------------------------
 
 #[test]
@@ -653,7 +731,9 @@ fn step_node() -> impl Strategy<Value = WorkoutNode> {
         }),
     ];
     let end = prop_oneof![
-        4 => (1..=600u32).prop_map(|s| StepEnd::Time { s: Num::Lit(f64::from(s)) }),
+        // Short steps often: a rep of a few seconds is where NP windows cross its seams.
+        2 => (1..=10u32).prop_map(|s| StepEnd::Time { s: Num::Lit(f64::from(s)) }),
+        3 => (1..=600u32).prop_map(|s| StepEnd::Time { s: Num::Lit(f64::from(s)) }),
         1 => (1..=50u32).prop_map(|kj| StepEnd::Kj { kj: f64::from(kj) }),
         1 => Just(StepEnd::Lap),
     ];
@@ -707,6 +787,62 @@ fn ranged_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
     });
     proptest::collection::vec(node, 1..=4)
 }
+/// The shape of §2.8's counterexamples, around the boundary: long blocks up to 300 % (often
+/// hard ones W'bal allows, so the workout rides) around a ranged set of short reps from 0 %
+/// up, often with a work block that can be watched.
+fn seam_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
+    let step = |s: std::ops::RangeInclusive<u32>, p: std::ops::RangeInclusive<u32>| {
+        (s, p).prop_map(|(s, p)| {
+            WorkoutNode::Step(StepNode {
+                id: "s".into(),
+                label: None,
+                end: StepEnd::Time {
+                    s: Num::Lit(f64::from(s)),
+                },
+                target: PowerTarget::PctFtp {
+                    value: Num::Lit(f64::from(p)),
+                },
+                cadence: None,
+            })
+        })
+    };
+    let long = move || prop_oneof![step(1..=600, 0..=300), step(30..=600, 90..=115)];
+    (
+        long(),
+        proptest::collection::vec(step(1..=10, 0..=300), 1..=3),
+        proptest::option::weighted(0.8, (step(5..=30, 80..=300), 0..=3usize)),
+        1..=3u32,
+        1..=4u32,
+        any::<bool>(),
+        long(),
+    )
+        .prop_map(|(before, mut children, work, min, more, skip, after)| {
+            if let Some((w, at)) = work {
+                children.insert(at.min(children.len()), w);
+            }
+            vec![
+                before,
+                WorkoutNode::Repeat(RepeatNode {
+                    id: "r".into(),
+                    label: None,
+                    count: Num::Lit(f64::from(min + more)),
+                    children,
+                    progression: None,
+                    skip_last_rest: skip.then_some(true),
+                    until: Some(Until {
+                        min: Num::Lit(f64::from(min)),
+                        trigger: Trigger::HrAtLeast {
+                            bpm: Num::Lit(170.0),
+                        },
+                    }),
+                }),
+                after,
+            ]
+        })
+}
+fn refused(c: &CompiledWorkout) -> bool {
+    c.issues.iter().any(|i| i.severity == Severity::Error)
+}
 fn ok_or_bound(c: Result<CompiledWorkout, CompileError>) -> Option<CompiledWorkout> {
     match c {
         // The documented safety bounds, not a range question.
@@ -716,29 +852,38 @@ fn ok_or_bound(c: Result<CompiledWorkout, CompileError>) -> Option<CompiledWorko
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(256))]
+    #![proptest_config(ProptestConfig::with_cases(2048))]
 
     /// `compile(ranged)` equals `compile` with `count = max` in every field but the new ones;
     /// `tss_range` and `total_range_s[0]` are the all-min and all-max compiles'.
     #[test]
-    fn a_ranged_compile_is_its_maximum_with_ranges_from_its_minimum(nodes in ranged_tree()) {
+    fn a_ranged_compile_is_its_maximum_with_ranges_from_its_minimum(
+        nodes in prop_oneof![ranged_tree(), seam_tree()],
+    ) {
         let Some(c) = ok_or_bound(compile_nodes(&nodes)) else { return Ok(()) };
         let at_max = compile_nodes(&fixed(&nodes, &mut |_, max| max)).expect("compiles");
         prop_assert_eq!(without_ranged(&c), without_ranged(&at_max));
         let at_min = compile_nodes(&fixed(&nodes, &mut |min, _| min)).expect("compiles");
-        prop_assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
         prop_assert_eq!(bits(c.total_range_s), bits([at_min.total_range_s[0], at_max.total_range_s[1]]));
-        prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty());
+        // A refused workout has no range (§2.8 holds only for one that rides).
+        prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty() && !refused(&c));
+        if c.tss_range.is_some() {
+            prop_assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
+        }
     }
 
-    /// ADR-0010 §2.8: the TSS of any count between each ranged repeat's bounds lies inside
-    /// `tss_range`. A counterexample reopens §2.8 before release.
+    /// ADR-0010 §2.8: for a workout that rides (no Error), the TSS of any count between each
+    /// ranged repeat's bounds lies inside `tss_range`. A counterexample reopens §2.8 before
+    /// release; refused workouts are out of scope (they can invert it, and never ride).
     #[test]
     fn every_intermediate_count_lies_inside_the_tss_range(
-        nodes in ranged_tree(),
+        nodes in prop_oneof![ranged_tree(), seam_tree()],
         picks in proptest::collection::vec(any::<u32>(), 16),
     ) {
         let Some(c) = ok_or_bound(compile_nodes(&nodes)) else { return Ok(()) };
+        if refused(&c) {
+            return Ok(());
+        }
         let [lo, hi] = c.tss_bounds();
         let mut i = 0;
         let between = fixed(&nodes, &mut |min, max| {

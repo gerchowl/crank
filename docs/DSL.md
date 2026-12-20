@@ -215,7 +215,8 @@ needs exactly one condition; a condition needs a range; `min` is at least 1 and 
 upper end follows ADR-0008's count rule, `x` glued after a number and spaced after a variable: `$lo..10x[…]`,
 `3..$hi x[…]`, `$lo..$hi x[hr>=$hrv](…)`; `$lo..10 x` and `3..10 x` are refused as `3 x(…)` is. The only v1
 condition is `hr>=N` (bpm, held 5 consecutive watched seconds, `TRIGGER_HOLD_S`), watched only in the work blocks of
-reps `min` and later: blocks of the compiler's phase `work` (≥ 80 % FTP, or the strongest blocks of a ride with none). Progression applies per rep index as for any repeat; `!last` drops the final rep's last child,
+reps `min` and later: blocks of the compiler's phase `work` (≥ 80 % FTP, or the strongest blocks of a ride with none),
+with ranged sets nested inside at their `min` (a trigger must be watchable however they end). Progression applies per rep index as for any repeat; `!last` drops the final rep's last child,
 whichever rep that turns out to be. Ranged repeats nest in fixed ones and in each other.
 
 **Canonical printing:** `3..10x[hr>=170, +5w, !last](…)`: the condition first, then today's options in today's order.
@@ -240,7 +241,9 @@ lands). What is new:
 - `CompiledWorkout.tss_range = Some([TSS at all-min, TSS at all-max])`, each from the same compiler with those fixed
   counts. It is `None` (and omitted) without ranged repeats, where `tss` is exact, so a snapshot compiled before
   ranged repeats reads unchanged; `tss_bounds()` gives `[tss, tss]` then. ADR-0010 writes the field as `[f64; 2]`;
-  the `Option` is what lets an old snapshot read without inventing a range. IF and time in zone are at the maximum.
+  the `Option` is what lets an old snapshot read without inventing a range. It is also `None` for a refused workout
+  (any `Error`): §2.8's "every count in between lies inside" holds only for workouts that ride, and a refused one
+  can invert it (ADR-0010 §2.8, scope). IF and time in zone are at the maximum.
 
 **Validation** (each an `Error` on the repeat's or the ramp's `node_id`, once per node):
 

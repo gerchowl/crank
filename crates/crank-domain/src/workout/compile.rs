@@ -249,6 +249,29 @@ struct Group<'a> {
     decisions: Vec<Option<usize>>,
 }
 impl Group<'_> {
+    /// Whether block `i` (`b`) belongs to this instance and is left out when it rides its
+    /// `min`: a rep from `min` on, or with `!last` what rep `min` plays after its decision.
+    fn drops_at_min(&self, i: usize, b: &FlatBlock) -> bool {
+        if !(self.first..self.end).contains(&i) {
+            return false;
+        }
+        let Some(&k) = b.iteration.get(self.iteration.len()) else {
+            return false;
+        };
+        k >= self.min
+            || (k + 1 == self.min
+                && self.skips_last_rest()
+                && self
+                    .decisions
+                    .get(k)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|d| i > d))
+    }
+    /// `!last` on a set with a rest to skip.
+    fn skips_last_rest(&self) -> bool {
+        self.node.skip_last_rest == Some(true) && self.node.children.len() > 1
+    }
     /// The instance as `CompiledWorkout::ranged_groups` lists it.
     fn output(&self) -> RangedGroup {
         RangedGroup {
@@ -258,7 +281,7 @@ impl Group<'_> {
             min: self.min,
             max: self.max,
             trigger: self.trigger.clone(),
-            skip_last_rest: self.node.skip_last_rest == Some(true) && self.node.children.len() > 1,
+            skip_last_rest: self.skips_last_rest(),
         }
     }
 }
@@ -920,12 +943,26 @@ fn ranged_pins(
     issues: &mut Vec<ValidationIssue>,
 ) {
     let mut seen: Vec<*const StepNode> = Vec::new();
-    let written_pct = |i: Option<usize>, side: usize| -> Num {
-        let w = i
-            .and_then(|i| raws.get(i))
-            .and_then(|r| target_watts(&r.step.target, ftp, Offset::default(), athlete).ok())
-            .map_or(0., |p| p[side]);
-        Num::Lit(if ftp > 0. { w / ftp * 100. } else { 0. })
+    // The neighbour's written power at `side` (0 start, 1 end) as % FTP: a pinned auto-ramp
+    // end as written, `None` for an end the compiler derives or a target without a planned
+    // power (`free`, a heart-rate target: ADR-0008's `AutoRampUnplannedNeighbour`).
+    let written_pct = |i: usize, side: usize| -> Option<Num> {
+        let r = raws.get(i)?;
+        match &r.step.target {
+            PowerTarget::AutoRamp { from, to } => {
+                return if side == 0 { from.clone() } else { to.clone() };
+            }
+            PowerTarget::Free | PowerTarget::Hr { .. } => return None,
+            _ => {}
+        }
+        let w = target_watts(&r.step.target, ftp, Offset::default(), athlete).ok()?[side];
+        (ftp > 0.).then(|| Num::Lit(w / ftp * 100.))
+    };
+    // ` (e.g. 'ramp 55%-120%')` when the power to write is known.
+    let example = |fixed: Option<PowerTarget>| {
+        fixed.map_or_else(String::new, |t| {
+            format!(" (e.g. '{}')", super::dsl::print_target(&t))
+        })
     };
     let mut report = |r: &Raw<'_>, message: String| {
         let key = std::ptr::from_ref(r.step);
@@ -946,17 +983,17 @@ fn ranged_pins(
             && written[g.end][0]
             && let PowerTarget::AutoRamp { to, .. } = &after.step.target
         {
-            let fixed = PowerTarget::AutoRamp {
-                from: Some(written_pct(Some(g.end - 1), 1)),
+            let fixed = written_pct(g.end - 1, 1).map(|from| PowerTarget::AutoRamp {
+                from: Some(from),
                 to: to.clone(),
-            };
+            });
             report(
                 after,
                 format!(
-                    "'{}' starts after a ranged set ({} reps), so its start would depend on how many reps are ridden. Write its start power (e.g. '{}') or pin its end instead.",
+                    "'{}' starts after a ranged set ({} reps), so its start would depend on how many reps are ridden. Write its start power{} or pin its end instead.",
                     super::dsl::print_target(&after.step.target),
                     set_text(g),
-                    super::dsl::print_target(&fixed)
+                    example(fixed)
                 ),
             );
         }
@@ -968,17 +1005,17 @@ fn ranged_pins(
             let PowerTarget::AutoRamp { from, .. } = &r.step.target else {
                 continue;
             };
-            let fixed = PowerTarget::AutoRamp {
+            let fixed = written_pct(d + 1, 0).map(|to| PowerTarget::AutoRamp {
                 from: from.clone(),
-                to: Some(written_pct(Some(d + 1), 0)),
-            };
+                to: Some(to),
+            });
             report(
                 r,
                 format!(
-                    "'{}' can end a rep of a ranged set ({} reps), so its end would depend on whether the set goes on. Write its end power (e.g. '{}') or pin its start instead.",
+                    "'{}' can end a rep of a ranged set ({} reps), so its end would depend on whether the set goes on. Write its end power{} or pin its start instead.",
                     super::dsl::print_target(&r.step.target),
                     set_text(g),
-                    super::dsl::print_target(&fixed)
+                    example(fixed)
                 ),
             );
         }
@@ -1016,7 +1053,8 @@ fn trigger_range(
 /// `TriggerNotWatched` (ADR-0010 §2.4, §2.6): the trigger is watched only in work blocks of
 /// reps `min` and later, and must hold [`TRIGGER_HOLD_S`] consecutive seconds, so a set whose
 /// watched reps have no run of adjacent work blocks that long (each at its longest) could
-/// never latch; once per node.
+/// never latch; once per node. Ranged sets nested inside it count at their minimum (the
+/// shortest path), so a trigger is accepted only if it is watchable however they end.
 fn not_watched(
     groups: &[Group<'_>],
     blocks: &[FlatBlock],
@@ -1026,8 +1064,12 @@ fn not_watched(
     for g in groups {
         let depth = g.iteration.len();
         let (mut run, mut best) = (0_f64, 0_f64);
-        for b in blocks.get(g.first..g.end).unwrap_or_default() {
-            if b.iteration.get(depth).is_none_or(|k| k + 1 < g.min) {
+        for (i, b) in blocks.iter().enumerate().take(g.end).skip(g.first) {
+            if b.iteration.get(depth).is_none_or(|k| k + 1 < g.min)
+                || groups
+                    .iter()
+                    .any(|inner| inner.iteration.len() > depth && inner.drops_at_min(i, b))
+            {
                 continue;
             }
             if b.phase == Phase::Work {
@@ -1260,8 +1302,18 @@ pub fn compile_workout(
         // The lower ends of the ranges: the same compiler with every ranged instance at its
         // `min` (ADR-0010 §2.8); its issues are not the workout's, which are the maximum's.
         let min = compile_at(w, opts, At::Min)?;
-        compiled.tss_range = Some([min.tss, compiled.tss]);
         compiled.total_range_s[0] = min.total_range_s[0];
+        // §2.8's ordering (every count in between inside the range) holds only for a workout
+        // that rides: one with an Error can invert it (a short low rep between hard blocks
+        // lowers the NP windows across its seams, refused by `TriggerNotWatched`), so a refused
+        // workout has no TSS range.
+        if !compiled
+            .issues
+            .iter()
+            .any(|i| i.severity == Severity::Error)
+        {
+            compiled.tss_range = Some([min.tss, compiled.tss]);
+        }
     }
     Ok(compiled)
 }
