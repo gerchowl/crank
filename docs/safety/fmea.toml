@@ -179,7 +179,7 @@ phase = "ramp"
 severity = "S1"
 failure_mode = "Reconnect mid-ramp jumps to the block target"
 cause = "Link(Lost) then Ready during a ramp or ERG block"
-fault_plan = "SimFault::Dropout{at, down}"
+fault_plan = "SimFault::Dropout{at, down}: a power cycle, whose reconnect fails the observed-resume predicate (power-on echo page 48 at 0 %, no page 25 in the observe step; ADR-0002 §6.1.3)"
 detection = "DeviceDisconnected or 8 ticks without a sample"
 guard = "ADR-0002 §6, §7.5 (#231)"
 status = "guarded"
@@ -187,6 +187,7 @@ test = [
   "crates/crank-engine/src/tests.rs::after_ready_only_zero_watts_is_sent_until_a_pedalling_sample_then_the_ramp_starts",
   "crates/crank-engine/src/tests.rs::the_soft_start_never_jumps_and_never_uses_old_epoch_power",
   "crates/crank-engine/tests/scenarios.rs::reconnect_reissues_the_mode_with_a_soft_start_and_resumes_on_cadence",
+  "crates/crank-engine/tests/scenarios.rs::golden_a_power_cycle_falls_back_to_the_soft_start",
   "crates/crank-ble/src/tests/ble147.rs::commands_sent_while_disconnected_are_discarded_not_replayed",
 ]
 wanted.trainer = "Erg{0} until the first cadence>0 sample of the epoch; then 5 steps at 1 Hz (ticks +0,+4,+8,+12,+16) from the 3 s power to the target; ≤1 SetMode per tick; nothing while not Ready (commands discarded, never replayed)"
@@ -402,13 +403,14 @@ phase = "steady"
 severity = "S2"
 failure_mode = "BLE link lost mid-interval"
 cause = "DeviceDisconnected"
-fault_plan = "SimFault::Dropout{at, down}"
+fault_plan = "SimFault::Dropout{at, down}: a power cycle, whose reconnect fails the observed-resume predicate (power-on echo page 48 at 0 %; ADR-0002 §6.1.3); the observed path is FM-STEADY-28 to 30"
 detection = "Link(Lost)"
 guard = "ADR-0002 §6; ADR-0001 §5"
 status = "guarded"
 test = [
   "crates/crank-engine/tests/scenarios.rs::dropout_mid_interval_freezes_ride_time_and_the_block_timer",
   "crates/crank-engine/src/tests.rs::link_loss_pauses_and_reconnect_reissues_mode_with_soft_start",
+  "crates/crank-engine/tests/scenarios.rs::golden_a_power_cycle_falls_back_to_the_soft_start",
   "crates/crank-ble/src/tests/ble147.rs::trainer_reconnects_on_the_exact_schedule_reapplies_rider_and_never_restores_mode",
 ]
 wanted.trainer = "nothing while not Ready; on Ready: Erg{0} until the first cadence>0 sample of the epoch; then 5 steps at 1 Hz (ticks +0,+4,+8,+12,+16) from the 3 s power to the target; ≤1 SetMode per tick"
@@ -911,13 +913,18 @@ phase = "steady"
 severity = "S1"
 failure_mode = "Observed resume on a stale echo: page 71 still names our page 49 but the trainer is not in ERG"
 cause = "BLE-only drop; the NEO leaves ERG (standalone mode) without a new control page, so its last-page echo is stale"
-fault_plan = "new SimFault: Dropout whose reconnect echoes the pre-loss page 49 while the sim applies another mode (#801)"
+fault_plan = "SimFault::LinkDrop{at, down, stale_echo: true}: the sim leaves ERG at the drop while its echo names the pre-loss page 49"
 detection = "resume predicate P2 (FE state) and P4 (power within ±max(10 %, 10 W) of the echo) over the observe window"
 guard = "ADR-0002 §6.1.2 (#801; HIL check 11d)"
-status = "missing"
-test = "missing"
-issue = 801
-note = "ADR-0002 §6.1 is proposed; HIL check 11d decides whether the NEO shows a stale echo at all"
+status = "guarded"
+test = [
+  "crates/crank-engine/tests/scenarios.rs::golden_a_stale_echo_falls_back_on_the_power_clause",
+  "crates/crank-engine/src/observe_tests.rs::p4_failing_alone_falls_back_when_the_window_decides",
+  "crates/crank-engine/src/observe_tests.rs::p2_failing_alone_falls_back_at_once",
+  "crates/crank-engine/src/erg/resume.rs::p4_fails_alone_and_its_band_has_a_10_w_floor",
+]
+issue = 807
+note = "HIL check 11d (#806) decides whether the NEO shows a stale echo at all, and T_gap_max (provisional 5 s in crank_engine::observe until then)"
 wanted.trainer = "no SetMode while the observe window is open; Erg{T_echo} only when P0–P4 hold (a change of at most max(10 %, 10 W) of T_echo at cadence ≥ reengage_rpm); otherwise Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement"
 wanted.engine = "paused(trainer_lost) until the re-applied mode and cadence>0; one trainer resume log line with path and reason"
 wanted.ui = "trainerResume {path, gapS, reason}; trainerFollowing unknown→checking→following"
@@ -928,12 +935,17 @@ phase = "steady"
 severity = "S1"
 failure_mode = "Observed resume on a rider who slowed or stopped during the gap"
 cause = "the trainer still holds the ERG target after a BLE drop while the rider's cadence fell"
-fault_plan = "Dropout{at, down} with CadenceStall during the gap; reconnect echoes the pre-loss target (#801)"
+fault_plan = "a reconnect echoing the pre-loss target whose observe-step or window page 25 shows cadence below reengage_rpm (engine rig; the sim's CadenceStall decays cadence over ~10 s, longer than the gaps T_gap_max admits)"
 detection = "resume predicate P3 on every page 25 of the observe window"
 guard = "ADR-0002 §6.1.1, §6.1.2 (#801)"
-status = "missing"
-test = "missing"
-issue = 801
+status = "guarded"
+test = [
+  "crates/crank-engine/src/observe_tests.rs::a_slow_sample_ends_the_window_at_once_with_erg_0",
+  "crates/crank-engine/src/observe_tests.rs::without_pedalling_evidence_there_is_no_window_and_erg_0_goes_out_on_the_ready_tick",
+  "crates/crank-engine/src/observe_tests.rs::the_observed_resume_sends_the_echoed_target_after_a_window_without_set_mode",
+  "crates/crank-engine/src/observe_tests.rs::a_slow_return_within_the_hold_falls_back_at_once",
+]
+issue = 807
 note = "Against today the first Erg{0} after a reconnect can come later: by at most 0.9 s (the observe step precedes Ready) when the connect samples are empty or one fails P2 (FE state IN_USE) or P3 (cadence ≥ reengage_rpm), since no window opens then; by up to T_observe = 2 s more only while every sample shows cadence ≥ reengage_rpm (ADR-0002 §6.1.1). The trainer keeps its gap state meanwhile; no write path exists before Ready"
 wanted.trainer = "no connect samples, or one failing P2 or P3: no window, Erg{0} on the Ready tick; otherwise the first window sample below reengage_rpm ends the window at once: Erg{0} until the first cadence>0 sample, then the §7.10.3 engagement; never Erg{w>0} before that"
 wanted.engine = "trainer resume path soft_start reason cadence"
@@ -945,12 +957,17 @@ phase = "steady"
 severity = "S1"
 failure_mode = "Silence hold keeps the ERG target on a rider who stopped while page 25 was silent"
 cause = "8-tick page-25 silence with the link still Ready; the engine keeps the last command (silence hold)"
-fault_plan = "silent dropout (page 25 stops, link stays Ready) with the rider stopping; also with release_enabled = false (#801)"
+fault_plan = "silent dropout (page 25 stops, link stays Ready) with the rider stopping; also with release_enabled = false (engine rig)"
 detection = "silence hold bound: release_after_s after the last page-25 sample"
 guard = "ADR-0002 §6.1.4, §7.4 (#801)"
-status = "missing"
-test = "missing"
-issue = 801
+status = "guarded"
+test = [
+  "crates/crank-engine/src/observe_tests.rs::the_silence_hold_ends_at_release_after_s_with_the_release",
+  "crates/crank-engine/src/observe_tests.rs::the_silence_hold_ends_at_release_after_s_without_the_release",
+  "crates/crank-engine/src/observe_tests.rs::a_dwell_shorter_than_the_silence_has_no_hold",
+  "crates/crank-engine/src/observe_tests.rs::a_rider_pause_during_the_hold_is_applied_at_once",
+]
+issue = 807
 wanted.trainer = "last command held at most release_after_s (≤ 8 s) after the last page 25, whatever release_enabled; then the §7.4 release Resistance{0} (release on) or Erg{0} and the §7.5 reset (release off); no hold when release_after_s < 2 s; the return is the fallback engagement"
 wanted.engine = "paused(trainer_lost) from the silence tick; trainer resume path soft_start reason hold_expired"
 wanted.ui = "state.kind=paused reason trainer_lost; trainerResume path soft_start"
