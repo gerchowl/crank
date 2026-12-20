@@ -3,8 +3,8 @@
 //! `PinAcrossRangedRep` seams, `TriggerOutsideRange` and `TriggerNotWatched`, and the gates
 //! that run on the maximum. The round-trip properties are in `dsl.rs` and `dsl_vars.rs`.
 use crank_domain::workout::{
-    CompileError, CompileOptions, CompiledWorkout, DslDoc, DslError, DslErrorKind as K, Num,
-    PowerTarget, RangedRep, RepeatNode, Severity, StepEnd, StepNode, Trigger, Until,
+    CompileError, CompileOptions, CompiledWorkout, DslDoc, DslError, DslErrorKind as K, HrBases,
+    HrBasis, Num, PowerTarget, RangedRep, RepeatNode, Severity, StepEnd, StepNode, Trigger, Until,
     ValidationKind as V, Workout, WorkoutNode, compile_workout, parse_dsl, print_dsl,
 };
 use proptest::prelude::*;
@@ -541,6 +541,36 @@ fn a_trigger_outside_the_athletes_hr_is_an_error_on_the_repeat() {
                 format!("HR trigger {bpm} bpm is outside 50–190")
             )],
             "{text}"
+        );
+    }
+    // Against an estimated or default bound it is a warning, as for `hr<` (ADR-0009 §2.1.4).
+    for bases in [
+        HrBases {
+            max_hr: HrBasis::Estimated,
+            rest_hr: HrBasis::Measured,
+        },
+        HrBases {
+            max_hr: HrBasis::Default,
+            rest_hr: HrBasis::Measured,
+        },
+    ] {
+        let text = "3..10x[hr>=195](30s 120%, 15s 50%)";
+        let c = compile_workout(
+            &workout(&doc(text)),
+            &CompileOptions {
+                hr_bases: bases,
+                ..CompileOptions::default()
+            },
+        )
+        .expect("compiles");
+        assert_eq!(
+            issues_of(&c, V::TriggerOutsideRange),
+            vec![(
+                Severity::Warning,
+                Some("n1".into()),
+                "HR trigger 195 bpm is outside 50–190".to_owned()
+            )],
+            "{bases:?}"
         );
     }
     // Once per node, though the node has an instance per enclosing iteration.

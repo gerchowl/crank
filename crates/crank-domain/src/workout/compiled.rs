@@ -226,7 +226,8 @@ pub enum ValidationKind {
     /// A pinned ramp end whose neighbour depends on how many reps of a ranged set are ridden
     /// (ADR-0010 §2.2).
     PinAcrossRangedRep,
-    /// A ranged set's heart-rate trigger is outside the athlete's resting and maximum HR.
+    /// A ranged set's heart-rate trigger is outside the athlete's resting and maximum HR: an
+    /// error against a measured bound, a warning against a prior or a fallback (ADR-0009 §2.1.4).
     TriggerOutsideRange,
     /// A ranged set's watched reps have no work block, or no run of work as long as the
     /// trigger's hold (ADR-0010 §2.4).

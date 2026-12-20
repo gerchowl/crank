@@ -245,13 +245,14 @@ lands). What is new:
   (any `Error`): §2.8's "every count in between lies inside" holds only for workouts that ride, and a refused one
   can invert it (ADR-0010 §2.8, scope). IF and time in zone are at the maximum.
 
-**Validation** (each an `Error` on the repeat's or the ramp's `node_id`, once per node):
+**Validation** (each an `Error` on the repeat's or the ramp's `node_id`, once per node; `TriggerOutsideRange` is a
+`Warning` instead when the bound it crosses is an estimate or a fallback, as for `hr<`, ADR-0009 §2.1.4):
 
 | case | kind | message |
 | --- | --- | --- |
 | `3..10x[hr>=195](…)` at max HR 190 | `TriggerOutsideRange` | HR trigger 195 bpm is outside 50–190 |
 | no work block in reps `min` and later, or no run of adjacent work blocks as long as the 5 s hold (`3..10x[hr>=170](4s 120%, 15s 50%)`) | `TriggerNotWatched` | 'hr>=170' is watched only during work (≥ 80 % FTP) from rep 3 on and must hold 5 s: this set has no such work |
-| a pinned start on the block played first after the set (`10m 50%, 3..10x[hr>=170, +5w, !last](30s 120%, 15s 50%), 2m ramp auto-40%`) | `PinAcrossRangedRep` | 'ramp auto-40%' starts after a ranged set (3..10 reps), so its start would depend on how many reps are ridden. Write its start power (e.g. 'ramp 120%-40%') or pin its end instead. |
+| a pinned start on the block played first after the set (`10m 50%, 3..10x[hr>=170, +5w, !last](30s 120%, 15s 50%), 2m ramp auto-40%`) | `PinAcrossRangedRep` | 'ramp auto-40%' starts after a ranged set (3..10 reps), so its start would depend on how many reps are ridden. Write its start power (e.g. 'ramp 120%-40%') or pin its end instead. The example is the neighbour's written power (an auto ramp's pinned end), left out when it has none (`free`, a heart-rate target). |
 | a pinned end on the block played last in a rep (`3..10x[hr>=170, !last](30s 120%, 10s ramp 100%-auto, 15s 50%)`) | `PinAcrossRangedRep` | 'ramp 100%-auto' can end a rep of a ranged set (3..10 reps), so its end would depend on whether the set goes on. Write its end power (e.g. 'ramp 100%-50%') or pin its start instead. |
 | a tree (not text) whose range is not `1 ≤ min < max` | `InvalidRepeatCount` | Repeat range must be whole numbers with 1 ≤ min < max (got 5..5) |
 

@@ -1022,22 +1022,32 @@ fn ranged_pins(
     }
 }
 /// `TriggerOutsideRange` (ADR-0010 §2.6): the trigger's bpm outside the athlete's resting and
-/// maximum HR, the check `RecoveryTargetOutsideRange` makes; once per node.
+/// maximum HR, the check `RecoveryTargetOutsideRange` makes, with its severity rule (ADR-0009
+/// §2.1.4): an error only against a measured bound, a warning against a prior or a fallback;
+/// once per node.
 fn trigger_range(
     groups: &[Group<'_>],
     athlete: &Athlete,
+    bases: HrBases,
     issues: &mut Vec<ValidationIssue>,
 ) -> Result<(), CompileError> {
     let mut seen: Vec<&str> = Vec::new();
     for g in groups {
         let (bpm, _) = trigger_text(g.trigger)?;
-        if (bpm <= athlete.rest_hr || bpm >= athlete.max_hr) && !seen.contains(&g.node.id.as_str())
-        {
+        let below = bpm <= athlete.rest_hr;
+        let above = bpm >= athlete.max_hr;
+        if (below || above) && !seen.contains(&g.node.id.as_str()) {
             seen.push(&g.node.id);
+            let measured = (below && bases.rest_hr == HrBasis::Measured)
+                || (above && bases.max_hr == HrBasis::Measured);
             issue(
                 issues,
                 ValidationKind::TriggerOutsideRange,
-                Severity::Error,
+                if measured {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
                 Some(&g.node.id),
                 format!(
                     "HR trigger {} bpm is outside {}–{}",
@@ -1317,6 +1327,24 @@ pub fn compile_workout(
     }
     Ok(compiled)
 }
+/// The ranged-set checks that read the flattened tree, before its timeline: the pins across a
+/// set's end (ADR-0010 §2.2) and the trigger's range (§2.6).
+fn ranged_before_timeline(
+    flat: &mut Flatten<'_>,
+    pinned: &[[bool; 2]],
+    athlete: &Athlete,
+    bases: HrBases,
+) -> Result<(), CompileError> {
+    ranged_pins(
+        &flat.raws,
+        &flat.groups,
+        pinned,
+        flat.ftp,
+        athlete,
+        &mut flat.issues,
+    );
+    trigger_range(&flat.groups, athlete, bases, &mut flat.issues)
+}
 /// [`compile_workout`] of a resolved workout with every ranged repeat expanded to `at`.
 fn compile_at(w: &Workout, opts: &CompileOptions, at: At) -> Result<CompiledWorkout, CompileError> {
     input_finite(w.ftp)?;
@@ -1346,15 +1374,7 @@ fn compile_at(w: &Workout, opts: &CompileOptions, at: At) -> Result<CompiledWork
     let hr_bearing = hr_bearing(&flat.raws);
     let phases = phases(&flat.raws, w.ftp)?;
     let (powers, pinned) = pinned_powers(&flat.raws, w.ftp, &a, &mut flat.issues);
-    ranged_pins(
-        &flat.raws,
-        &flat.groups,
-        &pinned,
-        w.ftp,
-        &a,
-        &mut flat.issues,
-    );
-    trigger_range(&flat.groups, &a, &mut flat.issues)?;
+    ranged_before_timeline(&mut flat, &pinned, &a, opts.hr_bases)?;
     let mut timeline = Timeline {
         ftp: w.ftp,
         athlete: &a,
