@@ -309,7 +309,7 @@ fn at(stamps: &[Stamp], code: u8) -> Option<Stamp> {
 pub struct Outcome {
     /// The gap, s.
     pub g_s: u8,
-    /// Confirms g (§6.1.6): echo page 49 at [`TARGET_W`] with `Pass`, FE state `IN_USE`, P4
+    /// Confirms g (§6.1.6): echo page 49 at [`TARGET_W`] with `Pass`, FE state `InUse`, P4
     /// holding, and the rider's `held`.
     pub confirms: bool,
     /// Why it does not confirm while deciding nothing for g, a cause in the capture (ADR-0002
@@ -600,7 +600,8 @@ fn rows(tl: &Timeline) -> Result<(Vec<Value>, Vec<Outcome>), String> {
 }
 
 /// The gap outcomes of a completed check 11d capture's text (`decide11d`); `Err` when the run did
-/// not complete or its stamps do not validate.
+/// not complete, its stamps do not validate, or it stops short of its gaps without a gap that had
+/// no reconnect ([`reached`]).
 pub fn outcomes(text: &str) -> Result<Vec<Outcome>, String> {
     let outcome = crate::partb::outcome_in(text);
     if outcome.as_deref() != Some(crate::partb::COMPLETED) {
@@ -610,7 +611,9 @@ pub fn outcomes(text: &str) -> Result<Vec<Outcome>, String> {
         ));
     }
     let tl = Timeline::parse(text)?;
-    rows(&tl).map(|(_, o)| o)
+    let outcomes = rows(&tl)?.1;
+    reached(&outcomes)?;
+    Ok(outcomes)
 }
 
 /// The cause of a gap a completed run never reached: an earlier gap gave up its reconnect, which
@@ -677,8 +680,13 @@ pub struct Decision {
 /// without a reconnect, which ended that run); otherwise not. `T_gap_max` is the largest g
 /// confirmed together with every smaller g, so a result that is not monotone stays below the
 /// smallest g not confirmed, and there is none when 2 s is not confirmed.
-pub fn decide(runs: &[Vec<Outcome>]) -> Decision {
-    /// The run's outcome at g; a gap the run never reached is [`NOT_RUN`].
+///
+/// # Errors
+///
+/// A run that is not a complete run's outcomes ([`reached`]): [`NOT_RUN`] is a cause in the
+/// capture only when the run's last gap ended with no reconnect.
+pub fn decide(runs: &[Vec<Outcome>]) -> Result<Decision, String> {
+    /// The run's outcome at g; a gap the run never reached ([`reached`]) is [`NOT_RUN`].
     fn of(run: Option<&Vec<Outcome>>, g: u8) -> Option<Outcome> {
         let run = run?;
         Some(run.iter().find(|o| o.g_s == g).cloned().unwrap_or(Outcome {
@@ -689,6 +697,9 @@ pub fn decide(runs: &[Vec<Outcome>]) -> Decision {
             reset: false,
             gap_ms: None,
         }))
+    }
+    for (i, run) in runs.iter().enumerate() {
+        reached(run).map_err(|why| format!("run {}: {why}", i + 1))?;
     }
     let mut confirmed = Vec::new();
     let mut third_run_for = Vec::new();
@@ -727,13 +738,52 @@ pub fn decide(runs: &[Vec<Outcome>]) -> Decision {
         .flatten()
         .filter(|o| o.undecided != Some("no reconnect"))
         .collect();
-    Decision {
+    Ok(Decision {
         confirmed,
         t_gap_max_s,
         t_gap_max_ms: shortest_ms,
         third_run_for,
         premise_refuted: !reconnected.is_empty() && reconnected.iter().all(|o| o.reset),
         stale_echo: runs.iter().flatten().any(|o| o.stale),
+    })
+}
+
+/// `Ok` when `run` holds the outcomes of a run that reached its gaps in the procedure's order:
+/// the first gaps of [`GAPS_S`], each once, and fewer than all of them only when the last one
+/// ended with no reconnect (which ends the run, ADR-0002 §6.1.6). Anything else (a capture cut
+/// short for another reason, say by hand) is refused rather than read as gaps [`NOT_RUN`].
+///
+/// # Errors
+///
+/// Which gap is out of order, or that the run stops early after a gap that reconnected.
+pub fn reached(run: &[Outcome]) -> Result<(), String> {
+    for (k, o) in run.iter().enumerate() {
+        if GAPS_S.get(k) != Some(&o.g_s) {
+            return Err(format!(
+                "its gap {} is {} s, not {}: gaps run {GAPS_S:?} s in that order",
+                k + 1,
+                o.g_s,
+                GAPS_S.get(k).map_or("none".into(), |g| format!("{g} s"))
+            ));
+        }
+        let gave_up = o.undecided == Some("no reconnect");
+        if gave_up && k + 1 < run.len() {
+            return Err(format!(
+                "it goes on after the {} s gap, which had no reconnect and ends a run",
+                o.g_s
+            ));
+        }
+    }
+    match run.last() {
+        Some(last) if run.len() < GAPS_S.len() && last.undecided != Some("no reconnect") => {
+            Err(format!(
+                "it ends after the {} s gap, which reconnected: the capture is cut short, so the {} s gap is missing, not {NOT_RUN}",
+                last.g_s,
+                GAPS_S[run.len()]
+            ))
+        }
+        None => Err("it has no gaps: the capture is cut short".into()),
+        _ => Ok(()),
     }
 }
 
@@ -801,16 +851,16 @@ mod tests {
 
     #[test]
     fn t_gap_max_is_the_largest_gap_confirmed_with_every_smaller_one() {
-        let d = decide(&[run([true; 4]), run([true; 4])]);
+        let d = decide(&[run([true; 4]), run([true; 4])]).unwrap();
         assert_eq!((d.t_gap_max_s, d.t_gap_max_ms), (Some(40), Some(44_000)));
         assert_eq!(d.confirmed, GAPS_S);
-        let d = decide(&[run([true, true, false, false]), run([true; 4])]);
+        let d = decide(&[run([true, true, false, false]), run([true; 4])]).unwrap();
         assert_eq!(d.t_gap_max_s, Some(5));
         assert!(d.third_run_for.is_empty(), "no cause, no third run");
         // T_gap_max as P0 measures it: the shortest gap of a confirming run at that g.
         let mut fast = run([true; 4]);
         fast[1].gap_ms = Some(8_700);
-        let d = decide(&[run([true, true, false, false]), fast]);
+        let d = decide(&[run([true, true, false, false]), fast]).unwrap();
         assert_eq!((d.t_gap_max_s, d.t_gap_max_ms), (Some(5), Some(8_700)));
     }
 
@@ -820,16 +870,19 @@ mod tests {
         let d = decide(&[
             run([false, true, true, true]),
             run([false, true, true, true]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(d.confirmed, [5, 15, 40]);
         assert_eq!((d.t_gap_max_s, d.t_gap_max_ms), (None, None));
         // 15 s fails, 40 s holds: T_gap_max 5 s.
         let d = decide(&[
             run([true, true, false, true]),
             run([true, true, false, true]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(d.t_gap_max_s, Some(5));
-        let line = decision_json(&decide(&[run([false; 4]), run([false; 4])]))["line"].clone();
+        let line =
+            decision_json(&decide(&[run([false; 4]), run([false; 4])]).unwrap())["line"].clone();
         assert!(
             line.as_str().is_some_and(|l| l.starts_with("no T_gap_max")),
             "{line}"
@@ -845,25 +898,26 @@ mod tests {
         let mut second = run([true; 4]);
         second[2] = unsure(15);
         // Disagreement on 15 s with a cause: not confirmed, a third run may be asked.
-        let d = decide(&[run([true; 4]), second.clone()]);
+        let d = decide(&[run([true; 4]), second.clone()]).unwrap();
         assert_eq!(
             (d.t_gap_max_s, d.third_run_for.clone()),
             (Some(5), vec![15])
         );
         // A third run that confirms 15 s confirms it.
-        let d = decide(&[run([true; 4]), second.clone(), run([true; 4])]);
+        let d = decide(&[run([true; 4]), second.clone(), run([true; 4])]).unwrap();
         assert_eq!((d.t_gap_max_s, d.third_run_for.clone()), (Some(40), vec![]));
         // A third run that does not confirm it leaves it unconfirmed.
         let d = decide(&[
             run([true; 4]),
             second.clone(),
             run([true, true, false, true]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(d.t_gap_max_s, Some(5));
         // A disagreement without a cause (a plain `dropped`, say) is not rescued by a third run.
         let mut plain = run([true; 4]);
         plain[2] = o(15, false);
-        let d = decide(&[run([true; 4]), plain, run([true; 4])]);
+        let d = decide(&[run([true; 4]), plain, run([true; 4])]).unwrap();
         assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![]));
         // No reconnect is a cause too, and a missing run decides nothing.
         let mut lost = run([true; 4]);
@@ -872,9 +926,9 @@ mod tests {
             gap_ms: None,
             ..o(40, false)
         };
-        let d = decide(&[run([true; 4]), lost]);
+        let d = decide(&[run([true; 4]), lost]).unwrap();
         assert_eq!(d.third_run_for, vec![40]);
-        assert_eq!(decide(&[run([true; 4])]).t_gap_max_s, None);
+        assert_eq!(decide(&[run([true; 4])]).unwrap().t_gap_max_s, None);
     }
 
     #[test]
@@ -889,9 +943,9 @@ mod tests {
                 ..o(15, false)
             },
         ];
-        let d = decide(&[run([true; 4]), gave_up.clone()]);
+        let d = decide(&[run([true; 4]), gave_up.clone()]).unwrap();
         assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![15, 40]));
-        let d = decide(&[run([true; 4]), gave_up.clone(), run([true; 4])]);
+        let d = decide(&[run([true; 4]), gave_up.clone(), run([true; 4])]).unwrap();
         assert_eq!(
             (d.t_gap_max_s, d.confirmed.clone()),
             (Some(40), GAPS_S.to_vec())
@@ -901,11 +955,42 @@ mod tests {
             run([true; 4]),
             gave_up.clone(),
             run([true, true, true, false]),
-        ]);
+        ])
+        .unwrap();
         assert_eq!(d.t_gap_max_s, Some(15));
         // Neither run reached 40 s: no disagreement, nothing a third run can rescue.
-        let d = decide(&[gave_up.clone(), gave_up]);
+        let d = decide(&[gave_up.clone(), gave_up]).unwrap();
         assert_eq!((d.t_gap_max_s, d.third_run_for), (Some(5), vec![]));
+    }
+
+    /// [`NOT_RUN`] is a cause only after a gap that had no reconnect (#814): a run cut short after
+    /// a gap that reconnected, gaps out of order, or a run that goes on after giving up is refused,
+    /// and the error names the run.
+    #[test]
+    fn a_missing_gap_is_not_run_only_after_a_gap_without_a_reconnect() {
+        let gave_up = |g| Outcome {
+            undecided: Some("no reconnect"),
+            gap_ms: None,
+            ..o(g, false)
+        };
+        let truncated = vec![o(2, true), o(5, true)];
+        let e = decide(&[run([true; 4]), truncated]).expect_err("cut short");
+        assert_eq!(
+            e,
+            format!(
+                "run 2: it ends after the 5 s gap, which reconnected: the capture is cut short, so the 15 s gap is missing, not {NOT_RUN}"
+            )
+        );
+        let e = decide(&[vec![], run([true; 4])]).expect_err("no gaps");
+        assert!(e.starts_with("run 1: it has no gaps"), "{e}");
+        let e = decide(&[run([true; 4]), vec![o(2, true), o(15, true)]]).expect_err("order");
+        assert!(e.starts_with("run 2: its gap 2 is 15 s, not 5 s"), "{e}");
+        let e = decide(&[run([true; 4]), vec![gave_up(2), o(5, true)]]).expect_err("went on");
+        assert!(e.contains("goes on after the 2 s gap"), "{e}");
+        // A run that gave up at its last gap reached: the rest are not run.
+        assert!(decide(&[run([true; 4]), vec![o(2, true), gave_up(5)]]).is_ok());
+        assert_eq!(reached(&[o(2, true), gave_up(5)]), Ok(()));
+        assert_eq!(reached(&run([true; 4])), Ok(()));
     }
 
     #[test]
@@ -936,17 +1021,17 @@ mod tests {
             ..o(g, false)
         };
         let all: Vec<Outcome> = GAPS_S.iter().map(|g| reset(*g)).collect();
-        let d = decide(&[all.clone(), all.clone()]);
+        let d = decide(&[all.clone(), all.clone()]).unwrap();
         assert!(d.premise_refuted && d.t_gap_max_s.is_none());
         let mut one_held = all.clone();
         one_held[0] = o(2, true);
-        assert!(!decide(&[all.clone(), one_held]).premise_refuted);
+        assert!(!decide(&[all.clone(), one_held]).unwrap().premise_refuted);
         let mut stale = run([true; 4]);
         stale[1] = Outcome {
             stale: true,
             ..o(5, false)
         };
-        let d = decide(&[run([true; 4]), stale]);
+        let d = decide(&[run([true; 4]), stale]).unwrap();
         assert!(d.stale_echo && !d.premise_refuted);
         assert_eq!(d.t_gap_max_s, Some(2));
         assert!(

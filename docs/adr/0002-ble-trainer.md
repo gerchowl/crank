@@ -1442,7 +1442,10 @@ trainer still holding crank's ERG target under a pedalling rider (the *observed 
 
   The result is reported once per connect, on the event channel just before `Link(Ready)`, as the new
   `TrainerEvent::ConnectEcho { echo: Option<TrainerObservation>, samples: Vec<TrainerSample> }`:
-  - `echo` is the first reply (a `0x4E` copy is ignored), or `None` when none of the three requests was answered;
+  - `echo` is the first reply (a `0x4E` copy is ignored), or `None` when none of the three requests was answered. A
+    reply that arrives after the step, before `Link(Ready)`, is ignored as well: nothing else on the link requests page
+    71 before `Ready`, so it is a late reply to the step's requests and describes the trainer before this connect. It is
+    neither the echo nor an `Observed` of the new link (#811);
   - `samples` are the page-25 samples received in the step.
 
   The driver still decides nothing and writes no control page; it reports. The connect samples only gate the window

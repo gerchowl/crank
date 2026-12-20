@@ -195,33 +195,15 @@ impl TrainerDriver for FecTrainer {
             phase::report(ConnectPhase::Handshake);
             let (events, receiver) = mpsc::channel(256);
             let (commands, control) = mpsc::channel(64);
-            let result = async {
-                emit(&events, TrainerEvent::Link(LinkState::Connecting)).await?;
-                // The observe step goes first: nothing crank writes on this link may
-                // overwrite page 71's last-page byte before it is read (ADR-0002 §6.1.1).
-                let observed = observe(&transport, &clock, capture.as_ref(), &events, &mut notifications).await?;
-                configure(&transport, &clock, capture.as_ref(), &events, config, observed.last_write).await?;
-                let deadline = MonoTime(clock.now().0 + 2_000_000);
-                loop {
-                    tokio::select! {
-                        record = notifications.next() => {
-                            let (at, bytes) = record.ok_or(DeviceError::Disconnected)??;
-                            if let Err(error) = record_capture(capture.as_ref(), at, true, &bytes) {
-                                events.try_send(TrainerEvent::Fault(error)).map_err(|e| DeviceError::Gatt(e.to_string()))?;
-                            }
-                            if let Ok(frame) = decode(&bytes)
-                                && let Page::Capabilities(p) = frame.page {
-                                    // 0xFFFF as "unavailable" is tentative pending HIL #44: the NEO reports 200 N
-                                    // and never sent it (Part A, ADR-0002 §4.2).
-                                    break Ok((observed.connect_echo(), TrainerCaps { erg: p.modes & 2 != 0, sim: p.modes & 4 != 0,
-                                        resistance: p.modes & 1 != 0, max_resistance_n: (p.max_resistance_n != 0xffff).then_some(p.max_resistance_n), max_target_w: 16383 }));
-                                }
-                            for event in receive(at, &bytes) { events.try_send(event).map_err(|e| DeviceError::Gatt(e.to_string()))?; }
-                        }
-                        () = clock.sleep_until(deadline) => break Err(crate::protocol("page 54 timed out", ProtocolErrorKind::UnexpectedPage)),
-                    }
-                }
-            }.await;
+            let result = handshake(
+                &transport,
+                &clock,
+                capture.as_ref(),
+                &events,
+                &mut notifications,
+                config,
+            )
+            .await;
             let (connect_echo, caps) = match result {
                 Ok(done) => done,
                 Err(error) => {
@@ -266,6 +248,33 @@ impl TrainerDriver for FecTrainer {
         })
     }
 }
+/// The connect sequence after subscribing (ADR-0002 §§4.4, 6.1.1): `Link(Connecting)`, the
+/// observe step, page 55 and the page-54 request, then page 54. The `ConnectEcho` to report
+/// just before `Ready`, and the trainer's capabilities.
+async fn handshake(
+    transport: &Arc<dyn FecTransport>,
+    clock: &Arc<dyn Clock>,
+    capture: Option<&Arc<Capture>>,
+    events: &mpsc::Sender<TrainerEvent>,
+    notifications: &mut Notifications,
+    config: [u8; 13],
+) -> Result<(TrainerEvent, TrainerCaps), DeviceError> {
+    emit(events, TrainerEvent::Link(LinkState::Connecting)).await?;
+    // The observe step goes first: nothing crank writes on this link may overwrite page 71's
+    // last-page byte before it is read (ADR-0002 §6.1.1).
+    let observed = observe(transport, clock, capture, events, notifications).await?;
+    configure(
+        transport,
+        clock,
+        capture,
+        events,
+        config,
+        observed.last_write,
+    )
+    .await?;
+    let caps = capabilities(clock, capture, events, notifications).await?;
+    Ok((observed.connect_echo(), caps))
+}
 /// The handshake's writes are spaced like the writer's 4 Hz ticks (ADR-0002 §4.4).
 const WRITE_SPACING_US: u64 = 250_000;
 /// After the observe step: page 55 (rider config), then the page-70 request for page 54,
@@ -286,6 +295,45 @@ async fn configure(
         .sleep_until(MonoTime(clock.now().0 + WRITE_SPACING_US))
         .await;
     write(transport, clock, capture, request(54)?, events).await
+}
+/// After [`configure`]: wait up to 2 s for page 54, passing every other frame on as events,
+/// except page 71. Nothing after the observe step requests page 71, so a page 71 before
+/// `Ready` is a late reply to the step's requests: it describes the trainer before this
+/// connect, is reported only through `ConnectEcho`, and a late copy is ignored like an early
+/// one (ADR-0002 §6.1.1, #811).
+async fn capabilities(
+    clock: &Arc<dyn Clock>,
+    capture: Option<&Arc<Capture>>,
+    events: &mpsc::Sender<TrainerEvent>,
+    notifications: &mut Notifications,
+) -> Result<TrainerCaps, DeviceError> {
+    let deadline = MonoTime(clock.now().0 + 2_000_000);
+    loop {
+        tokio::select! {
+            record = notifications.next() => {
+                let (at, bytes) = record.ok_or(DeviceError::Disconnected)??;
+                if let Err(error) = record_capture(capture, at, true, &bytes) {
+                    events.try_send(TrainerEvent::Fault(error)).map_err(|e| DeviceError::Gatt(e.to_string()))?;
+                }
+                match decode(&bytes).map(|frame| frame.page) {
+                    Ok(Page::Capabilities(p)) => {
+                        // 0xFFFF as "unavailable" is tentative pending HIL #44: the NEO reports 200 N
+                        // and never sent it (Part A, ADR-0002 §4.2).
+                        break Ok(TrainerCaps { erg: p.modes & 2 != 0, sim: p.modes & 4 != 0,
+                            resistance: p.modes & 1 != 0, max_resistance_n: (p.max_resistance_n != 0xffff).then_some(p.max_resistance_n), max_target_w: 16383 });
+                    }
+                    Ok(Page::CommandStatus(p)) => {
+                        tracing::debug!(page = p.last_page, sequence = p.sequence, status = p.status,
+                            "late connect echo ignored");
+                        continue;
+                    }
+                    _ => {}
+                }
+                for event in receive(at, &bytes) { events.try_send(event).map_err(|e| DeviceError::Gatt(e.to_string()))?; }
+            }
+            () = clock.sleep_until(deadline) => break Err(crate::protocol("page 54 timed out", ProtocolErrorKind::UnexpectedPage)),
+        }
+    }
 }
 /// `T_echo_wait`: how long the observe step waits for the reply to one page-70 request for
 /// page 71 (ADR-0002 §6.1.1). A reply arrives within 0.12 s when it arrives at all (#44
@@ -314,7 +362,8 @@ impl Observed {
 /// reply, and collect page 25. It ends when it has the echo and at least one page 25, or
 /// [`ECHO_REQUESTS`] × [`ECHO_WAIT_US`] (0.9 s) after its first request, whichever is first.
 ///
-/// The first page-71 reply is the echo and a later one (a copy) is ignored; page-25 samples
+/// The first page-71 reply is the echo and a later one (a copy) is ignored, also one that
+/// arrives after the step but before `Ready` (the handshake drops it); page-25 samples
 /// are kept for the `ConnectEcho` only, never sent as `Sample`/`Observed` events, since they
 /// are not samples of the new epoch. Every other frame is passed on as in the rest of the
 /// handshake. The step writes nothing but the requests: no control page and no page 55.
