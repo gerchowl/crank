@@ -3106,7 +3106,7 @@ about the workout, not the rider.
          the line and rising to it can be at rest at the vertex, and a window across a jump down 20 ticks ahead aimed
          its floor's landing at the level after it and braked it to rest 1.34 W above the fall (all-tunings 166#3262,
          P10b).
-     With these, the 15 175 plans pass (2 077 tier-a references). The goldens: the 15 pins added (104); f712g 1 and fix
+     With these, the 15 175 plans pass (2 077 tier-a references). The goldens: the 15 pins added (104; 106 with the two pins below); f712g 1 and fix
      round 4's 2-tick fall end with 6 and 7 fewer ticks off the line, f712g 2 with Σy +6.6 and the same ticks.
      - The first mutation run with golden sums off left 23 of 148 mutants alive, eight more than the 15 below:
        - Tier a anchored only at the reference's start (round 9's P10), a weakened check: P10's self-test now raises
@@ -3119,12 +3119,15 @@ about the workout, not the rider.
          it commands 210, NaN and −1 W).
        - Six step-6 rules round 9 killed on its pins: round 10's floor windows now steer those pins without them.
          Base against mutant over the 27 323 plans below: round 18's lead condition put back changes no trace (listed
-         equivalent); fix round 4's exception for a piece that has ended (11 plans, off the line by −10 to +6 ticks) and
-         its "or ends higher" in the probe (3 plans, −6 to +4 ticks) change no lag above a fall and no property, so both
-         are removed (one golden moves: fix round 4's line brake past its piece, Σy +209.9, 3 more ticks off, the same
-         extremes; the f712g pin the second was for passes). The other four guard the lag above a fall where P10 does
-         not judge and join the design question below.
-     {{SUITE10}} {{SWEEP10}} Mutation runs: {{MUT10}}
+         equivalent). Fix round 4's exception for a piece that has ended (11 plans, off the line by −10 to +6 ticks)
+         and its "or ends higher" in the probe (3 plans, −6 to +4 ticks) change no lag above a fall and no property on
+         those pools, but without either the sweeps cut plans by X2 with no event (the step family's 8-tick steps and
+         random 7 to 9: 69 plans without the second, 13 without the first). Both stay, each killed by a new pin (the
+         step family's (20, ×2, 1.5) cf 0.95 bf 6; rand 9#1638). The other four guard the lag above a fall where P10
+         does not judge and join the design question below.
+     The suite passes with golden sums off and on (25 657 plans, 106 goldens, 6 159 P10 references). The sweeps pass:
+     the families in full with 10 000 random plans on each of seeds 585, 586, 587, 1001 and 1005 (93 127 plans), 4 000
+     on each of seeds 7, 8 and 9 (35 657), and the 15 175 plans above. Mutation runs: {{MUT10}}
    - Round 10's design question (open, put to the owner): the stated P10 does not kill round 9's five open rules, its
      ten golden-only rules (each survives 15 235 plans with golden sums off) nor the four step-6 rules above. Removing any of them makes the trace
      worse above a falling line on some plans and better on others (base against mutant over 27 323 plans: guard 9001,

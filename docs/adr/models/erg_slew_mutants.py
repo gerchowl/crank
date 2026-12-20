@@ -25,7 +25,7 @@ SRC = HERE / "erg_slew.py"
 # (name, rule of §7.10.2 it removes, exact text, replacement)
 MUTANTS = [
     ('no safe braking', 'step 6',
-     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))',
+     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)',
      '            fb_nst = None'),
     ('no floor braking (only the rise is probed)', 'step 6 (0 W)',
      '            if self._below_ok(st, k, segs, m, lead, params):\n                return False, False, params',
@@ -425,6 +425,9 @@ MUTANTS = [
      '                if lowest < max(max(tr.r[last], env) - EPS / 2, 0.0):',
      '                if False:'),
     # Fix round 4 (the f712g falsifier): the rules it showed were needed, the redesign's own, and P10's tier a.
+    ('fix round 4: a step that ends higher probed as falling (X2 cut it: f712g blocker 2)', 'step 6',
+     'rises(nst, t) or nst.y > st.y + 1e-7)',
+     'rises(nst, t))'),
     ('fix round 4: a lead due during a brake does not end it (f712g blocker 1)', 'step 6',
      '        if self.braking and lead and self.lead_id is None:',
      '        if False:'),
@@ -473,6 +476,9 @@ MUTANTS = [
     ("fix round 4: a fallback onto a falling line kept after an event changed that line", 'step 6',
      '        return params if live else None',
      '        return params'),
+    ("fix round 4: a piece that ended normally taken for one an event changed", 'step 6',
+     '        if not segs or k1 < segs[0].k0:\n            return params',
+     '        if not segs:\n            return params'),
 ]
 
 

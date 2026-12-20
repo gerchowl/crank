@@ -610,10 +610,8 @@ class Easer:
         if params is None or params[0] != "line":
             return params
         _, c, s_b, k0, k1 = params
-        # Round 10: fix round 4's exception (a piece that has ended kept as unchanged) removed: with golden sums off no
-        # property tells it apart (11 of 27 323 plans differ, off the line by -10 to +6 ticks, no lag above a fall).
-        if not segs:
-            return params
+        if not segs or k1 < segs[0].k0:
+            return params                    # its piece has ended (the pieces known start later): not changed by an event
         live = any(q.k0 == k0 and collinear(q.s, s_b) and abs(q.r0 - q.s * q.k0 * DT - c) <= VALUE_TOL for q in segs)
         return params if live else None
 
@@ -1013,11 +1011,12 @@ class Easer:
         fb_st = self.fb
         rise_bad = floor_bad = False
         fb_nst = None
-        # A step that rises is taken only if safe braking accepts it. (Round 10: fix round 4's "or ends higher", for the
-        # f712g falsifier's X2 cut, removed: that pin passes without it, and with golden sums off no property tells it
-        # apart: 3 of 27 323 plans differ, off the line by -6 to +4 ticks, no lag above a fall.)
+        # A step that rises, or ends higher (X2's own test: from a state still rising, a plan whose curvature unwinds
+        # ends a tick higher while its slope turns negative; fix round 4, the f712g falsifier: probed as falling, then
+        # cut by X2 with no event, 80 W/s³ against j_max 20), is taken only if safe braking accepts it. Round 10: the
+        # step family's 8-tick steps need it too (65 plans cut by X2 with no event without it, pinned).
         if not brake:
-            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))
+            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)
         if rise_bad or floor_bad:
             # The brake: the fallback from st, the profile the probe accepted st on (its own tick's probe), under
             # the same limits: the stop, or a landing along the fall (fix round 3).
@@ -2382,7 +2381,7 @@ GOLDEN = {
     'fix round 4: a 10-s rise at r↑ into a fall at 0.7·r↓ (50, x4, 4) (125.68 W above at bf00b2ad, P10 tier a)': (120044.651065, 81, 81),
     'fix round 4: a 10-s rise at r↑ into a fall at 0.95·r↓ (5, x4, 4) (39.09 W above at bf00b2ad, P10 tier a)': (176349.743512, 91, 91),
     "fix round 4: a fall beyond r↓ easing into one at 0.3·r↓, the defaults (P10 tier a's lead from a chase)": (215522.879795, 39, 39),
-    'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7493.705856, 66, 128),
+    'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7283.762507, 63, 128),
     'fix round 4: the stop stands in after a jump onto a fall not seen before (23, x4, 3.75), all-tunings seed 166 plan 2214': (41817.423871, 163, 196),
     "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (3292.096129, 27, 27),
     "round 9: a 10-s fall at 1.5·r↓ easing into one at 0.3·r↓, the defaults (the lead's timing from a chase)": (201051.451224, 80, 80),
@@ -2401,6 +2400,8 @@ GOLDEN = {
     "round 10: a chased fall through the cap at the plan's start (40, x2.0, 3.0): P10's chase reference started on the line under the cap, rand 586#1470": (80516.992346, 169, 226),
     "round 10: a steep fall's jump down onto a slow fall (37, x2.0, 1.75): tier a's jump reference bottoms under P9's envelope, all-tunings 166#1501": (194810.991967, 76, 136),
     "round 10: a chased rise into a fall, a jump down 20 ticks on (8, x2.75, 3.5): the floor's window crossed it from a rising state, all-tunings 166#3262": (14088.508338, 128, 158),
+    "round 10: the step family's 8-tick step (20, x2, 1.5), cf 0.95, bf 6: a step that ends higher probed as falling is cut by X2 with no event (fix round 4's rule removed, 65 sweep plans)": (19467.652024, 20, 20),
+    'round 10: a jump up to 1459 W and a 1-tick fall to 156 W (10, x3, 3): a fallback onto an ended piece taken for one an event changed, cut by X2 with no event, rand 9#1638': (25543.021091, 34, 34),
     'planned fall #29, offset not a number 29..68': (86713.147774, 103, 123),
     'planned fall #202, offset not a number 35..74': (45390.863494, 52, 72),
     'planned fall #358, offset not a number 65..67': (67638.284897, 74, 94),
@@ -3671,6 +3672,12 @@ FIX = {
     "round 10: a chased rise into a fall, a jump down 20 ticks on (8, x2.75, 3.5): the floor's window crossed it from a rising state, all-tunings 166#3262": (
         Tuning(8, 2.75, 3.5), [Block(2, 174.0, 181.57767867305137), Block(20, 181.57767867305137, 170.5748109249865), Block(60, 0.6537361793729435, 0.6537361793729435), Block(2, 3.811829655535126, 8.574415649752572), Block(1, 8.574415649752572, 10.955708646860911), Block(5, 10.955708646860911, 22.862173632404968), Block(77, 152.16079300093688, 54.524284158669616), Block(8, 54.524284158669616, 44.38023129193984), Block(35, 44.38023129193984, 0.0), Block(60, 0.0, 0.0), Block(4, 404.0, 404.0), Block(2, 313.6535658893048, 309.8656156670608)],
         [], None, dict(m0=612.0822721604372)),
+    "round 10: the step family's 8-tick step (20, x2, 1.5), cf 0.95, bf 6: a step that ends higher probed as falling is cut by X2 with no event (fix round 4's rule removed, 65 sweep plans)": (
+        Tuning(20, 2.0, 1.5), [Block(80, 100.0, 100.0), Block(1, 100.0, 115.0), Block(2, 115.0, 115.0), Block(1, 115.0, 145.0), Block(8, 145.0, 145.0), Block(1, 145.0, 135.5), Block(2, 135.5, 135.5), Block(2, 135.5, 117.5), Block(80, 117.5, 117.5)],
+        [], None, {}),
+    "round 10: a jump up to 1459 W and a 1-tick fall to 156 W (10, x3, 3): a fallback onto an ended piece taken for one an event changed, cut by X2 with no event, rand 9#1638": (
+        Tuning(10, 3.0, 3.0), [Block(40, 350.5, 350.5), Block(8, 380.5, 380.5), Block(1, 380.5, 374.4879526947293), Block(4, 1459.4612208219596, 1459.4612208219596), Block(1, 1459.4612208219596, 155.9197004222269), Block(20, 155.9197004222269, 155.9197004222269)],
+        [], None, dict(m0=608.3347379218707)),
 }
 FINDINGS.update(FIX)
 GOLDEN_PLANS.update(FIX)
