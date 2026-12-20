@@ -20,6 +20,10 @@ impl TargetPolicy for Scripted {
             Some(ControlMode::Erg { target_w: 200 })
         }
     }
+    fn observed_resume(&mut self, ctx: &PolicyContext<'_>, _: u16) -> Option<ControlMode> {
+        self.desired(ctx)
+    }
+    fn silence_hold_ended(&mut self) {}
 }
 struct NullRecord;
 impl RideRecorder for NullRecord {

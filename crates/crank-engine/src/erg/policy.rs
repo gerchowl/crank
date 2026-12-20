@@ -370,6 +370,43 @@ impl TargetPolicy for ErgPolicy {
             target_w: watts(command, max),
         })
     }
+    fn observed_resume(&mut self, ctx: &PolicyContext<'_>, echo_w: u16) -> Option<ControlMode> {
+        // ADR-0002 §6.1.2: the epoch is taken without owing a soft start; release counters
+        // learned before the loss do not carry over.
+        self.soft_target = None;
+        self.link_epoch = ctx.link_epoch;
+        self.low = 0;
+        self.high = 0;
+        let block = ctx.block.filter(|b| b.phase != Phase::Free)?;
+        let (target, max) = line_target(ctx, block);
+        let echo = f64::from(echo_w).min(f64::from(max));
+        if self.owed {
+            // A soft start in flight at the drop is not restarted from 0 W: the echo is a
+            // point on it, and it runs on from there to the line (§6.1.2). Its settle is the
+            // engagement's, as before the loss.
+            self.soft_target = Some(watts(target, max));
+            self.ramp = Some(Ramp {
+                start: ctx.tick,
+                origin: echo,
+            });
+        } else {
+            // The command is the line from the next tick on (§7.3): the line has not moved
+            // during the gap, so the echo is on it, or one ramp step from it.
+            self.ramp = None;
+        }
+        self.account(ctx, Some(target));
+        Some(ControlMode::Erg {
+            target_w: watts(echo, max),
+        })
+    }
+    fn silence_hold_ended(&mut self) {
+        if self.release.enabled && !self.released {
+            self.released = true;
+            self.after_release = true;
+            self.high = 0;
+            self.low = 0;
+        }
+    }
     fn skipped(&mut self, ctx: &PolicyContext<'_>) {
         // No control this tick (the link is not ready, or the previous ride's end mode is still
         // owed): the second still lands in a bucket. In an ERG block it keeps the block's

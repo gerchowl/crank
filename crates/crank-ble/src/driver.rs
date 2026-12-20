@@ -148,6 +148,19 @@ impl FecTrainer {
         self
     }
 }
+/// ADR-0002 §6.1.5 (#799): the connect echo, or `none`, at debug, passed on unchanged.
+fn logged(event: TrainerEvent) -> TrainerEvent {
+    let TrainerEvent::ConnectEcho { echo, samples } = &event else {
+        return event;
+    };
+    if let Some(e) = echo {
+        tracing::debug!(control = ?e.control, status = ?e.status, samples = samples.len(), "connect echo");
+    } else {
+        tracing::debug!(echo = "none", samples = samples.len(), "connect echo");
+    }
+    event
+}
+
 impl TrainerDriver for FecTrainer {
     fn kind(&self) -> DriverKind {
         DriverKind::FeC
@@ -214,7 +227,7 @@ impl TrainerDriver for FecTrainer {
                     }));
                 }
             };
-            emit(&events, connect_echo).await?;
+            emit(&events, logged(connect_echo)).await?;
             emit(&events, TrainerEvent::Link(LinkState::Ready)).await?;
             let guard = cleanup.1.take();
             cleanup.0 = None;

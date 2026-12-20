@@ -10,6 +10,8 @@
 //!   engine drives the BLE supervisors' `RideGate` (#208).
 //! * [`erg`]: the ERG policy (ADR-0002 §7), the trainer-following machine (§4.4.1),
 //!   compliance and the health-cap clamp (#218).
+//! * [`observe`]: the observed resume after a trainer loss (ADR-0002 §6.1): the silence hold,
+//!   the observe window and its decision.
 //! * [`record`]: the 1 Hz record sink; core adapts it to `crank-store`.
 //! * [`lap`]: laps, one per block as ridden, with their statistics (#12, #243).
 //! * [`series`]: the loaded ride's display series, which the core owns and the engine appends
@@ -25,6 +27,7 @@ pub mod control;
 pub mod engine;
 pub mod erg;
 pub mod lap;
+pub mod observe;
 pub mod record;
 pub mod series;
 pub mod stream;
@@ -39,6 +42,7 @@ pub use engine::{
 };
 pub use erg::{Compliance, Component, ErgPolicy, TrainerFollowing};
 pub use lap::{Lap, LapBlock, LapEnd, LapGaps, LapStats};
+pub use observe::TrainerResume;
 pub use record::{
     BLOCK_METRIC, METRICS, METRICS_V1, RECORD_VERSION, RecordError, RideFinish, RideRecorder,
     SecondControl, SecondRow, decode_record,
@@ -61,6 +65,8 @@ mod erg_tests;
 mod hold_tests;
 #[cfg(test)]
 mod lap_tests;
+#[cfg(test)]
+mod observe_tests;
 #[cfg(test)]
 mod record_tests;
 #[cfg(test)]

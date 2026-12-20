@@ -4,7 +4,7 @@
 //! page 25 inside one tick in five (two samples in the same tick).
 use crate::engine::{PauseReason, RideState};
 use crate::stream::{MetricId, StreamFrame, StreamId, SubId, SubscribeOpts};
-use crate::tests::{PRE_589, Rig, block, rig};
+use crate::tests::{NO_HOLD, PRE_589, Rig, block, rig};
 use crank_devices::ControlMode;
 use crank_domain::workout::Phase;
 use tokio::sync::mpsc;
@@ -164,7 +164,10 @@ fn a_stopped_page_25_stream_trips_the_silence_rule_while_page_16_still_flows() {
 
 #[test]
 fn a_silence_clears_the_held_speed() {
-    let mut r = ride(200.0);
+    // the silence path without a hold (ADR-0002 §6.1.4): the epoch at the silence tick
+    let mut r = rig();
+    r.load_tuned(vec![block(600.0, 200.0, 200.0, Phase::Work)], NO_HOLD);
+    r.start();
     let w = watch(&mut r);
     neo(&r, 0, 8, 200, 90);
     // 8 silent ticks (8..=15), then page 25 alone: the page-16 speed of tick 7 is inside its
