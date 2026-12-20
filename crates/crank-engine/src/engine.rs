@@ -1,7 +1,9 @@
 //! The ride actor: state machine, tick assignment, loss rules, record (ADR-0001 §5).
 use crate::control::{PolicyContext, PolicyStatus, RideActivity, TargetPolicy};
+use crate::erg::resume::Reading as ResumeReading;
 use crate::erg::{Compliance, Component, ErgPolicy, Machine, TrainerFollowing};
 use crate::lap::{Lap, LapEnd, Laps};
+use crate::observe::{ConnectEcho, Gate, Loss, Observe, TickFacts, TrainerResume};
 use crate::record::{
     METRICS, Mean, RecordError, RideFinish, RideRecorder, SecondControl, SecondRow,
 };
@@ -17,8 +19,9 @@ use crate::ticks::{
 };
 use crate::tuning::{Tuning, TuningError};
 use crank_devices::{
-    Clock, CommandSeq, ControlMode, HeartRateLink, HrEvent, HrSample, LinkState, MonoTime, Reading,
-    SeqSource, TrainerCommand, TrainerEvent, TrainerLink, TrainerObservation, TrainerSample,
+    Clock, CommandSeq, ControlMode, HeartRateLink, HrEvent, HrSample, LinkState, MonoTime,
+    ObservationSource, ObservedControl, Reading, SeqSource, TrainerCommand, TrainerEvent,
+    TrainerLink, TrainerObservation, TrainerSample,
 };
 use crank_domain::athlete::AthleteSnapshot;
 use crank_domain::record::{BlockEnd, ComplianceClass};
@@ -130,7 +133,8 @@ pub struct RideStatus {
     /// `last_sent`, so it is by construction the policy's output at the last transition (soft
     /// start step, steady ERG, `Resistance { 0 }` for a release, a rider pause or the end mode)
     /// and never the plan. `None` while no ride is running, and from a link transition or a
-    /// silence epoch until the mode is re-issued (a lost trainer is told nothing). It is the
+    /// silence epoch until the mode is re-issued (a lost trainer is told nothing); during a
+    /// silence hold (ADR-0002 §6.1.4) it is the command the hold keeps. It is the
     /// command queued to the driver, not an echo: whether the trainer follows is
     /// `trainer_following`.
     pub commanded: Option<ControlMode>,
@@ -461,14 +465,50 @@ struct LinkLog {
     applied: u64,
     queue: VecDeque<(MonoTime, LinkItem)>,
 }
-/// What a link log queues: a link transition, or the driver starting a reconnect attempt.
-/// Attempts ride the same queue as the transitions so they apply in the order they arrived
-/// (attempt 1 comes after the `Lost` it belongs to); only transitions are counted in
+/// What a link log queues: a link transition, the driver starting a reconnect attempt, or a
+/// connect's observe step (ADR-0002 §6.1.1). Attempts and echoes ride the same queue as the
+/// transitions so they apply in the order they arrived (attempt 1 comes after the `Lost` it
+/// belongs to, a connect echo before its `Ready`); only transitions are counted in
 /// `received`/`applied`, which tag samples.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum LinkItem {
     State(LinkState),
     Attempt(u32),
+    Echo(Box<ConnectEcho>),
+}
+/// What a session keeps for the observed resume after a trainer loss (ADR-0002 §6.1).
+struct Resume {
+    /// The loss being decided: the silence hold, the observe window (ADR-0002 §6.1).
+    observe: Observe,
+    /// This tick's reports of the current epoch and page-71 replies, for the window.
+    tick_readings: Vec<ResumeReading>,
+    tick_echoes: Vec<TrainerObservation>,
+    /// The last page-25 sample's arrival: where a loss's gap starts (§6.1.2 P0).
+    last_page25: Option<MonoTime>,
+    /// Every ERG target sent since the last delivered one, with its sequence, quarter-watts:
+    /// the targets the trainer can hold at a loss (§6.1.2 P1).
+    erg_unconfirmed: Vec<(CommandSeq, u16)>,
+    /// `ErgTuning::release_after_s` in ticks: the silence hold's bound after the last page 25.
+    hold_ticks: u64,
+    /// `ErgTuning::reengage_rpm`: P3's cadence.
+    reengage_rpm: u8,
+    /// The last loss's decision (#808 builds `RideStatus.trainerResume` and the record metric
+    /// `resume` on it).
+    last_decision: Option<TrainerResume>,
+}
+impl Resume {
+    fn new(erg: &crate::tuning::ErgTuning) -> Self {
+        Self {
+            observe: Observe::Idle,
+            tick_readings: Vec::new(),
+            tick_echoes: Vec::new(),
+            last_page25: None,
+            erg_unconfirmed: Vec::new(),
+            hold_ticks: crate::tuning::ticks(erg.release_after_s),
+            reengage_rpm: erg.reengage_rpm,
+            last_decision: None,
+        }
+    }
 }
 #[derive(Default)]
 struct SecondAcc {
@@ -531,8 +571,84 @@ struct Session {
     after_loss: bool,
     last_gap: Option<u64>,
     reconnected_at: Option<u64>,
+    /// The observed resume after a loss (ADR-0002 §6.1).
+    resume: Resume,
 }
 impl Session {
+    /// P0's state part now: an ERG block current, no §7.4 release, no rider pause.
+    fn eligible_now(&self) -> bool {
+        self.blocks
+            .get(self.block_idx)
+            .is_some_and(|b| b.phase != BlockPhase::Free)
+            && !self.pauses.user
+            && !self.policy.status().released
+    }
+    /// What a loss starting now keeps for its decision (ADR-0002 §6.1.2 P0, P1).
+    fn loss_facts(&self) -> Loss {
+        Loss {
+            eligible: self.eligible_now()
+                && matches!(self.last_sent, Some(ControlMode::Erg { target_w }) if target_w > 0),
+            last_page25: self.resume.last_page25,
+            targets: self
+                .resume
+                .erg_unconfirmed
+                .iter()
+                .map(|(_, q)| *q)
+                .collect(),
+            decided: None,
+        }
+    }
+    /// The loss being decided, at tick `k` (ADR-0002 §6.1): the hold, the window, and the
+    /// decision they end with.
+    fn observe_tick(&mut self, k: u64) -> Gate {
+        if self.resume.observe.idle() {
+            return Gate::Control;
+        }
+        let (gate, decision) = self.resume.observe.step(&TickFacts {
+            tick: k,
+            eligible_now: self.eligible_now(),
+            readings: &self.resume.tick_readings,
+            echoes: &self.resume.tick_echoes,
+            reengage_rpm: self.resume.reengage_rpm,
+        });
+        if let Some(d) = decision {
+            self.decided(d);
+        }
+        gate
+    }
+    /// A loss is decided: log it and keep it.
+    fn decided(&mut self, d: TrainerResume) {
+        d.log();
+        self.resume.last_decision = Some(d);
+    }
+    /// The epoch reset of a link transition (ADR-0002 §6, §7.5): the engine re-issues control
+    /// from scratch and nothing sampled before it is held or is an origin.
+    fn new_epoch(&mut self) {
+        self.reset_control();
+        self.trainer.clear();
+        self.reset_soft_start();
+        self.link_epoch += 1;
+    }
+    /// A silence of `LOSS_TICKS` ticks ends at tick `k` (ADR-0002 §6). The silence hold
+    /// (§6.1.4): on a ready link with an ERG target on the trainer, keep that command until
+    /// `release_after_s` after the last page 25, which arrived in tick `k - LOSS_TICKS`.
+    /// Otherwise (and within a loss already being decided) today's epoch.
+    fn silence(&mut self, k: u64, ready: bool) {
+        let held =
+            ready && matches!(self.last_sent, Some(ControlMode::Erg { target_w }) if target_w > 0);
+        let until = k
+            .saturating_sub(u64::from(LOSS_TICKS))
+            .saturating_add(self.resume.hold_ticks);
+        let facts = self.loss_facts();
+        self.lose();
+        if self.resume.observe.silence(k, until, held, facts) {
+            // nothing sampled before a silence is held across it (#437: speed outlives 2 s)
+            self.trainer.clear();
+            self.reset_soft_start();
+        } else {
+            self.new_epoch();
+        }
+    }
     fn reset_control(&mut self) {
         self.last_sent = None;
     }
@@ -1083,9 +1199,24 @@ impl Engine {
                     }
                 }
             }
-            TrainerEvent::Delivered { seq, .. } => {
+            TrainerEvent::Delivered { seq, mode } => {
                 if self.ending.is_some_and(|(sent, _)| sent == seq) {
                     self.release_gate();
+                }
+                // P1's set starts at the last delivered page 49 (ADR-0002 §6.1.2).
+                if matches!(mode, ControlMode::Erg { .. })
+                    && let Some(s) = self.session.as_mut().filter(|_| active)
+                {
+                    s.resume.erg_unconfirmed.retain(|(sent, _)| *sent >= seq);
+                }
+            }
+            // The connect's observe step (ADR-0002 §6.1.1), applied in order with the link
+            // transitions: it precedes its `Ready`.
+            TrainerEvent::ConnectEcho { echo, samples } => {
+                if active {
+                    self.trainer_log
+                        .queue
+                        .push_back((now, LinkItem::Echo(Box::new(ConnectEcho { echo, samples }))));
                 }
             }
             // Page-71 echoes and page-25 flags feed the following machine, in tick order
@@ -1104,10 +1235,7 @@ impl Engine {
                     s.observations.insert((at, s.observed), obs);
                 }
             }
-            // Delivery and faults are not following inputs (ADR-0002 §4.4.1). Neither is
-            // `ConnectEcho`, the connect's observe step (ADR-0002 §6.1.1): it is for the
-            // observed resume's window, not implemented yet (#807), so until then every
-            // reconnect takes today's path (§6.1.3's fallback) and the report is ignored.
+            // Faults are not following inputs (ADR-0002 §4.4.1).
             _ => {}
         }
     }
@@ -1148,11 +1276,13 @@ impl Engine {
     fn apply_links(&mut self, s: &mut Session, k: u64) {
         let window = s.window;
         let due = |at: MonoTime| window.tick_of(at).is_none_or(|t| t <= k);
-        while let Some(&(at, item)) = self.trainer_log.queue.front() {
-            if !due(at) {
+        while let Some((at, _)) = self.trainer_log.queue.front() {
+            if !due(*at) {
                 break;
             }
-            self.trainer_log.queue.pop_front();
+            let Some((_, item)) = self.trainer_log.queue.pop_front() else {
+                break;
+            };
             let state = match item {
                 LinkItem::Attempt(n) => {
                     if s.lost_at.is_some() {
@@ -1160,29 +1290,45 @@ impl Engine {
                     }
                     continue;
                 }
+                LinkItem::Echo(echo) => {
+                    s.resume.observe.connect_echo(*echo);
+                    continue;
+                }
                 LinkItem::State(state) => state,
             };
             self.trainer_log.applied += 1;
             self.trainer_link = Some(state);
+            // The facts of the loss, before the transition resets them (§6.1.2 P0, P1). Any
+            // transition during the hold or a window leaves the link too: that loss is kept,
+            // and a `Ready` decides it below (without its connect echo, the fallback).
+            if state != LinkState::Ready || s.resume.observe.deciding() {
+                let facts = s.loss_facts();
+                s.resume.observe.link_away(facts);
+            }
             // The driver never restores a mode (ADR-0002 §6): after any transition the
             // engine re-issues control from scratch, and nothing sampled on the old
-            // link may be held across it.
-            s.reset_control();
-            s.trainer.clear();
-            s.reset_soft_start();
-            // Any applied transition owes a soft start (#231) and never re-engages a
-            // release: the policy handles both off `link_epoch`.
-            s.link_epoch += 1;
+            // link may be held across it. Any applied transition owes a soft start (#231)
+            // and never re-engages a release: the policy handles both off `link_epoch`.
+            s.new_epoch();
             if state == LinkState::Lost {
                 s.lose();
             }
+            // The observe window opens on this `Ready`, or the fallback is decided now
+            // (ADR-0002 §6.1.1).
+            if state == LinkState::Ready
+                && let Some(d) = s
+                    .resume
+                    .observe
+                    .ready(k, s.eligible_now(), s.resume.reengage_rpm)
+            {
+                s.decided(d);
+            }
         }
-        while let Some(&(at, item)) = self.hr_log.queue.front() {
-            if !due(at) {
+        while let Some((at, _)) = self.hr_log.queue.front() {
+            if !due(*at) {
                 break;
             }
-            self.hr_log.queue.pop_front();
-            let LinkItem::State(state) = item else {
+            let Some((_, LinkItem::State(state))) = self.hr_log.queue.pop_front() else {
                 continue;
             };
             self.hr_log.applied += 1;
@@ -1205,12 +1351,18 @@ impl Engine {
         // Every sample of the tick, merged field by field in arrival order (#437). Only a
         // page-25 sample ends a silence (ADR-0002 §6): page 16 carries no power or cadence.
         let (mut page25, mut power) = (false, None);
+        s.resume.tick_readings.clear();
+        s.resume.tick_echoes.clear();
         for (tag, t) in s.pending_trainer.remove(&k).unwrap_or_default() {
             // sampled before a link transition that has since been applied: never held
             if tag < self.trainer_log.applied {
                 continue;
             }
             page25 |= t.has_page25();
+            if t.has_page25() {
+                s.resume.last_page25 = Some(t.at);
+            }
+            s.resume.tick_readings.push(ResumeReading::from(&t));
             power = match t.power() {
                 Reading::Value(p) => Some(p),
                 Reading::Invalid => None,
@@ -1272,12 +1424,7 @@ impl Engine {
         // Every silence of LOSS_TICKS ticks is a new epoch, also one that starts while
         // the ride is already paused for a loss: power sampled before it is no origin.
         if s.missed == LOSS_TICKS {
-            s.lose();
-            s.link_epoch += 1;
-            s.reset_control();
-            s.reset_soft_start();
-            // nothing sampled before a silence is held across it (#437: speed outlives 2 s)
-            s.trainer.clear();
+            s.silence(k, self.trainer_link == Some(LinkState::Ready));
         }
         s.recover_if_back(self.trainer_link == Some(LinkState::Ready));
         let cadence = trainer.cadence;
@@ -1289,7 +1436,12 @@ impl Engine {
             self.control(&mut s, k, true);
             // ADR-0001 §5: resume once the mode is re-applied (`control` sends only on
             // a ready link) and the rider pedals.
-            if s.pauses.lost && s.last_sent.is_some() && cadence.is_some_and(|c| c > 0) {
+            // Never while the loss is still being decided (the hold, an open window).
+            if s.pauses.lost
+                && s.last_sent.is_some()
+                && cadence.is_some_and(|c| c > 0)
+                && !s.resume.observe.deciding()
+            {
                 s.pauses.lost = false;
             }
             s.end_after_loss();
@@ -1348,6 +1500,9 @@ impl Engine {
         for key in due {
             if let Some(obs) = s.observations.remove(&key) {
                 s.following.observe(&obs, key.0);
+                if obs.source == ObservationSource::Page71Echo {
+                    s.resume.tick_echoes.push(obs);
+                }
             }
         }
         s.following.tick(end);
@@ -1357,6 +1512,19 @@ impl Engine {
     /// nothing is sent.
     fn control(&mut self, s: &mut Session, k: u64, send: bool) {
         self.follow(s, k);
+        let gate = if send {
+            s.observe_tick(k)
+        } else {
+            Gate::Control
+        };
+        if matches!(gate, Gate::Fallback | Gate::HoldExpired) {
+            // The fallback (ADR-0002 §6.1.3): today's path from here, as if the link had just
+            // become ready: `Erg { 0 }` until a pedalling sample, then the soft start.
+            s.new_epoch();
+            if gate == Gate::HoldExpired {
+                s.policy.silence_hold_ended();
+            }
+        }
         let last = s.blocks.len().saturating_sub(1);
         let ctx = PolicyContext {
             block: s.blocks.get(if send { s.block_idx } else { last }),
@@ -1389,22 +1557,49 @@ impl Engine {
             // the previous ride's end mode is still owed: nothing is queued behind it, or
             // the writer's coalescing could replace page 48 with the new ride's first page
             .filter(|_| self.ending.is_none());
-        let Some(control) = control else {
+        let Some(control) = control.filter(|_| gate != Gate::Quiet) else {
             s.policy.skipped(&ctx);
             return;
         };
-        if let Some(mode) = s.policy.desired(&ctx)
-            && s.last_sent != Some(mode)
-            && control
-                .try_send(TrainerCommand::SetMode {
-                    mode,
-                    seq: self.trainer_seq.next(),
-                })
-                .is_ok()
+        let desired = match gate {
+            Gate::Resume(quarter_w) => s.policy.observed_resume(&ctx, quarter_w / 4),
+            _ => s.policy.desired(&ctx),
+        };
+        let Some(mode) = desired.filter(|m| s.last_sent != Some(*m)) else {
+            return;
+        };
+        let seq = self.trainer_seq.next();
+        if control
+            .try_send(TrainerCommand::SetMode { mode, seq })
+            .is_ok()
         {
             s.last_sent = Some(mode);
+            if let Ok(key) = mode.grid_key() {
+                for c in key {
+                    if let ObservedControl::Erg { quarter_w } = c {
+                        s.resume.erg_unconfirmed.push((seq, quarter_w));
+                    }
+                }
+            }
             self.follow(s, k);
         }
+    }
+    /// The decision the last trainer loss of the loaded (or just finished) ride ended with: the
+    /// `trainer resume` line's fields (ADR-0002 §6.1.5); `None` before the first. The hook for
+    /// the record metric `resume` and `RideStatus.trainerResume` (#808).
+    #[must_use]
+    pub fn last_resume(&self) -> Option<&TrainerResume> {
+        self.session
+            .as_ref()
+            .and_then(|s| s.resume.last_decision.as_ref())
+    }
+    /// Whether a trainer loss is being decided (the silence hold or an open observe window,
+    /// ADR-0002 §6.1), for the oracles of the tests.
+    #[cfg(test)]
+    pub(crate) fn resume_deciding(&self) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|s| s.resume.observe.deciding())
     }
     /// End whatever is loaded: finish a started ride, unload one that never started.
     fn end(&mut self) {
@@ -1461,7 +1656,7 @@ impl Engine {
             ] {
                 if let Some(state) = log.queue.iter().rev().find_map(|(_, item)| match item {
                     LinkItem::State(state) => Some(*state),
-                    LinkItem::Attempt(_) => None,
+                    LinkItem::Attempt(_) | LinkItem::Echo(_) => None,
                 }) {
                     *link = Some(state);
                 }
@@ -1540,6 +1735,7 @@ impl Engine {
                     after_loss: false,
                     last_gap: None,
                     reconnected_at: None,
+                    resume: Resume::new(&setup.tuning.erg),
                 });
                 self.activity.set_active(true);
             }
