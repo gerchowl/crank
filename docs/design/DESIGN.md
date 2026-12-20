@@ -2417,19 +2417,23 @@ input rules say otherwise.
 
 ## 19. Amendment (#585): the eased ERG target
 
-The engine eases every change of the ERG target into an S-curve (ADR-0002 §7.10, a jerk-limited trajectory from
-the Ruckig library). The **commanded** target is what the trainer is told. The **plan line** is what the plan says
+The engine eases every change of the ERG target into an S-curve (ADR-0002 §7.10, a closed-form jerk-limited
+trajectory). The **commanded** target is what the trainer is told. The **plan line** is what the plan says
 after ± and the coach. The commanded target moves towards the plan line:
 - at most at the rider's rise rate going up, and at twice that by default coming down;
 - reaching full rate over a 2 s ease.
 
-A ramp is followed on the line, with its start and end corners eased too. If the trajectory library refuses a
-calculation (rare: a known upstream bug class), it is asked once more with its limits tightened by a hair, which in
-every measured case answers (ADR-0002 §7.10.2, X5a). If that is refused too, the easer is **degraded** (X5, round 13):
-the target comes to rest smoothly (the same S-curve, eased out) and holds there, without following the plan, until the
-library answers again; then it eases back onto the plan line as after any change. While degraded the target never
-rises while above the plan line, and stays between 0 W and the cap, and the ride shows a fault (§19.4). A plan or
-cap that is not a number is the same fault (round 14). When the rider or the coach lowers the load, the target comes
+A ramp is followed on the line, with its start and end corners eased too. The easer is crank's own closed-form
+arithmetic (ADR-0002 §7.10.2, round 19: no trajectory library), so it always has an answer. Before a known lower
+level (a short block, the end of a fall) it eases out in time, so it never goes below the lowest level the plan
+reaches meanwhile (P9). Into a longer fall it eases down in time as well: it is never further above a falling line,
+nor for longer, than the closed-form landing onto that line from where the plan put it, and from where it actually is
+(P10; ADR-0002 §7.10.6), so a rise at full rate into a fall near the descent rate meets the fall instead of lagging
+above it. Only as a fall's end eases into the level after it does the target round that corner above the falling
+line, for its last few ticks (up to 5.7 W at the defaults). If the plan or the cap is not a number (X5), the target comes to rest smoothly (the same
+S-curve, eased out) and holds there, without following the plan, until the input is valid again; then it eases back
+onto the plan line as after any change. While held the target never rises while above the plan line, and stays
+between 0 W and the cap, and the ride shows a fault (§19.4). When the rider or the coach lowers the load, the target comes
 down at the descent rate and reaches the lowered line in bounded time, also on a ramp: on a rising ramp it comes down
 to the line and meets it at rest, then follows it up (ADR-0002 §7.10.2 step 5, P7). The soft start is the same curve, started
 from the rider's current power. "Caught up" below means the command is
@@ -2463,7 +2467,7 @@ One target line, the one the trainer is asked to hold:
   ease. The plan's raw step is not drawn as a second line: the strip shows the plan's blocks (§19.3).
 - **Ramps** draw on the plan line, with eased corners. At the defaults and ordinary slopes (±10 W/s) a corner cuts up to
   6.7 W below the line, and where a falling ramp turns into a rising one up to 19.2 W below it (ADR-0002 §7.10). A
-  corner from a rise into a fall can lag up to about 4 W above the falling line. A ramp at or
+  corner from a rise into a fall stays within 1.2 W above the falling line (rises and falls of 0.5–10 W/s). A ramp at or
   above the rider's rate draws the command behind it, as it will be ridden.
 
 ### 19.3 The strip (block timeline) and the road
@@ -2485,12 +2489,12 @@ prediction and behind it as ridden. Whether the editor warns about such blocks i
   catching up is the power row's job.
 - **Pause, ERG released, end, free ride:** unchanged, and immediate: none of them waits for an ease (ADR-0002
   §7.10.5).
-- **Easer degraded** (ADR-0002 §7.10.2 X5, `ergEaserDegraded`, round 13; also a plan or cap that is not a number,
-  round 14): a warning banner in row 4, "⚠ ERG easing
+- **Invalid ERG input** (ADR-0002 §7.10.2 X5, `ergInputInvalid`, round 19; rounds 13–18's `ergEaserDegraded`: a plan,
+  cap or state that is not a number): a warning banner in row 4, "⚠ ERG input
   fault · target held at 253 W", with the warning tone of §6.5, for as long as the status is raised. The target holds
   (after easing to rest) instead of following the plan, so the power row says "settling" and those seconds are
-  excluded from compliance, as any off-line second. When the easer recovers the banner goes and the target eases back
-  onto the plan; the ride's log records each degraded run.
+  excluded from compliance, as any off-line second. When the input is valid again the banner goes and the target
+  eases back onto the plan; the ride's log records each invalid input.
 
 ### 19.5 Settings
 
