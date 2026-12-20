@@ -2824,7 +2824,7 @@ The properties:
   design never falls under it, P9), under 0 W (round 10, #813's 1203: X4 holds every command at or above it) or more
   than ε/2 under P9's envelope where it bottoms out (round 10, all-tunings 166#1501: no command may); the tick before the reference would start the lead into the next vertex where the
   fall eases or ends. Not judged where an event, an engagement, X5 or an unforeseeable effect falls in that window, or
-  the trace ends first. Checked on every plan (`check_fall_lag`: 6 181 references in the suite).
+  the trace ends first. Checked on every plan (`check_fall_lag`: 6 159 references in the suite).
   - **The bounds are reached.** On f712f's grids (below), for each tier, P10 with half its height above ε fails on some
     plans (48 of the 2 027 for tier a, 717 for tier b) and with half its time bound on some (20 and 422) (`fall_lag`); mutants with either halved, or the
     height doubled, are killed.
@@ -3106,14 +3106,27 @@ about the workout, not the rider.
          the line and rising to it can be at rest at the vertex, and a window across a jump down 20 ticks ahead aimed
          its floor's landing at the level after it and braked it to rest 1.34 W above the fall (all-tunings 166#3262,
          P10b).
-     With these, the 15 175 plans pass (2 077 tier-a references). The suite passes with golden sums off and on (25 645
-     plans, 100 goldens: the 11 pins added; three moved, f712g 1 and fix round 4's 2-tick fall with 6 and 7 fewer
-     ticks off the line, f712g 2 with Σy +6.6 and the same ticks), {{SWEEP10}}. Seven new mutants: the two window
-     rules, the lead from below a chased rise, the chase clause's jump flag and the 0 W cut are each killed by their
-     pins with golden sums off; tier a anchored only at the reference's start (round 9's P10) is a weakened check, which
-     no trace of a correct design can kill; the cap passed on unchecked {{CAPMUT}}. Mutation runs: {{MUT10}}
-   - Round 10's design question (open, put to the owner): the stated P10 does not kill round 9's five open rules nor
-     its ten golden-only rules (each survives 15 235 plans with golden sums off). Removing any of them makes the trace
+     With these, the 15 175 plans pass (2 077 tier-a references). The goldens: the 15 pins added (104); f712g 1 and fix
+     round 4's 2-tick fall end with 6 and 7 fewer ticks off the line, f712g 2 with Σy +6.6 and the same ticks.
+     - The first mutation run with golden sums off left 23 of 148 mutants alive, eight more than the 15 below:
+       - Tier a anchored only at the reference's start (round 9's P10), a weakened check: P10's self-test now raises
+         each tier-a reference's trace 1 W over its bound and puts it 5 W above the line on the reference's start tick
+         alone, settled before it; the check must still fail it (25 failures under that mutant). The same test kills
+         round 9's equivalent mutant (a lead's reference from the command's state, 5 failures), which no longer is
+         equivalent under the ruling, so it is run again.
+       - The easer given a cap that is not a number ≥ 0: `run()` never gives one, so the suite now drives the easer
+         directly with NaN, −∞ and −1 W after 300 W; it must hold at 300 W with the fault raised (the guard removed,
+         it commands 210, NaN and −1 W).
+       - Six step-6 rules round 9 killed on its pins: round 10's floor windows now steer those pins without them.
+         Base against mutant over the 27 323 plans below: round 18's lead condition put back changes no trace (listed
+         equivalent); fix round 4's exception for a piece that has ended (11 plans, off the line by −10 to +6 ticks) and
+         its "or ends higher" in the probe (3 plans, −6 to +4 ticks) change no lag above a fall and no property, so both
+         are removed (one golden moves: fix round 4's line brake past its piece, Σy +209.9, 3 more ticks off, the same
+         extremes; the f712g pin the second was for passes). The other four guard the lag above a fall where P10 does
+         not judge and join the design question below.
+     {{SUITE10}} {{SWEEP10}} Mutation runs: {{MUT10}}
+   - Round 10's design question (open, put to the owner): the stated P10 does not kill round 9's five open rules, its
+     ten golden-only rules (each survives 15 235 plans with golden sums off) nor the four step-6 rules above. Removing any of them makes the trace
      worse above a falling line on some plans and better on others (base against mutant over 27 323 plans: guard 9001,
      random 585, 1001 and 166, the chase and fall families):
 
@@ -3134,10 +3147,16 @@ about the workout, not the rider.
      | floor window timed from the step's own tick | 197 | 98 / 15 | 107.82 W (9001#892) | 73 |
      | a due lead ends a brake | 585 | 6 / 23 | 20.17 W | 16 |
      | a cut ends a brake | 457 | 77 / 2 | 26.25 W | 8 |
+     | a brake's sample keeps the brake's fallback | 2 400 | 297 / 47 | 44.94 W (166#2289) | 52 |
+     | a brake onto the falling line ends once it no longer rises | 65 | 44 / 1 | 309.15 W | 35 |
+     | a brake switches to its sample's floor landing before its piece | 54 | 28 / 3 | 235.32 W | 33 |
+     | the stop stands in where the landing onto the fall passes above it | 151 | 92 / 5 | 460.02 W | 39 |
 
      The worst cases lie where P10 does not judge: 9001#5414's fall lasts 2 s, too short for a reference to settle before
      the fall's end could ease out (P10's window ends before it starts), after a skip; the rule removed leaves the
-     command 212 W above the fall's end against 63 W. None of these rules is unreachable. Killing them needs P10's
+     command 212 W above the fall's end against 63 W. The four step-6 rules' worst cases are the reversal family's
+     falls at 0.99·r↓ into 0 W (5 s at (50, ×4, 4)): with a_max 25 W/s² the fall's end could ease out from its 1st
+     tick (kz0 = 198 < 200), so P10 judges nothing; round 9's P10 did not either. None of these rules is unreachable. Killing them needs P10's
      domain extended to falls too short for its reference (a reference through the next vertex, still P10's own closed
      forms) and to falls after an event; removing them worsens the stated intent by up to 150.72 W. Neither is done
      without the owner's ruling. The P4/P7 closing-time trade did not arise (no plan needed it).

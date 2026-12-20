@@ -610,8 +610,10 @@ class Easer:
         if params is None or params[0] != "line":
             return params
         _, c, s_b, k0, k1 = params
-        if not segs or k1 < segs[0].k0:
-            return params                    # its piece has ended (the pieces known start later): not changed by an event
+        # Round 10: fix round 4's exception (a piece that has ended kept as unchanged) removed: with golden sums off no
+        # property tells it apart (11 of 27 323 plans differ, off the line by -10 to +6 ticks, no lag above a fall).
+        if not segs:
+            return params
         live = any(q.k0 == k0 and collinear(q.s, s_b) and abs(q.r0 - q.s * q.k0 * DT - c) <= VALUE_TOL for q in segs)
         return params if live else None
 
@@ -1011,11 +1013,11 @@ class Easer:
         fb_st = self.fb
         rise_bad = floor_bad = False
         fb_nst = None
-        # A step that rises, or ends higher (X2's own test: from a state still rising, a plan whose curvature unwinds
-        # ends a tick higher while its slope turns negative; fix round 4, the f712g falsifier: probed as falling, then
-        # cut by X2 with no event, 80 W/s³ against j_max 20), is taken only if safe braking accepts it.
+        # A step that rises is taken only if safe braking accepts it. (Round 10: fix round 4's "or ends higher", for the
+        # f712g falsifier's X2 cut, removed: that pin passes without it, and with golden sums off no property tells it
+        # apart: 3 of 27 323 plans differ, off the line by -6 to +4 ticks, no lag above a fall.)
         if not brake:
-            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)
+            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))
         if rise_bad or floor_bad:
             # The brake: the fallback from st, the profile the probe accepted st on (its own tick's probe), under
             # the same limits: the stop, or a landing along the fall (fix round 3).
@@ -2380,7 +2382,7 @@ GOLDEN = {
     'fix round 4: a 10-s rise at r↑ into a fall at 0.7·r↓ (50, x4, 4) (125.68 W above at bf00b2ad, P10 tier a)': (120044.651065, 81, 81),
     'fix round 4: a 10-s rise at r↑ into a fall at 0.95·r↓ (5, x4, 4) (39.09 W above at bf00b2ad, P10 tier a)': (176349.743512, 91, 91),
     "fix round 4: a fall beyond r↓ easing into one at 0.3·r↓, the defaults (P10 tier a's lead from a chase)": (215522.879795, 39, 39),
-    'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7283.762507, 63, 128),
+    'fix round 4: a line brake past its piece dives to 0 W (30, x4, 2), seed 1001 plan 9423': (7493.705856, 66, 128),
     'fix round 4: the stop stands in after a jump onto a fall not seen before (23, x4, 3.75), all-tunings seed 166 plan 2214': (41817.423871, 163, 196),
     "fix round 4: a 2-tick fall's line, ended, not taken for changed (26, x1, 1.5), the chase family": (3292.096129, 27, 27),
     "round 9: a 10-s fall at 1.5·r↓ easing into one at 0.3·r↓, the defaults (the lead's timing from a chase)": (201051.451224, 80, 80),
@@ -3214,8 +3216,24 @@ def cap_events(rep: Report, report: bool, n: int = 400):
         t, bl, ev, lo = cap_event_plan(i)
         tr = run(bl, ev, t=t)
         check(tr, t, rep, f"cap event during X5 777000+{i}", lo)
+    # The easer's side of the input layer's contract (round 10): run() never gives it a cap that is not a number >= 0,
+    # so this is driven directly. Given one (NaN, -inf, -1 W) after a valid 300 W cap, the easer must not raise: it
+    # keeps the last valid cap, raises the fault and holds (X5).
+    for bad in (math.nan, -math.inf, -1.0):
+        ez = Easer(DEFAULT)
+        st = State(200.0, 0.0, 0.0)
+        try:
+            for k in range(1, 40):
+                seg_k = segments([Block(400, 200.0, 400.0)], k, 1.0)
+                st, _ = ez.step(st, k, seg_k, 300.0 if k < 20 else bad, False)
+                if k >= 20 and not (ez.plan_invalid and st.y <= 300.0 + EPS and math.isfinite(st.y)):
+                    rep.fail(f"the easer given a cap of {bad!r} W at k={k}: command {st.y!r} W, fault "
+                             f"{ez.plan_invalid}: not the last valid cap (300 W) held with the fault raised")
+                    break
+        except Exception as exc:   # noqa: BLE001 - a raise is the failure
+            rep.fail(f"the easer given a cap of {bad!r} W raised {type(exc).__name__}: {exc}")
     if report:
-        print(f"Cap events during X5: {n} plans")
+        print(f"Cap events during X5: {n} plans; the easer given an invalid cap: 3 cases")
 
 
 def invalid_plan(rng, t, total: int, m0: float) -> list[Event]:
@@ -3862,6 +3880,7 @@ def fall_lag(rep: Report, report: bool):
     # plus ε + 1 W over the fall) fails tier a, on the grids and on fix round 4's own plans, for every kind of reference
     # (a reference loosened by more than 1 W, e.g. a reversal's turn taken at the vertex, lets it pass).
     kinds: dict = {}
+    anchored_n = 0
     plans = [(name, t, blocks, [], None, {}) for name, t, blocks in fall_family_plans()[::4]]
     plans += [(name,) + spec for name, spec in FIX.items() if name.startswith(("fix round 4", "f712g", "f712f"))]
     for name, t, blocks, events, origin, kw in plans:
@@ -3877,9 +3896,28 @@ def fall_lag(rep: Report, report: bool):
             kinds[kind] = kinds.get(kind, 0) + 1
             if not r.fails:
                 rep.fail(f"P10 self-test: {name} k={k0}: a trace 1 W over tier a's bound ({kind}) passes")
+            # The owner's ruling of 2026-12-14 (round 10): anchored on any settled tick since the piece began, not only
+            # at the reference's start. The same raised trace, 5 W above the line on the reference's start tick alone
+            # (settled before it), still fails tier a: its reference starts from the plan's state, not the command's.
+            for tier, kind2, ks, _, _ in p10_entries(tr, t, k0):
+                if (tier != "a" or ks <= tr.piece[ks][0] or ks >= k0 or tr.events[ks] or tr.reset[ks] or tr.held[ks]
+                        or not (abs(tr.y[ks - 1] - tr.r[ks - 1]) <= EPS and abs(tr.v[ks - 1] - tr.v[ks]) <= 1e-6
+                                and abs(tr.a[ks - 1]) <= 1e-5)):
+                    continue
+                off = Trace(**{f: getattr(raised, f) for f in raised.__dataclass_fields__})
+                off.y = raised.y[:ks] + [raised.y[ks] + 5.0] + raised.y[ks + 1:]
+                r = Report()
+                check_fall_lag(off, t, r, name, tiers="a")
+                anchored_n += 1
+                if not r.fails:
+                    rep.fail(f"P10 self-test: {name} k={k0}: a trace 1 W over tier a's bound ({kind2}), 5 W off the "
+                             f"line on its start tick k={ks} only, passes (anchored at the start alone, or from the "
+                             f"command's state)")
     for kind in ("a lead", "a jump", "a reversal from a chase", "a lead from a chase"):
         if not kinds.get(kind):
             rep.fail(f"P10 self-test: no tier-a reference of kind {kind!r} raised and checked")
+    if not anchored_n:
+        rep.fail("P10 self-test: no tier-a reference off the line on its start tick checked (the ruling tests nothing)")
     cases = [(name, spec) for name, spec in FIX.items() if name.startswith("f712e: a") and "jump" not in name]
     own_n = 0
     for name, (t, blocks, events, origin, kw) in cases:

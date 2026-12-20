@@ -25,7 +25,7 @@ SRC = HERE / "erg_slew.py"
 # (name, rule of §7.10.2 it removes, exact text, replacement)
 MUTANTS = [
     ('no safe braking', 'step 6',
-     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t) or nst.y > st.y + 1e-7)',
+     '            rise_bad, floor_bad, fb_nst = self._safe(nst, k, segs, m, rises(nst, t))',
      '            fb_nst = None'),
     ('no floor braking (only the rise is probed)', 'step 6 (0 W)',
      '            if self._below_ok(st, k, segs, m, lead, params):\n                return False, False, params',
@@ -67,6 +67,11 @@ MUTANTS = [
     ('P10 not checked (fix round 2)', 'the check (P10)',
      '    check_fall_lag(tr, t, rep, name)\n',
      ''),
+    ("P10 tier a: a lead's reference from the command's state, not the line's (equivalent in round 9; round 10's ruling)",
+     'the check (P10)',
+     '            out.append(("a", "a lead", ks - 1, ref_land_on(ks - 1, tr.r[ks - 1], s1, 0.0, n0, s2, *rates, t), True))',
+     '            out.append(("a", "a lead", ks - 1, ref_land_on(ks - 1, tr.y[ks - 1], tr.v[ks - 1], tr.a[ks - 1], n0, s2,'
+     ' *rates, t), True))'),
     ("P10 tier a anchored only where the command is settled at the reference's start (round 9's; round 10's ruling)",
      'the check (P10)',
      '        for j in range(j_to, max(j_from, 0) - 1, -1):',
@@ -401,9 +406,6 @@ MUTANTS = [
     ('fix round 3: the landing along a fall ends only at rest', 'step 6',
      '                and (abs(nst.v) <= 1e-9 or (self.brake_fb is not None and nst.v <= 1e-9 and not rises(nst, t)))):',
      '                and abs(nst.v) <= 1e-9):'),
-    ('fix round 3: a lead continues only from a line within the rates (round 18)', 'step 3',
-     '                    and same_key(self.lead_id, lead_key)):',
-     '                    and same_key(self.lead_id, lead_key) and within(s_cur)):'),
     ('fix round 3: no lead from above a level or falling line', 'step 3',
      'and ((nxt.s < s_cur and (abs(off) <= EPS or (off > 0 and s_cur <= 0)\n',
      'and ((nxt.s < s_cur and (abs(off) <= EPS or (False)\n'),
@@ -423,9 +425,6 @@ MUTANTS = [
      '                if lowest < max(max(tr.r[last], env) - EPS / 2, 0.0):',
      '                if False:'),
     # Fix round 4 (the f712g falsifier): the rules it showed were needed, the redesign's own, and P10's tier a.
-    ('fix round 4: a step that ends higher probed as falling (X2 cut it: f712g blocker 2)', 'step 6',
-     'rises(nst, t) or nst.y > st.y + 1e-7)',
-     'rises(nst, t))'),
     ('fix round 4: a lead due during a brake does not end it (f712g blocker 1)', 'step 6',
      '        if self.braking and lead and self.lead_id is None:',
      '        if False:'),
@@ -474,19 +473,15 @@ MUTANTS = [
     ("fix round 4: a fallback onto a falling line kept after an event changed that line", 'step 6',
      '        return params if live else None',
      '        return params'),
-    ("fix round 4: a piece that ended normally taken for one an event changed", 'step 6',
-     '        if not segs or k1 < segs[0].k0:\n            return params',
-     '        if not segs:\n            return params'),
 ]
 
 
 # Mutants shown equivalent, not run (each with its evidence; ADR-0002 §7.10.7 item 9).
 EQUIVALENT: list = [
-    ("P10 tier a: a lead's reference from the command's state, not the line's", 'the check (P10)',
-     'equivalent within ε (round 9): tier a anchors a lead only where the command is settled on the line at the'
-     " reference's start (within ε of it, its slope the line's, no curvature), so the two starting states differ by at"
-     ' most ε in position and not at all in slope or curvature, a shift the bound\'s own ε absorbs. Survived the'
-     ' redesign run with golden sums off (round 9).'),
+    ('fix round 3: a lead continues only from a line within the rates (round 18)', 'step 3',
+     'equivalent on the pools (round 10): round 18\'s condition put back changes no trace on 27 323 plans (guard'
+     ' 9001, rand 585/1001, all-tunings 166, the chase and fall families); round 9 killed it on two fix-round-3 pins,'
+     ' which round 10\'s floor windows now steer the same way without it.'),
     ('a line at the rate landed on, not chased', 'step 4',
      'equivalent (round 19): at a slope exactly at the rate the landing frame\'s rate in that direction is 0, so the'
      ' landing is the stop in the frame, the slope change to the rate: the chase\'s own profile. Beyond the rate'
