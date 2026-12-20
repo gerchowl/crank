@@ -3127,15 +3127,19 @@ about the workout, not the rider.
          does not judge and join the design question below.
      The suite passes with golden sums off and on (25 657 plans, 106 goldens, 6 159 P10 references). The sweeps pass:
      the families in full with 10 000 random plans on each of seeds 585, 586, 587, 1001 and 1005 (93 127 plans), 4 000
-     on each of seeds 7, 8 and 9 (35 657), and the 15 175 plans above. Mutation runs: {{MUT10}}
-   - Round 10's design question (open, put to the owner): the stated P10 does not kill round 9's five open rules, its
-     ten golden-only rules (each survives 15 235 plans with golden sums off) nor the four step-6 rules above. Removing any of them makes the trace
+     on each of seeds 7, 8 and 9 (35 657), and the 15 175 plans above. Mutation runs (148 mutants, 400 random plans, 2 jobs, about 4.9 h each): with golden sums off 131 killed and 17
+     alive, the 17 rules of the design question below; with them on, 142 killed and six alive (fix round 3's brake
+     along its fallback, and fix round 4's due lead, the stop standing in, the brake ending, the brake switching and the
+     brake after a cut), which no golden plan tells apart either. None crashes, none fails to apply.
+   - Round 10's design question (open, put to the owner): with golden sums off, the full mutation run on the final
+     model leaves 17 rules alive, 14 of round 9's five open and ten golden-only rules and three of the four step-6
+     rules above. The other two in the table are killed in that run by round 10's pins (marked). Removing any of them makes the trace
      worse above a falling line on some plans and better on others (base against mutant over 27 323 plans: guard 9001,
      random 585, 1001 and 166, the chase and fall families):
 
      | Rule removed or moved | Plans differing | Worse / better | Worst more above a fall | Worst more ticks off |
      |---|---|---|---|---|
-     | held level's floor past a jump down | 282 | 4 / 141 | 150.72 W (9001#5414) | 60 |
+     | held level's floor past a jump down (killed) | 282 | 4 / 141 | 150.72 W (9001#5414) | 60 |
      | lead timed from the corner | 451 | 196 / 7 | 20.26 W | 22 |
      | aimed floor above the line and under the floor | 900 | 298 / 129 | 68.69 W | 18 |
      | meet above a rising line | 1 014 | 24 / 62 | 54.80 W | 51 |
@@ -3150,18 +3154,19 @@ about the workout, not the rider.
      | floor window timed from the step's own tick | 197 | 98 / 15 | 107.82 W (9001#892) | 73 |
      | a due lead ends a brake | 585 | 6 / 23 | 20.17 W | 16 |
      | a cut ends a brake | 457 | 77 / 2 | 26.25 W | 8 |
-     | a brake's sample keeps the brake's fallback | 2 400 | 297 / 47 | 44.94 W (166#2289) | 52 |
+     | a brake's sample keeps the brake's fallback (killed) | 2 400 | 297 / 47 | 44.94 W (166#2289) | 52 |
      | a brake onto the falling line ends once it no longer rises | 65 | 44 / 1 | 309.15 W | 35 |
      | a brake switches to its sample's floor landing before its piece | 54 | 28 / 3 | 235.32 W | 33 |
      | the stop stands in where the landing onto the fall passes above it | 151 | 92 / 5 | 460.02 W | 39 |
 
-     The worst cases lie where P10 does not judge: 9001#5414's fall lasts 2 s, too short for a reference to settle before
-     the fall's end could ease out (P10's window ends before it starts), after a skip; the rule removed leaves the
-     command 212 W above the fall's end against 63 W. The four step-6 rules' worst cases are the reversal family's
-     falls at 0.99·r↓ into 0 W (5 s at (50, ×4, 4)): with a_max 25 W/s² the fall's end could ease out from its 1st
-     tick (kz0 = 198 < 200), so P10 judges nothing; round 9's P10 did not either. None of these rules is unreachable. Killing them needs P10's
-     domain extended to falls too short for its reference (a reference through the next vertex, still P10's own closed
-     forms) and to falls after an event; removing them worsens the stated intent by up to 150.72 W. Neither is done
+     The worst cases lie where P10 does not judge. 9001#5414's fall lasts 2 s, after a skip: too short for a reference
+     to settle before the fall's end could ease out (P10's window ends before it starts). Without that rule the command
+     ends 212 W above the fall's end against 63 W; round 10's pins now kill it. The three surviving step-6 rules' worst
+     cases are the reversal family's falls at 0.99·r↓ into 0 W (5 s at (50, ×4, 4)): with a_max 25 W/s² the fall's end
+     could ease out from its first tick (kz0 = 198 < 200), so P10 judges nothing, and round 9's P10 did not either.
+     None of the 17 is unreachable. Killing them needs P10's domain extended to falls too short for its reference (a
+     reference through the next vertex, still P10's own closed forms) and to falls after an event. Removing them makes
+     the lag above a fall worse by up to 460.02 W. Neither is done
      without the owner's ruling. The P4/P7 closing-time trade did not arise (no plan needed it).
    - One is shown equivalent and listed, not run: a line exactly at the rate landed on instead of chased. There the
      landing frame's rate in that direction is 0, so the landing is the stop in the frame, the slope change to the
