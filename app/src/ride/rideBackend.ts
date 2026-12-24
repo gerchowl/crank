@@ -73,8 +73,10 @@ import type {
   StreamStatus,
   WorkoutBlock,
   RidePlan,
+  Tuning,
   WorkoutDetail,
 } from "../bindings";
+import { TUNING_DEFAULT } from "../bindings";
 import { UNRESPONSIVE, status as makeStatus } from "../stream/testBackend";
 import { SUPERSEDED, installUi, type UiOptions } from "../stream/uiBackend";
 
@@ -234,6 +236,11 @@ export interface RideWorld {
    * store's by default. A later change to the model (Settings) never reaches it.
    */
   athlete: AthleteSnapshotView;
+  /**
+   * The rider tuning frozen at the load (`RidePlan.tuning`, ADR-0001 §7.2; core.rs `Core::ride_load` resolves the
+   * defaults, then the stored setting `"tuning"`, and refuses the load when that does not resolve); the defaults here.
+   */
+  tuning: Tuning;
   /** The link keeper's state of the devices no ride holds (`devices.<role>.phase` and `.sample`). */
   keeper: LinkView;
   /**
@@ -297,6 +304,7 @@ export function installRide(over: Partial<RideWorld> = {}, ui: UiOptions = {}) {
     blocks: BLOCKS,
     workoutName: "Steady 10 min",
     athlete: PRIOR_SNAPSHOT,
+    tuning: structuredClone(TUNING_DEFAULT) as Tuning,
     keeper: COLD_LINKS,
     strapHanded: true,
     keeperStorage: false,
@@ -644,6 +652,7 @@ export function installRide(over: Partial<RideWorld> = {}, ui: UiOptions = {}) {
         return {
           rideId: world.rideId,
           athlete: world.athlete,
+          tuning: world.tuning,
           workout: free
             ? { id: "free-ride", name: "Free ride", ftp: 250, nodes: [] }
             : {

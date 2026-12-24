@@ -32,6 +32,7 @@ const input = (
   userPaused: false,
   free: false,
   commanded: null,
+  reengageRpm: 45,
   clock,
   ...over,
   loss: { ...calm, ...loss },
@@ -77,28 +78,32 @@ function* everyState(): Generator<BannerInput> {
               for (const softStartTargetW of [null, 1999])
                 for (const lastGapS of [null, 4, 3599])
                   for (const unresponsive of [false, true])
-                    for (const free of [false, true]) {
-                      const st: StreamStatus = makeStatus({
-                        state,
-                        sessionS: 3599,
-                        userPaused,
-                        trainerLostSinceS: lostSince,
-                        reconnectAttempt: lostSince === null ? null : 999,
-                        ergReleased,
-                        softStartTargetW,
-                        lastGapS,
-                        reconnectedAtS: lastGapS === null ? null : 3595,
-                        commanded: { kind: "resistance", pct: 100 },
-                      });
-                      yield {
-                        unresponsive,
-                        free,
-                        userPaused,
-                        commanded: st.commanded,
-                        clock,
-                        loss: lossView(st, { trainer, hr }),
-                      };
-                    }
+                    for (const free of [false, true])
+                      // The ride's re-engage cadence (#611): the widest the tuning allows (`ErgBounds`, 30..=90 rpm,
+                      // two digits) and none while the plan has not arrived.
+                      for (const reengageRpm of [90, null]) {
+                        const st: StreamStatus = makeStatus({
+                          state,
+                          sessionS: 3599,
+                          userPaused,
+                          trainerLostSinceS: lostSince,
+                          reconnectAttempt: lostSince === null ? null : 999,
+                          ergReleased,
+                          softStartTargetW,
+                          lastGapS,
+                          reconnectedAtS: lastGapS === null ? null : 3595,
+                          commanded: { kind: "resistance", pct: 100 },
+                        });
+                        yield {
+                          unresponsive,
+                          free,
+                          userPaused,
+                          commanded: st.commanded,
+                          reengageRpm,
+                          clock,
+                          loss: lossView(st, { trainer, hr }),
+                        };
+                      }
       }
 }
 
@@ -125,7 +130,7 @@ describe("the banner band (DESIGN §5.2, §6.5, §18.3)", () => {
       }
       combos++;
     }
-    expect(combos).toBe(4608);
+    expect(combos).toBe(9216);
   });
 
   test("the compact lines keep the action's meaning", () => {
@@ -138,6 +143,17 @@ describe("the banner band (DESIGN §5.2, §6.5, §18.3)", () => {
       "loss-trainer": "NEO lost: pedal or stop",
       "loss-erg": "ERG off: spin up to 45 rpm",
     });
+  });
+
+  test("ERG released names the ride's re-engage cadence, or none before the plan arrives (#611)", () => {
+    const erg = (reengageRpm: number | null) =>
+      banners(input({ reengageRpm }, { erg: true })).find(
+        (b) => b.id === "loss-erg",
+      );
+    expect(erg(60)?.actions).toEqual([{ text: "spin up to 60 rpm" }]);
+    expect(erg(60)?.compact).toBe("ERG off: spin up to 60 rpm");
+    expect(erg(null)?.actions).toEqual([{ text: "spin up" }]);
+    expect(erg(null)?.compact).toBe("ERG off: spin up");
   });
 
   test("the engine not answering with a lost trainer: both actions show (End still ends the ride, keep pedalling)", () => {

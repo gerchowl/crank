@@ -1405,6 +1405,12 @@ export type RidePlan = {
 	 *  (non-prior) LTHR, else HR max (`AthleteSnapshot::hr_refs`).
 	 */
 	athlete: AthleteSnapshotView,
+	/**
+	 *  The rider tuning frozen at the load (ADR-0001 §7.2): the defaults, then the stored
+	 *  setting `"tuning"`, the values the ride's engine runs with. The ride screen names its
+	 *  ERG re-engage cadence from it, never from the defaults (#611).
+	 */
+	tuning: Tuning,
 };
 
 /**  A stored ride (`rides_list`, `ride_summary`). */
