@@ -10,7 +10,7 @@ import {
 import userEvent from "@testing-library/user-event";
 import { clearMocks } from "@tauri-apps/api/mocks";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
-import { commands } from "../bindings";
+import { TUNING_DEFAULT, commands } from "../bindings";
 import type { LiveValues, StreamStatus } from "../bindings";
 import { navigate, useRoute } from "../router";
 import { status as makeStatus } from "../stream/testBackend";
@@ -1119,6 +1119,24 @@ describe("loss and reconnect states (#100 MVP, DESIGN §6.5)", () => {
     );
     await publish(rig, { ergReleased: false });
     expect(screen.queryByTestId("loss-erg")).toBeNull();
+  });
+
+  test("ERG released names the ride's own re-engage cadence, from its tuning, not the default (#611)", async () => {
+    const { rig } = await open({
+      phase: "active",
+      tuning: {
+        ...TUNING_DEFAULT,
+        erg: { ...TUNING_DEFAULT.erg, reengageRpm: 60 },
+      },
+    });
+    await waitFor(() => expect(rig.count("ride_plan")).toBeGreaterThan(0));
+    await publish(rig, { ergReleased: true, blockIdx: 1 });
+    await waitFor(() =>
+      expect(screen.getByTestId("loss-erg").textContent).toContain(
+        "spin up to 60 rpm",
+      ),
+    );
+    expect(screen.getByTestId("loss-erg").textContent).not.toContain("45");
   });
 
   test("the states end with the loss: reconnected shows no banner (the core reports no soft start, #329)", async () => {

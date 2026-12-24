@@ -272,7 +272,9 @@ colour + ▲; inside: neutral, no arrow.
 faster*, *▼ ease cadence*, or *no target*, from the core's cadence band (#13, #29), with a mini band like
 power's. If the rider chose slots without cadence, or Focus density, a cadence state that is not *in range*
 appears as a chip in row 1. **ERG released** (cadence < 30 rpm for 5 s, the default rider tuning of ADR-0002 §7.4) takes row 4: "ERG
-released — spin up to 45 rpm to re-engage", with a warning tone; re-engagement shows "easing back in"
+released — spin up to 45 rpm to re-engage", with a warning tone (the number is the loaded ride's own re-engage
+cadence, from the tuning frozen at its load, `RidePlan.tuning`, ADR-0001 §7.2; 45 is the default; until the plan has
+arrived the line says "spin up" with no number, #611); re-engagement shows "easing back in"
 during the ~~5 s~~ soft start (superseded by §19.4: for the engagement).
 
 **Stale values (P6, P7).** A value whose input is lost is never shown as live: it becomes "—" with what is
