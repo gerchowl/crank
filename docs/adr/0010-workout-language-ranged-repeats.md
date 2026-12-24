@@ -373,16 +373,19 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
 - **Length:** the blocks tile at the maximum, so `total_s` is the maximum (the plan as written). `total_range_s` lower
   bound = the length with every ranged instance at `min`, the upper = `total_s`. No expected value is guessed. A
   "usual reps for this workout" estimate needs ridden history and is ADR-0009's (§2.10), shown only when it exists.
-- **TSS range:** `tss_range = [TSS(all min), TSS(all max)]`, each from compiling the workout with those fixed counts
-  (the same compiler, so each end is exact for its plan). An added rep adds riding seconds of non-negative power, so a
-  count in between is expected to fall inside the range. This is not a proof: inserting a rep changes the 30 s NP
-  windows that cross its seams. A property test over generated workouts checks it (§4.2). IF and time in zone show at
-  the maximum, labelled "at 10 reps".
-  **Scope (amended in #746 review, PR #821):** the property holds over workouts with no Error-severity issue, the only
-  ones that ride. A refused workout can break it: a rep of a few low seconds between long hard blocks lowers the 30 s
-  NP windows across its seams, so `300s 300%, 1..3x[hr>=170](3s 0%), 300s 300%` gives TSS(min) above TSS(max) and
-  `…(5s 0%)…` gives 2 reps below 1. Every such case found is refused (`TriggerNotWatched`: the set has no watchable
-  work), and a refused workout's `tss_range` is `None`, never an inverted pair.
+- **TSS range:** `tss_range` is the TSS of the shortest plan (every ranged instance at `min`) and of the longest
+  (every one at `max`), each from compiling the workout with those fixed counts (the same compiler, so each is exact
+  for its plan), **sorted ascending**, so its first value never exceeds its second. It is **not a bound**. Inserting
+  a rep changes the 30 s NP windows across its seams. So the shortest plan can score above the longest, and a count
+  in between can land slightly outside the pair, even in a workout with no issue. IF and time in zone show at the
+  maximum, labelled "at 10 reps".
+  **Amended in the #746 review (PR #821, architect ruling 2026-12-24),** after §4.2's property found counterexamples,
+  first in refused workouts and then in ones that ride:
+  `30s 200%, 1..2x[hr>=170](6s 80%), 30s 200%` scores 6.0 at 1 rep and 5.7 at 2 (range 5.7–6.0), and
+  `30s 100%, 1..3x[hr>=170](6s 80%, 3s 0%), 30s 100%` scores 1.5 at 2 reps against 1.6 at 1 and 3. The text above
+  first expected counts in between to fall inside. *Rejected alternative:* the minimum and maximum over every count.
+  It is exact for one set, but it costs the product of the ranges across sets, and nested instances vary per
+  instance, so it is still not a bound without a cap and a refusal rule.
 - **Ready sheet and library:** the length and TSS ranges (for the owner's sets alone, 18:00–33:45). A ranged
   workout without a heart-rate strap paired shows on the Ready sheet: "No HR: ranged sets will ride their minimum
   (3 reps)". This is not a refusal, since §2.5 already defines the ride.
@@ -483,9 +486,10 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   progression and `!last`, `Num` bounds). `parse(print(t)) == t`, printing idempotent. Every existing golden text prints
   byte-identically.
 - **Compile:** `compile(ranged)` equals `compile` with `count = max` in every field except the new ones. `tss_range`
-  equals the TSS of the all-min and all-max fixed-count compiles. `total_range_s[0]` equals the all-min length. For
-  generated workouts with no Error-severity issue, the TSS of every intermediate count lies inside `tss_range` (§2.8;
-  generation includes short low reps between hard blocks). A counterexample reopens §2.8 before release.
+  is the TSS of the all-min and all-max fixed-count compiles, sorted (`lo <= hi`); without ranged repeats it is `None`
+  and the bounds are `[tss, tss]`. `total_range_s[0]` equals the all-min length. Generation includes short hard blocks
+  around short reps, where the pair inverts before sorting. Goldens show that a count in between can land outside
+  the pair (§2.8: it is not a bound). This replaces a containment property that was false.
 - **Evaluator (properties and goldens):** latch only after 5 consecutive valid, watched seconds; a NaN, paused or rest second
   resets the run.
   HR at the trigger before rep `min` never latches; a latch in rep `min` ends the set at `min` (with `!last`, a latch inside rep `min`'s

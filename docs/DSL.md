@@ -238,12 +238,14 @@ lands). What is new:
 - `CompiledWorkout.ranged_groups`: one `RangedGroup { path, iteration, node_id, min, max, trigger, skip_last_rest }`
   per instance (DESIGN §17.1's `GroupId`: one per enclosing iteration), in timeline order; omitted when empty.
 - `total_s` is the maximum; `total_range_s[0]` is the length with every ranged instance at its `min`.
-- `CompiledWorkout.tss_range = Some([TSS at all-min, TSS at all-max])`, each from the same compiler with those fixed
-  counts. It is `None` (and omitted) without ranged repeats, where `tss` is exact, so a snapshot compiled before
-  ranged repeats reads unchanged; `tss_bounds()` gives `[tss, tss]` then. ADR-0010 writes the field as `[f64; 2]`;
-  the `Option` is what lets an old snapshot read without inventing a range. It is also `None` for a refused workout
-  (any `Error`): §2.8's "every count in between lies inside" holds only for workouts that ride, and a refused one
-  can invert it (ADR-0010 §2.8, scope). IF and time in zone are at the maximum.
+- `CompiledWorkout.tss_range = Some([lo, hi])`: the TSS with every ranged instance at its `min` and at its `max`,
+  each from the same compiler with those fixed counts, sorted ascending. It is not a bound: an added rep changes the
+  30 s NP windows across its seams, so the shortest plan can score above the longest, and a count in between can land
+  slightly outside the pair (`30s 100%, 1..3x[hr>=170](6s 80%, 3s 0%), 30s 100%`: 2 reps score 1.5, the pair is
+  1.6–1.6; ADR-0010 §2.8). It is `None` (and omitted) without ranged repeats, where `tss` is exact, so a snapshot
+  compiled before ranged repeats reads unchanged; `tss_bounds()` gives `[tss, tss]` then. ADR-0010 writes the field
+  as `[f64; 2]`; the `Option` is what lets an old snapshot read without inventing a range. IF and time in zone are at
+  the maximum.
 
 **Validation** (each an `Error` on the repeat's or the ramp's `node_id`, once per node; `TriggerOutsideRange` is a
 `Warning` instead when the bound it crosses is an estimate or a fallback, as for `hr<`, ADR-0009 §2.1.4):

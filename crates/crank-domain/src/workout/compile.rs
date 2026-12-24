@@ -1309,21 +1309,15 @@ pub fn compile_workout(
     };
     let mut compiled = compile_at(w, opts, At::Max)?;
     if !compiled.ranged_groups.is_empty() {
-        // The lower ends of the ranges: the same compiler with every ranged instance at its
-        // `min` (ADR-0010 §2.8); its issues are not the workout's, which are the maximum's.
+        // The shortest plan: the same compiler with every ranged instance at its `min`
+        // (ADR-0010 §2.8); its issues are not the workout's, which are the maximum's.
         let min = compile_at(w, opts, At::Min)?;
         compiled.total_range_s[0] = min.total_range_s[0];
-        // §2.8's ordering (every count in between inside the range) holds only for a workout
-        // that rides: one with an Error can invert it (a short low rep between hard blocks
-        // lowers the NP windows across its seams, refused by `TriggerNotWatched`), so a refused
-        // workout has no TSS range.
-        if !compiled
-            .issues
-            .iter()
-            .any(|i| i.severity == Severity::Error)
-        {
-            compiled.tss_range = Some([min.tss, compiled.tss]);
-        }
+        // The TSS of the shortest and the longest plan, sorted. Not a bound: an added rep
+        // changes the 30 s NP windows across its seams, so the shortest plan can score above
+        // the longest, and a count in between can land slightly outside the pair.
+        let [lo, hi] = [min.tss, compiled.tss];
+        compiled.tss_range = Some(if lo <= hi { [lo, hi] } else { [hi, lo] });
     }
     Ok(compiled)
 }

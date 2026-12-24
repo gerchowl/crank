@@ -649,33 +649,35 @@ fn a_nested_ranged_set_counts_at_its_minimum_for_an_outer_trigger() {
     );
 }
 
-/// The review's counterexamples to §2.8 (a short low rep between hard blocks lowers the NP
-/// windows across its seams): refused, so they never ride, and without a TSS range.
+/// ADR-0010 §2.8: `tss_range` is the TSS of the shortest and the longest plan, sorted, and not
+/// a bound. An added rep changes the 30 s NP windows across its seams, so the shortest plan can
+/// score above the longest and a count in between can land outside the pair (documented
+/// behaviour; the falsifier's two counterexamples, both without an issue).
 #[test]
-fn workouts_whose_counts_fall_outside_the_tss_ends_are_refused_without_a_range() {
-    for text in [
-        "300s 300%, 1..3x[hr>=170](3s 0%), 300s 300%",
-        "300s 300%, 1..3x[hr>=170](5s 0%), 300s 300%",
-    ] {
-        let c = compile(text);
-        assert_eq!(
-            issues_of(&c, V::TriggerNotWatched).len(),
-            1,
-            "{text}: {:?}",
-            c.issues
-        );
-        assert_eq!(c.tss_range, None, "{text}");
-        assert_eq!(bits(c.tss_bounds()), bits([c.tss, c.tss]), "{text}");
-    }
-    // The same shape with watchable work and blocks W'bal allows rides, and has its range.
-    let c = compile("300s 105%, 1..3x[hr>=170](5s 100%, 3s 0%), 300s 105%");
-    assert!(
-        c.issues.iter().all(|i| i.severity != Severity::Error),
-        "{:?}",
-        c.issues
-    );
-    let [lo, hi] = c.tss_range.expect("a range");
-    assert!(lo <= hi, "{lo} > {hi}");
+fn the_tss_range_is_the_shortest_and_longest_plans_sorted_and_not_a_bound() {
+    let at = |text: &str, count: f64| -> f64 {
+        compile_nodes(&fixed(&doc(text).nodes, &mut |_, _| count))
+            .expect("compiles")
+            .tss
+    };
+    // The shortest plan scores above the longest: the pair is sorted.
+    let text = "30s 200%, 1..2x[hr>=170](6s 80%), 30s 200%";
+    let c = compile(text);
+    assert_eq!(c.issues, vec![], "{text}");
+    assert_eq!((at(text, 1.0), at(text, 2.0)), (6.0, 5.7), "{text}");
+    assert_eq!(c.tss_range.map(bits), Some(bits([5.7, 6.0])), "{text}");
+    // A count in between lands outside the pair.
+    let text = "30s 100%, 1..3x[hr>=170](6s 80%, 3s 0%), 30s 100%";
+    let c = compile(text);
+    assert_eq!(c.issues, vec![], "{text}");
+    assert_eq!(c.tss_range.map(bits), Some(bits([1.6, 1.6])), "{text}");
+    assert_eq!(at(text, 2.0).to_bits(), 1.5_f64.to_bits(), "{text}");
+    // A refused workout has its sorted pair too (`TriggerNotWatched` here; 149.4 at 1 rep,
+    // 149.1 at 3).
+    let text = "300s 300%, 1..3x[hr>=170](3s 0%), 300s 300%";
+    let c = compile(text);
+    assert_eq!(issues_of(&c, V::TriggerNotWatched).len(), 1, "{text}");
+    assert_eq!(c.tss_range.map(bits), Some(bits([149.1, 149.4])), "{text}");
 }
 
 // ---- gates on the maximum (§2.6) ---------------------------------------------------------------
@@ -817,9 +819,9 @@ fn ranged_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
     });
     proptest::collection::vec(node, 1..=4)
 }
-/// The shape of §2.8's counterexamples, around the boundary: long blocks up to 300 % (often
-/// hard ones W'bal allows, so the workout rides) around a ranged set of short reps from 0 %
-/// up, often with a work block that can be watched.
+/// The shape of §2.8's counterexamples: blocks around a ranged set of short reps from 0 % up,
+/// often with a work block that can be watched. The blocks around it are often short and hard
+/// (where the shortest plan can score above the longest) or hard ones W'bal allows.
 fn seam_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
     let step = |s: std::ops::RangeInclusive<u32>, p: std::ops::RangeInclusive<u32>| {
         (s, p).prop_map(|(s, p)| {
@@ -836,7 +838,13 @@ fn seam_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
             })
         })
     };
-    let long = move || prop_oneof![step(1..=600, 0..=300), step(30..=600, 90..=115)];
+    let long = move || {
+        prop_oneof![
+            step(1..=600, 0..=300),
+            step(1..=60, 120..=300),
+            step(30..=600, 90..=115),
+        ]
+    };
     (
         long(),
         proptest::collection::vec(step(1..=10, 0..=300), 1..=3),
@@ -870,8 +878,13 @@ fn seam_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
             ]
         })
 }
-fn refused(c: &CompiledWorkout) -> bool {
-    c.issues.iter().any(|i| i.severity == Severity::Error)
+/// 2048 cases, or `PROPTEST_CASES` when set (for a long run).
+fn cases() -> ProptestConfig {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(2048);
+    ProptestConfig::with_cases(cases)
 }
 fn ok_or_bound(c: Result<CompiledWorkout, CompileError>) -> Option<CompiledWorkout> {
     match c {
@@ -882,10 +895,13 @@ fn ok_or_bound(c: Result<CompiledWorkout, CompileError>) -> Option<CompiledWorko
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig::with_cases(2048))]
+    #![proptest_config(cases())]
 
     /// `compile(ranged)` equals `compile` with `count = max` in every field but the new ones;
-    /// `tss_range` and `total_range_s[0]` are the all-min and all-max compiles'.
+    /// `total_range_s[0]` is the all-min compile's. `tss_range` (ADR-0010 §2.8) is the all-min
+    /// and all-max compiles' TSS, sorted, so `lo <= hi`; without ranged repeats it is `None`
+    /// and the bounds are `[tss, tss]`. It is not a bound on counts in between (see
+    /// `the_tss_range_is_the_shortest_and_longest_plans_sorted_and_not_a_bound`).
     #[test]
     fn a_ranged_compile_is_its_maximum_with_ranges_from_its_minimum(
         nodes in prop_oneof![ranged_tree(), seam_tree()],
@@ -895,32 +911,15 @@ proptest! {
         prop_assert_eq!(without_ranged(&c), without_ranged(&at_max));
         let at_min = compile_nodes(&fixed(&nodes, &mut |min, _| min)).expect("compiles");
         prop_assert_eq!(bits(c.total_range_s), bits([at_min.total_range_s[0], at_max.total_range_s[1]]));
-        // A refused workout has no range (§2.8 holds only for one that rides).
-        prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty() && !refused(&c));
-        if c.tss_range.is_some() {
-            prop_assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
-        }
-    }
-
-    /// ADR-0010 §2.8: for a workout that rides (no Error), the TSS of any count between each
-    /// ranged repeat's bounds lies inside `tss_range`. A counterexample reopens §2.8 before
-    /// release; refused workouts are out of scope (they can invert it, and never ride).
-    #[test]
-    fn every_intermediate_count_lies_inside_the_tss_range(
-        nodes in prop_oneof![ranged_tree(), seam_tree()],
-        picks in proptest::collection::vec(any::<u32>(), 16),
-    ) {
-        let Some(c) = ok_or_bound(compile_nodes(&nodes)) else { return Ok(()) };
-        if refused(&c) {
-            return Ok(());
-        }
         let [lo, hi] = c.tss_bounds();
-        let mut i = 0;
-        let between = fixed(&nodes, &mut |min, max| {
-            i += 1;
-            min + f64::from(picks[i % picks.len()]) % (max - min + 1.0)
-        });
-        let tss = compile_nodes(&between).expect("compiles").tss;
-        prop_assert!(lo <= tss && tss <= hi, "{} not in [{}, {}]\n{}", tss, lo, hi, print_dsl(&[], &nodes));
+        prop_assert!(lo <= hi, "{} > {}", lo, hi);
+        prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty());
+        if c.tss_range.is_some() {
+            let mut ends = [at_min.tss, at_max.tss];
+            ends.sort_by(f64::total_cmp);
+            prop_assert_eq!(bits([lo, hi]), bits(ends));
+        } else {
+            prop_assert_eq!(bits([lo, hi]), bits([c.tss, c.tss]));
+        }
     }
 }

@@ -15,7 +15,8 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   variables), with four new errors (`RangeWithoutTrigger`, `TriggerWithoutRange`, `DuplicateTrigger`,
   `InvalidRepRange`); the tree gains `RepeatNode.until`. The compiler expands a ranged set to its maximum, so every
   gate checks the worst case, marks the reps a ride may drop (`FlatBlock.ranged`, `CompiledWorkout.ranged_groups`),
-  and gives the length and TSS as ranges (`total_range_s`, `tss_range`). New errors: `PinAcrossRangedRep`,
+  and gives the length and TSS as ranges (`total_range_s`; `tss_range`, the shortest and longest plans' TSS
+  sorted, which is not a bound on counts in between). New errors: `PinAcrossRangedRep`,
   `TriggerOutsideRange`, `TriggerNotWatched`. Stored workouts and ride snapshots read unchanged. A ranged set still
   rides all its reps until the engine evaluates the condition (#748)
   ([#746](https://github.com/gerchowl/crank/issues/746))
