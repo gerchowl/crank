@@ -44,8 +44,16 @@ pub trait Handles: Send + Sync {
 }
 
 /// The handle a connect to `dev` goes through: the one retrieved by identifier for the handle
-/// the central lists, never the listed one itself (see the [module docs](self): on
-/// `CoreBluetooth` the listed handle's notifications die with the link, btleplug#413).
+/// the central lists, never the listed one itself. Every connect of the trainer and the strap,
+/// reconnect attempts included, looks its peripheral up here (ADR-0002 §6, #817).
+///
+/// Why: btleplug 0.13 on `CoreBluetooth` keeps a peripheral's handle after its link drops, but
+/// the notification channel behind it died with the link, and a rediscovery's new channel goes
+/// nowhere (deviceplug/btleplug#413). A connect through that handle connects and takes writes,
+/// and never delivers a notification. A retrieve by identifier makes the central build a handle
+/// with a live channel. The central is not cleared first, because `clear_peripherals` cancels
+/// every link it holds, the other device's included. If a scan rediscovered the peripheral
+/// before this retrieve, btleplug gives no handle (#832): the caller gets `NotFound` and retries.
 ///
 /// # Errors
 ///
