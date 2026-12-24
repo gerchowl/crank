@@ -18,6 +18,7 @@ use tokio::sync::mpsc;
 mod ble147;
 mod connect_echo;
 mod end_to_end;
+mod renewed_handle;
 
 fn frame(page: [u8; 8]) -> Vec<u8> {
     let mut frame = vec![0xa4, 9, 0x4e, 5];
@@ -1744,9 +1745,9 @@ fn a_capture_without_frames_is_discarded_and_one_with_frames_kept() {
     assert!(used.exists());
 }
 
-/// Collects the message of every WARN event.
-struct Warnings(Arc<Mutex<Vec<String>>>);
-impl tracing::Subscriber for Warnings {
+/// Collects the message and fields of every event at one level.
+struct Logged(tracing::Level, Arc<Mutex<Vec<String>>>);
+impl tracing::Subscriber for Logged {
     fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
         true
     }
@@ -1763,10 +1764,10 @@ impl tracing::Subscriber for Warnings {
                     std::fmt::Write::write_fmt(&mut self.0, format_args!("{}={v:?} ", f.name()));
             }
         }
-        if *event.metadata().level() == tracing::Level::WARN {
+        if *event.metadata().level() == self.0 {
             let mut fields = Fields(String::new());
             event.record(&mut fields);
-            self.0.lock().unwrap().push(fields.0);
+            self.1.lock().unwrap().push(fields.0);
         }
     }
     fn enter(&self, _: &tracing::span::Id) {}
@@ -1776,7 +1777,7 @@ impl tracing::Subscriber for Warnings {
 #[tokio::test(start_paused = true)]
 async fn a_failing_capture_writer_warns_once_and_the_ride_goes_on() {
     let warnings = Arc::new(Mutex::new(Vec::new()));
-    let _scoped = tracing::subscriber::set_default(Warnings(warnings.clone()));
+    let _scoped = tracing::subscriber::set_default(Logged(tracing::Level::WARN, warnings.clone()));
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("failing.fecap");
     // An epoch in the future makes every record fail, as a full disk would.

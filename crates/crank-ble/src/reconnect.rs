@@ -60,6 +60,11 @@ pub fn backoff(attempt: u32) -> Duration {
         _ => 5_000,
     })
 }
+/// Milliseconds from the loss at `lost_at` to now: the gap a successful reconnect logs
+/// (ADR-0002 §6.1.5, #799).
+fn gap_ms(clock: &Arc<dyn Clock>, lost_at: MonoTime) -> u64 {
+    clock.now().0.saturating_sub(lost_at.0) / 1_000
+}
 async fn pause(clock: &Arc<dyn Clock>, attempt: u32) {
     let micros = u64::try_from(backoff(attempt).as_micros()).unwrap_or(u64::MAX);
     clock
@@ -180,6 +185,7 @@ async fn supervise_trainer<D: TrainerDriver>(
         if releasing || !gate.is_active() {
             return; // Outside a ride the loss is surfaced; rediscovery reconnects.
         }
+        let lost_at = clock.now();
         let mut attempt = 0;
         link = loop {
             attempt += 1;
@@ -210,7 +216,14 @@ async fn supervise_trainer<D: TrainerDriver>(
                 return;
             };
             match connected {
-                Ok(link) => break link,
+                Ok(link) => {
+                    tracing::info!(
+                        attempt,
+                        gap_ms = gap_ms(&clock, lost_at),
+                        "trainer reconnected"
+                    );
+                    break link;
+                }
                 Err(error) => {
                     tracing::warn!(attempt, %error, "trainer reconnect failed");
                     if events.send(TrainerEvent::Fault(error)).await.is_err() {
@@ -320,6 +333,7 @@ async fn supervise_hr<D: HeartRateDriver>(
         if !gate.is_active() {
             return;
         }
+        let lost_at = clock.now();
         let mut attempt = 0;
         link = loop {
             attempt += 1;
@@ -346,7 +360,14 @@ async fn supervise_hr<D: HeartRateDriver>(
                 return;
             };
             match connected {
-                Ok(link) => break link,
+                Ok(link) => {
+                    tracing::info!(
+                        attempt,
+                        gap_ms = gap_ms(&clock, lost_at),
+                        "heart-rate strap reconnected"
+                    );
+                    break link;
+                }
                 Err(error) => {
                     tracing::warn!(attempt, %error, "strap reconnect failed");
                     if events.send(HrEvent::Fault(error)).await.is_err() {
