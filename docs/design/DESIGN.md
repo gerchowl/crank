@@ -340,15 +340,15 @@ End `Esc` and one state line: what Start waits for, from the devices ("Start is 
 "Start needs the NEO connected", "Press Start; the trainer waits for you to pedal"), never the sheet's words again and
 never the trainer's mode, which nothing commands before Start. The traces column, empty before the first sample, holds
 the sheet: its state as one banner in the band (§6.1: "Ready to ride", "Loading the ride…", "Connecting the NEO…",
-"NEO not found" with "close apps using the NEO", "HR not found" with "this ride runs without HR"; a refusal is titled by
+"NEO not found" with "close apps using the NEO", "HR not found" with "it joins as soon as it's found"; a refusal is titled by
 the refused command, "Could not start" or "Could not unload the ride"), then at T3 one fixed row per device (word and
 glyph ✓ ↻ ⚠, and a reserved hint line) — the connect-progress region of ADR-0002 §5.1.4, in its final geometry — the
 mode and how the ride starts ("ERG · starts with 3:00 warm-up", "Free ride · no targets"), and the refused command's
 reason. Start is disabled while the trainer link is connecting or lost. While the load connects, each row shows its
 device's link phase from the snapshot channel (#681: "checking…" before its attempt, "searching…", "connecting…",
-"connected", "not found"), then the ride's link. The rows offer no Retry: a loaded ride holds its links and the keeper
-ignores Retry then (ADR-0002 §5.1.2), so "Retry now" before "Start without HR" waits for a strap that can join a loaded
-ride (#450). Ride this routes here only once the load succeeded (#320), so a cold load's progress shows on Workouts'
+"connected", "not found"), then the ride's link. The NEO row offers no Retry: a loaded ride holds the trainer and the
+keeper ignores Retry for it (ADR-0002 §5.1.2). The HR row of a strap that missed the load offers "Retry now", which
+restarts the keeper's search; a strap found later, before or after Start, joins the ride (ADR-0002 §5.1.10, #450). Ride this routes here only once the load succeeded (#320), so a cold load's progress shows on Workouts'
 link chips beside "Loading ride…", and on this sheet only in a window that opened it during the load. The health cap
 row is #244.
 
