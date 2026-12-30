@@ -25,7 +25,8 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   watched riding seconds (work blocks of reps `min` and later) with a valid HR; a NaN, paused or rest second resets
   the hold, adjacent work blocks keep it. At each decision point (the end of a rep, or under `!last` the start of its
   last child, `DecisionPoints`) it gives `Continue` or `End` with `condition_met`, `max_reached` or `signal_lost`
-  (no valid HR for 10 s, or the engine's HR loss, from rep `min` on). `hr_valid` and `HrLoss` are shared with #224's
+  (no valid HR in the ride's last 10 riding seconds, wherever the set began, or the engine's HR loss, from rep `min`
+  on). `hr_valid` and `HrLoss` are shared with #224's
   `hr<` step end. The engine wiring is #748 ([#747](https://github.com/gerchowl/crank/issues/747))
 - HIL check 11d, `hil_fec check11d` (ADR-0002 §6.1.6, step 2 of #801): with the trainer plugged in and the rider at
   ERG 150 W, the harness turns the host's Bluetooth off (`blueutil`, now in the macOS devShell) for 2, 5, 15 and 40 s,

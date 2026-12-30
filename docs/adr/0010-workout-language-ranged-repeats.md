@@ -280,7 +280,8 @@ A rep with no work block cannot be watched. A ranged set whose reps have none is
 `TriggerNotWatched` (§2.6).
 
 **Signal and debounce.** The trigger reads the same 1 Hz HR the record stores (`SecondRow`, ADR-0009 §2.3.1.1: NaN
-where no valid sample arrived). It **holds** after **5 consecutive riding seconds** with a valid HR meeting the
+where no valid sample arrived). A **valid** HR second is a finite bpm above 0 (NaN, infinite, zero or negative is
+no reading; confirmed in the #837 review). It **holds** after **5 consecutive riding seconds** with a valid HR meeting the
 comparison. A NaN second, a paused second or an **unwatched** second (a rest or other non-work block) resets the
 run, so a run never spans two work blocks separated by a rest (adjacent work blocks such as `30s 120%, 30s 110%` keep
 the run). The hold means "HR at or above N for 5 s while working". Carrying a run
@@ -308,7 +309,12 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   10 s, at the decision point. HR loss never pauses the ride (ADR-0001 §5), so a set with a lost strap ends after rep
   `max(min, k)`, the bound with less work. The rider sees "HR lost · set ends after this rep" in the target sub-line.
   If HR returns before the decision point, evaluation simply continues; a run in progress was already reset by the NaN
-  seconds.
+  seconds. The 10 s are the ride's **last 10 riding seconds, wherever the set began** (architect ruling, #837 review):
+  seconds before the set count, so a strap already dead before `1..5x[hr>=170](6s 120%)` ends it at rep 1, not
+  after 10 s of the set. Paused seconds are not riding seconds and do not count.
+- **The reason at a decision point** (stated rule, #837 review): a latched trigger is recorded as `condition_met`
+  whenever the set ends with it, also at rep `max`, so §2.10's "reps to trigger" is kept; otherwise `max_reached` at
+  `max`, and `signal_lost` for an HR loss from `min` on before `max`.
 - **Principle, for every conditional end:** a lost signal resolves to the bound with **less work**. For today's
   `hr<` recovery step that is `max` (a longer rest, ADR-0001 §5, already decided). For a ranged repeat it is `min`.
 - **Pause:** workout time and the trigger stop together. Paused seconds are not riding seconds, so they never count
@@ -366,11 +372,12 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   second's index among the instance's riding seconds and its HR); `decide(rep, engine_lost)` returns
   `Verdict::Continue | End(EndReason)`; `DecisionPoints` gives the block whose entry takes each rep's decision (§2.5),
   as a block index, so a decision is due when the ride crosses it even if skips or suppressions removed blocks in
-  between. Readings of the rules above, each stated in the rustdoc: a valid HR second is a finite, positive bpm; the
-  10 s loss window counts riding seconds (a paused second is neither valid nor invalid, §2.5 "Pause") from the
-  instance's first; at a decision point a latch is reported as `condition_met` even at `max` (it carries the "reps to
-  trigger" of §2.10), and loss as `signal_lost` only before `max`. `hr_valid` and `HrLoss` are the helpers #224's
-  `hr<` step end shares.
+  between. The rules it applies are §2.4's validity and §2.5's window and reasons. The evaluator stays pure: the
+  engine keeps one `HrLoss` over the whole ride (riding seconds since the last valid HR, saturated at 10) and passes
+  its copy to `UntilEvaluator::new` at each instance's start; `HrLoss::default()` is the state before the ride's first
+  riding second (fewer than 10 riding seconds have passed, so the window cannot show a loss; a strap absent from the
+  start is the engine's HR-loss state, ADR-0001 §5). `hr_valid` and `HrLoss` are the helpers #224's `hr<` step end
+  shares.
 - **Order of work this needs:** #240 (overlay engine step) and #224 (open-ended end rules) come first. The `hr<` step
   end of #224 and this evaluator share the HR-validity and loss rules, so #224 adopts §2.4's validity definition.
 

@@ -29,20 +29,41 @@ pub fn hr_valid(hr: f64) -> bool {
 /// second ([`hr_valid`]) arrived in the last [`HR_LOSS_WINDOW_S`] riding seconds.
 ///
 /// It counts only riding seconds: workout time and the conditions stop together while paused
-/// (§2.5 "Pause"), so a paused second is not pushed. It starts from the first second it is
-/// given (for a ranged set, the instance's first riding second).
+/// (§2.5 "Pause"), so a paused second is not pushed. The window is the last
+/// [`HR_LOSS_WINDOW_S`] riding seconds of the **ride**, wherever a set began (architect
+/// ruling in the #837 review): the engine keeps one `HrLoss` over the ride and hands a copy
+/// to each instance's [`UntilEvaluator::new`].
+///
+/// [`HrLoss::default`] is the state before any riding second: fewer than
+/// [`HR_LOSS_WINDOW_S`] riding seconds have passed, so the window cannot hold ten seconds
+/// without a valid HR and HR is not lost by it. A strap absent from the start is the
+/// engine's HR-loss state, which [`Self::lost`] also takes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct HrLoss {
-    /// Riding seconds since the last valid HR second.
+    /// Riding seconds since the last valid HR second, saturating at [`HR_LOSS_WINDOW_S`].
     invalid_run: u32,
 }
 impl HrLoss {
+    /// The state after `seconds` riding seconds without a valid HR (since the last valid
+    /// one, or since the ride began); saturates at [`HR_LOSS_WINDOW_S`], past which more
+    /// seconds change nothing.
+    #[must_use]
+    pub fn after_invalid(seconds: u32) -> Self {
+        Self {
+            invalid_run: seconds.min(HR_LOSS_WINDOW_S),
+        }
+    }
+    /// Riding seconds since the last valid HR second, saturated at [`HR_LOSS_WINDOW_S`].
+    #[must_use]
+    pub fn invalid_seconds(&self) -> u32 {
+        self.invalid_run
+    }
     /// Records one riding second's heart rate (NaN for none).
     pub fn push(&mut self, hr: f64) {
         self.invalid_run = if hr_valid(hr) {
             0
         } else {
-            self.invalid_run.saturating_add(1)
+            (self.invalid_run + 1).min(HR_LOSS_WINDOW_S)
         };
     }
     /// Whether HR is lost now: `engine_lost` (the engine's HR-loss state) or the last
@@ -157,13 +178,17 @@ pub struct UntilEvaluator {
     loss: HrLoss,
 }
 impl UntilEvaluator {
-    /// A fresh, unlatched evaluator for `group`'s instance.
+    /// A fresh, unlatched evaluator for `group`'s instance. `loss` is the ride's HR-loss
+    /// window at the instance's start ([`HrLoss`]): the window spans the last
+    /// [`HR_LOSS_WINDOW_S`] riding seconds of the ride, so riding seconds before the set
+    /// count toward a loss at its decision points (ADR-0010 §2.5); [`HrLoss::default`]
+    /// before the ride's first riding second.
     ///
     /// # Errors
     ///
     /// [`CompileError::Resolve`] if the trigger still references a variable (a compiled
     /// group's values are resolved), [`CompileError::NonFinite`] if its bpm is not finite.
-    pub fn new(group: &RangedGroup) -> Result<Self, CompileError> {
+    pub fn new(group: &RangedGroup, loss: HrLoss) -> Result<Self, CompileError> {
         let Trigger::HrAtLeast { bpm } = &group.trigger;
         let bpm = match bpm {
             Num::Lit(v) if v.is_finite() => *v,
@@ -181,7 +206,7 @@ impl UntilEvaluator {
             run: 0,
             latch: None,
             riding: 0,
-            loss: HrLoss::default(),
+            loss,
         })
     }
 

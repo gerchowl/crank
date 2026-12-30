@@ -43,7 +43,7 @@ fn group(min: usize, max: usize) -> RangedGroup {
     }
 }
 fn evaluator(min: usize, max: usize) -> UntilEvaluator {
-    UntilEvaluator::new(&group(min, max)).expect("literal trigger")
+    UntilEvaluator::new(&group(min, max), HrLoss::default()).expect("literal trigger")
 }
 fn work(hr: f64, rep: usize) -> Second {
     Second::Riding {
@@ -78,11 +78,20 @@ struct Ridden {
 /// HR from `hr(riding_second)`, asking the evaluator at each decision point. A block is
 /// entered only if no decision before it ended the set.
 fn ride(c: &CompiledWorkout, hr: impl Fn(u32) -> f64, engine_lost: impl Fn(u32) -> bool) -> Ridden {
+    ride_from(c, HrLoss::default(), hr, engine_lost)
+}
+/// [`ride`], with `prior` the ride's HR-loss window when the set starts.
+fn ride_from(
+    c: &CompiledWorkout,
+    prior: HrLoss,
+    hr: impl Fn(u32) -> f64,
+    engine_lost: impl Fn(u32) -> bool,
+) -> Ridden {
     assert_eq!(c.ranged_groups.len(), 1, "one ranged instance");
     let g = &c.ranged_groups[0];
     let points = DecisionPoints::new(g, &c.blocks);
     let span = points.span();
-    let mut ev = UntilEvaluator::new(g).expect("compiled trigger");
+    let mut ev = UntilEvaluator::new(g, prior).expect("compiled trigger");
     let mut entered = Vec::new();
     let mut second = 0_u32;
     let mut from = span.start;
@@ -443,6 +452,42 @@ fn hr_loss_window_is_ten_riding_seconds_without_a_valid_one() {
 }
 
 #[test]
+fn hr_lost_before_the_set_counts_at_its_first_decision() {
+    // The window is the ride's last 10 riding seconds (#837 ruling): a strap already dead
+    // before a set of 6 s reps ends it at rep 1, not after 10 s of the set (rep 2).
+    let c = compile("1..5x[hr>=170](6s 120%)");
+    let dead = HrLoss::after_invalid(HR_LOSS_WINDOW_S);
+    let r = ride_from(&c, dead, |_| f64::NAN, never_lost);
+    assert_eq!(
+        (r.reps, r.reason, r.entered.len()),
+        (1, EndReason::SignalLost, 1)
+    );
+    // 4 dead seconds before the set + 6 in rep 1 = 10: lost at rep 1 too.
+    let r = ride_from(&c, HrLoss::after_invalid(4), |_| f64::NAN, never_lost);
+    assert_eq!((r.reps, r.reason), (1, EndReason::SignalLost));
+    // 3 + 6 = 9: not yet; rep 2's decision has 15 and ends there.
+    let r = ride_from(&c, HrLoss::after_invalid(3), |_| f64::NAN, never_lost);
+    assert_eq!((r.reps, r.reason), (2, EndReason::SignalLost));
+    // A fresh window (the ride's start) needs 10 seconds of the set itself.
+    let r = ride(&c, |_| f64::NAN, never_lost);
+    assert_eq!((r.reps, r.reason), (2, EndReason::SignalLost));
+}
+
+#[test]
+fn hr_loss_saturates_at_the_window() {
+    assert_eq!(
+        HrLoss::after_invalid(u32::MAX),
+        HrLoss::after_invalid(HR_LOSS_WINDOW_S)
+    );
+    assert_eq!(HrLoss::after_invalid(3).invalid_seconds(), 3);
+    let mut loss = HrLoss::default();
+    for _ in 0..HR_LOSS_WINDOW_S + 5 {
+        loss.push(f64::NAN);
+    }
+    assert_eq!(loss, HrLoss::after_invalid(HR_LOSS_WINDOW_S));
+}
+
+#[test]
 fn hr_validity() {
     assert!(hr_valid(60.0));
     for bad in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 0.0, -5.0] {
@@ -457,13 +502,16 @@ fn an_unresolved_or_non_finite_trigger_is_refused() {
         bpm: Num::var("hrv"),
     };
     assert!(matches!(
-        UntilEvaluator::new(&g),
+        UntilEvaluator::new(&g, HrLoss::default()),
         Err(CompileError::Resolve(_))
     ));
     g.trigger = Trigger::HrAtLeast {
         bpm: Num::Lit(f64::NAN),
     };
-    assert_eq!(UntilEvaluator::new(&g), Err(CompileError::NonFinite));
+    assert_eq!(
+        UntilEvaluator::new(&g, HrLoss::default()),
+        Err(CompileError::NonFinite)
+    );
 }
 
 // ---- Properties (§4.2) -------------------------------------------------------------------
@@ -483,12 +531,16 @@ fn second(max: usize) -> impl Strategy<Value = Second> {
     ]
 }
 fn set() -> impl Strategy<Value = (usize, usize, Vec<Second>)> {
-    (1_usize..5, 1_usize..5).prop_flat_map(|(min, extra)| {
+    set_of(120)
+}
+/// A set `min..max` and fewer than `len` of its seconds.
+fn set_of(len: usize) -> impl Strategy<Value = (usize, usize, Vec<Second>)> {
+    (1_usize..5, 1_usize..5).prop_flat_map(move |(min, extra)| {
         let max = min + extra;
         (
             Just(min),
             Just(max),
-            prop::collection::vec(second(max), 0..120),
+            prop::collection::vec(second(max), 0..len),
         )
     })
 }
@@ -556,6 +608,41 @@ proptest! {
                 prop_assert_eq!(v, Verdict::End(EndReason::SignalLost));
             } else if k < max {
                 prop_assert_eq!(v, Verdict::Continue);
+            }
+        }
+    }
+
+    #[test]
+    fn seconds_before_the_set_count_as_if_fed(
+        // Short sets: a valid second in the set masks what came before it.
+        (min, max, seconds) in set_of(12),
+        before in prop::collection::vec(prop_oneof![4 => Just(f64::NAN), 1 => 60.0..200.0_f64], 0..30),
+    ) {
+        // The window handed in at the set's start gives the same verdicts as an evaluator fed
+        // those preceding riding seconds itself (as seconds it never watches: nothing before
+        // the set can latch), up to the latch's second index.
+        let mut prior = HrLoss::default();
+        for &hr in &before {
+            prior.push(hr);
+        }
+        let mut handed = UntilEvaluator::new(&group(min, max), prior).expect("literal");
+        let mut fed = evaluator(min, max);
+        for &hr in &before {
+            fed.feed(Second::Riding { hr, rep: 0, work: false });
+        }
+        feed_all(&mut handed, &seconds);
+        feed_all(&mut fed, &seconds);
+        let offset = u32::try_from(before.len()).unwrap();
+        let shift = |v: Verdict| match v {
+            Verdict::End(EndReason::ConditionMet(l)) => {
+                Verdict::End(EndReason::ConditionMet(Latch { second: l.second + offset, ..l }))
+            }
+            other => other,
+        };
+        prop_assert_eq!(handed.hr_lost(false), fed.hr_lost(false));
+        for rep in 0..max {
+            for lost in [false, true] {
+                prop_assert_eq!(shift(handed.decide(rep, lost)), fed.decide(rep, lost));
             }
         }
     }
