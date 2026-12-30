@@ -111,7 +111,7 @@ function byTree(
 }
 
 /**
- * The spans `workout_get` answers for a stored tree: its printed text's (library.rs `Library::detail`, ADR-0011 §2.3).
+ * The spans `workout_get` answers for a stored tree: its printed text's, as ADR-0011 §2.3 says (library.rs `Library::detail`).
  */
 export function printedSpans(
   nodes: readonly WorkoutNode[],
