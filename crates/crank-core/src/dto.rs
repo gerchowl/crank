@@ -6,7 +6,7 @@ use crank_domain::workout::{
     CompileError, CompiledWorkout, DslError, FlatBlock, Phase, Severity, Unit, ValidationIssue,
     ValidationKind, VarDecl, Workout, WorkoutNode, print_expr, var_values,
 };
-use crank_engine::{LinkStatus, StreamStatus};
+use crank_engine::{LinkStatus, StreamStatus, Tuning};
 use crank_store::Proposal;
 use serde::{Deserialize, Serialize};
 
@@ -682,6 +682,10 @@ pub struct RidePlan {
     /// and the stored ride (`ride.athlete_json`) agree; the HR zone uses only its measured
     /// (non-prior) LTHR, else HR max (`AthleteSnapshot::hr_refs`).
     pub athlete: AthleteSnapshotView,
+    /// The rider tuning frozen at the load (ADR-0001 §7.2): the defaults, then the stored
+    /// setting `"tuning"`, the values the ride's engine runs with. The ride screen names its
+    /// ERG re-engage cadence from it, never from the defaults (#611).
+    pub tuning: Tuning,
 }
 
 /// A row id of the athlete model as it crosses: `athlete_estimate.id` and

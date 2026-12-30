@@ -308,6 +308,10 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Fixed
 
+- The ride screen's "ERG released — spin up to N rpm" banner names the loaded ride's own re-engage cadence, from the
+  tuning frozen at its load, not the default 45 rpm: `RidePlan` (the `ride_plan` answer) carries `tuning`, the
+  defaults then the stored setting `"tuning"` that the engine runs with (ADR-0001 §7.2). Until the plan has arrived
+  the line says "spin up" with no number ([#611](https://github.com/gerchowl/crank/issues/611))
 - A page 71 that reaches the FE-C connect after its observe step but before `Link(Ready)` is ignored, like any later
   copy of the step's reply: it describes the trainer before this connect and is reported only through `ConnectEcho`,
   never as an `Observed` of the new link (ADR-0002 §6.1.1) ([#811](https://github.com/gerchowl/crank/issues/811))

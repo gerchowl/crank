@@ -2463,6 +2463,7 @@ impl Core {
             workout,
             compiled,
             athlete,
+            tuning,
         });
         self.0.ui.install(RideSlot::new(
             ride_id.clone(),
@@ -4076,8 +4077,15 @@ mod tests {
             assert!(core.ride_status().await.unwrap().load.is_none());
         }
         // a partial stored layer over the defaults
-        store(r#"{"v":1,"erg":{"releaseRpm":25,"releaseEnabled":true}}"#);
-        core.ride_load(None).await.unwrap();
+        store(r#"{"v":1,"erg":{"releaseRpm":25,"reengageRpm":60,"releaseEnabled":true}}"#);
+        let loaded = core.ride_load(None).await.unwrap();
+        // the plan carries the tuning the engine runs with, the stored layer over the
+        // defaults (#611: the ERG-released banner names its re-engage cadence)
+        let plan = core.ride_plan(loaded.ride_id.clone()).await.unwrap();
+        let mut want = Tuning::default();
+        want.erg.release_rpm = 25;
+        want.erg.reengage_rpm = 60;
+        assert_eq!(plan.tuning, want);
         core.ride_end().await.unwrap();
     }
 

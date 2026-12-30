@@ -44,6 +44,7 @@ import type {
   RideView,
   StreamFollowing,
   StreamStatus,
+  Tuning,
   WorkoutBlock,
   WorkoutDetail,
 } from "../bindings";
@@ -292,9 +293,10 @@ function Pill({
  * The workout the screen draws (profile, blocks, targets, name, FTP) and the athlete model it is ridden at. Once a ride
  * is installed both are that ride's own, as the core loaded it (`ride_plan` by the frame's ride id, #110): editing or
  * deleting the library workout afterwards changes nothing here, the blocks are the ones the engine runs, and the HR
- * zone reads the snapshot frozen at the load, never Settings (ADR-0009 §2.1.4). A free ride is asked too: it has no
- * workout to draw, but it has a snapshot. Before that, while the load runs, the workout is the library's the rider asked
- * for (`workout_get`), for the Ready sheet's loading state, and there is no snapshot yet.
+ * zone reads the snapshot frozen at the load, never Settings (ADR-0009 §2.1.4); the ERG-released banner reads the
+ * tuning frozen with it (ADR-0001 §7.2, #611). A free ride is asked too: it has no workout to draw, but it has a snapshot
+ * and a tuning. Before that, while the load runs, the workout is the library's the rider asked for (`workout_get`), for
+ * the Ready sheet's loading state, and there is no snapshot or tuning yet.
  */
 function usePlan(
   rideId: string | null,
@@ -302,11 +304,13 @@ function usePlan(
 ): {
   detail: Pick<WorkoutDetail, "workout" | "compiled"> | null;
   athlete: AthleteSnapshotView | null;
+  tuning: Tuning | null;
 } {
   const [plan, setPlan] = useState<{
     detail: Pick<WorkoutDetail, "workout" | "compiled"> | null;
     athlete: AthleteSnapshotView | null;
-  }>({ detail: null, athlete: null });
+    tuning: Tuning | null;
+  }>({ detail: null, athlete: null, tuning: null });
   useEffect(() => {
     if (rideId === null && workoutId === null) return;
     let live = true;
@@ -316,12 +320,13 @@ function usePlan(
           setPlan({
             detail: workoutId === null ? null : r.data,
             athlete: r.data.athlete,
+            tuning: r.data.tuning,
           });
       });
     else
       void commands.workoutGet(workoutId!).then((r) => {
         if (live && r.status === "ok")
-          setPlan({ detail: r.data, athlete: null });
+          setPlan({ detail: r.data, athlete: null, tuning: null });
       });
     return () => {
       live = false;
@@ -401,7 +406,7 @@ function Screen({
   const cadence = ride?.live.cadenceRpm ?? null;
   const hr = ride?.live.hrBpm ?? null;
   // A free ride has no workout to draw, only its snapshot; a ride whose workout is not known (`plan` null) asks nothing.
-  const { detail, athlete } = usePlan(
+  const { detail, athlete, tuning } = usePlan(
     plan !== null ? (ride?.id ?? null) : null,
     plan?.workoutId ?? null,
   );
@@ -586,6 +591,7 @@ function Screen({
     userPaused,
     free: free === true,
     commanded: status?.commanded,
+    reengageRpm: tuning?.erg.reengageRpm ?? null,
     clock,
   });
   const bannerList = ready
