@@ -1,6 +1,6 @@
 # ADR-0010: Workout language: keep the declarative DSL (no script layer); ranged repeats that end on a ride-time condition
 
-- **Status:** Accepted (owner, 2026-11-27: items 1–12 approved as written; item 13, the cadence trigger, declined for v1); domain part implemented (#746: grammar, tree, compile at the maximum, ranges, validations), evaluator, engine, app and analysis not yet (#747–#750)
+- **Status:** Accepted (owner, 2026-11-27: items 1–12 approved as written; item 13, the cadence trigger, declined for v1); domain part implemented (#746: grammar, tree, compile at the maximum, ranges, validations; #747: the `workout::until` evaluator), engine, app and analysis not yet (#748–#750)
 - **Date:** 2026-11-27
 - **Issue:** #736
 - **Related:** `docs/DSL.md` (grammar), ADR-0008 (variables, pinned ramps; accepted, not implemented), ADR-0009 (analysis,
@@ -361,6 +361,16 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   block boundary: the target moves through the eased ERG target (DESIGN §19, #585), compliance and settle restart per
   block (ADR-0002 §7.8), and the soft start is not involved (it belongs to start, resume and reconnect, §7.5). A trainer
   dropout during a ranged set follows ADR-0002 §6 and §7.5 unchanged. The set's trigger watches HR, not the trainer.
+- **The evaluator as implemented (#747)**, `crank_domain::workout::until`: `UntilEvaluator::feed(Second)` takes
+  `Riding { hr, rep, work }` or `Paused` and returns `Status::Running(n)` / `Status::Latched(Latch)` (the latching
+  second's index among the instance's riding seconds and its HR); `decide(rep, engine_lost)` returns
+  `Verdict::Continue | End(EndReason)`; `DecisionPoints` gives the block whose entry takes each rep's decision (§2.5),
+  as a block index, so a decision is due when the ride crosses it even if skips or suppressions removed blocks in
+  between. Readings of the rules above, each stated in the rustdoc: a valid HR second is a finite, positive bpm; the
+  10 s loss window counts riding seconds (a paused second is neither valid nor invalid, §2.5 "Pause") from the
+  instance's first; at a decision point a latch is reported as `condition_met` even at `max` (it carries the "reps to
+  trigger" of §2.10), and loss as `signal_lost` only before `max`. `hr_valid` and `HrLoss` are the helpers #224's
+  `hr<` step end shares.
 - **Order of work this needs:** #240 (overlay engine step) and #224 (open-ended end rules) come first. The `hr<` step
   end of #224 and this evaluator share the HR-validity and loss rules, so #224 adopts §2.4's validity definition.
 

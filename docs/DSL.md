@@ -10,8 +10,10 @@ the neighbouring block (`ramp auto-75%`, ADR-0008 §2.1–§2.5, #743) are imple
 [Auto ramps](#auto-ramps).
 Ranged repeats that end on a ride-time HR condition (`3..10x[hr>=170](…)`, [ADR-0010](adr/0010-workout-language-ranged-repeats.md),
 #736) are implemented in the domain (#746): grammar, tree, compiling at the maximum, the length and TSS ranges and their
-errors; see [Ranged repeats](#ranged-repeats). A ranged set does not yet end on its condition during a ride: the
-evaluator, the engine, the app and the analysis are #747–#750, so until #748 a ranged set rides all its `max` reps.
+errors; see [Ranged repeats](#ranged-repeats), and the condition's evaluator `workout::until` (#747: the 5 s hold, the
+latch, the decision points and the HR-loss rule, ADR-0010 §2.4, §2.5, §2.7). A ranged set does not yet end on its
+condition during a ride: the engine, the app and the analysis are #748–#750, so until #748 a ranged set rides all its
+`max` reps.
 
 ```text
 "Warm-up" 8m ramp 45-75% 90rpm

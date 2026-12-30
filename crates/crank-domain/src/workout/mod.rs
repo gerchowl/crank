@@ -12,6 +12,7 @@ pub use compile::{
 };
 pub use compiled::*;
 mod tree;
+pub mod until;
 mod vars;
 pub use tree::{TreeError, find_node, re_id};
 pub use vars::{
