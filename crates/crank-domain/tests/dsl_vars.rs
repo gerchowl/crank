@@ -4,7 +4,7 @@ use crank_domain::route::parse_grade_profile;
 use crank_domain::workout::{
     CompileError, CompileOptions, DslDoc, DslError, DslErrorKind as K, Expr, MAX_EXPRESSION_DEPTH,
     MAX_VARIABLE_NAME, MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode,
-    ResolveError, StepEnd, StepNode, Unit, VarDecl, VarValue, Workout, WorkoutNode,
+    ResolveError, StepEnd, StepNode, Trigger, Unit, Until, VarDecl, VarValue, Workout, WorkoutNode,
     compile_workout, inline_var, parse_dsl, print_dsl, resolve_vars, var_values,
 };
 use proptest::prelude::*;
@@ -790,6 +790,7 @@ fn a_tree_with_a_mismatched_type_is_a_typed_compile_refusal() {
                 pct_per_rep: None,
             }),
             skip_last_rest: None,
+            until: None,
         })],
     );
     assert!(matches!(
@@ -970,6 +971,7 @@ fn resolve_vars_checks_declarations_as_the_parser_does() {
                 children: vec![step(time(), pct(50.0))],
                 progression: None,
                 skip_last_rest: None,
+                until: None,
             })],
         ))
     };
@@ -994,6 +996,8 @@ struct Pool {
     watts: Vec<(String, u32)>,
     secs: Vec<(String, u32)>,
     counts: Vec<String>,
+    /// The count variables with their whole values, for rep ranges (ADR-0010 §2.2).
+    count_values: Vec<(String, u32)>,
     prog_watts: Vec<String>,
     prog_pct: Vec<String>,
 }
@@ -1016,6 +1020,10 @@ impl Pool {
             watts,
             secs: by_unit[2].clone(),
             counts: names(&by_unit[3]),
+            count_values: by_unit[3]
+                .iter()
+                .map(|(n, v)| (n.clone(), v / 1000))
+                .collect(),
         }
     }
 }
@@ -1437,14 +1445,26 @@ fn nodes(pool: &Pool) -> BoxedStrategy<Vec<WorkoutNode>> {
             pct_per_rep: p,
         })
     });
+    let range = ranges(pool);
     leaf.prop_recursive(3, 32, 3, move |inner| {
         (
             count.clone(),
             proptest::collection::vec(inner, 1..=3),
             progression.clone(),
             any::<bool>(),
+            range.clone(),
         )
-            .prop_map(|(count, children, progression, skip)| {
+            .prop_map(|(count, children, progression, skip, range)| {
+                let (count, until) = match range {
+                    Some((min, max, bpm)) => (
+                        max,
+                        Some(Until {
+                            min,
+                            trigger: Trigger::HrAtLeast { bpm },
+                        }),
+                    ),
+                    None => (count, None),
+                };
                 WorkoutNode::Repeat(RepeatNode {
                     id: "r".into(),
                     label: None,
@@ -1452,10 +1472,65 @@ fn nodes(pool: &Pool) -> BoxedStrategy<Vec<WorkoutNode>> {
                     children,
                     progression,
                     skip_last_rest: skip.then_some(true),
+                    until,
                 })
             })
     })
     .prop_map(|n| vec![n])
+    .boxed()
+}
+/// An optional rep range `(min, max, bpm)` with `min < max` (ADR-0010 §2.3): literals, or
+/// count variables at either end or both, and a literal or variable bpm.
+fn ranges(pool: &Pool) -> BoxedStrategy<Option<(Num, Num, Num)>> {
+    let lit = |v: u32| Num::Lit(f64::from(v));
+    let mut bounds: Vec<BoxedStrategy<(Num, Num)>> = vec![
+        (1..=3u32, 1..=3u32)
+            .prop_map(move |(a, b)| (lit(a), lit(a + b)))
+            .boxed(),
+    ];
+    let vals = pool.count_values.clone();
+    if !vals.is_empty() {
+        bounds.push(
+            (proptest::sample::select(vals.clone()), 1..=3u32)
+                .prop_map(move |((n, v), b)| (Num::var(n), lit(v + b)))
+                .boxed(),
+        );
+        let above_one: Vec<_> = vals.iter().filter(|(_, v)| *v >= 2).cloned().collect();
+        if !above_one.is_empty() {
+            bounds.push(
+                (proptest::sample::select(above_one), any::<u32>())
+                    .prop_map(move |((n, v), m)| (lit(1 + m % (v - 1)), Num::var(n)))
+                    .boxed(),
+            );
+        }
+        let pairs: Vec<_> = vals
+            .iter()
+            .flat_map(|a| {
+                vals.iter()
+                    .filter(|b| a.1 < b.1)
+                    .map(move |b| (a.0.clone(), b.0.clone()))
+            })
+            .collect();
+        if !pairs.is_empty() {
+            bounds.push(
+                proptest::sample::select(pairs)
+                    .prop_map(|(a, b)| (Num::var(a), Num::var(b)))
+                    .boxed(),
+            );
+        }
+    }
+    let bpm: BoxedStrategy<Num> = if pool.counts.is_empty() {
+        (100..=200u32).prop_map(lit).boxed()
+    } else {
+        prop_oneof![
+            (100..=200u32).prop_map(lit),
+            proptest::sample::select(pool.counts.clone()).prop_map(Num::var)
+        ]
+        .boxed()
+    };
+    proptest::option::of(
+        (proptest::strategy::Union::new(bounds), bpm).prop_map(|((min, max), bpm)| (min, max, bpm)),
+    )
     .boxed()
 }
 fn document() -> impl Strategy<Value = DslDoc> {

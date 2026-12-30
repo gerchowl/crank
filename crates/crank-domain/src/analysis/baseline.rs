@@ -212,6 +212,7 @@ mod tests {
             dur_range_s: None,
             pinned_from: false,
             pinned_to: false,
+            ranged: None,
         }
     }
     fn erg(p: f64, hr: f64, block: u32, class: ComplianceClass) -> RecordSecond {

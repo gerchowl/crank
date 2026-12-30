@@ -165,6 +165,7 @@ fn nest(depth: usize) -> Vec<WorkoutNode> {
             children: nodes,
             progression: None,
             skip_last_rest: None,
+            until: None,
         })];
     }
     nodes
@@ -237,6 +238,7 @@ fn arb_tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
                     children,
                     progression: None,
                     skip_last_rest: skip.then_some(true),
+                    until: None,
                 })
             })
     });

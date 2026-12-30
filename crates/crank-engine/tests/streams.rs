@@ -56,6 +56,7 @@ fn work(dur_s: f64) -> FlatBlock {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     }
 }
 async fn launch(dur_s: f64) -> (EngineHandle, Arc<Mutex<Vec<u32>>>) {

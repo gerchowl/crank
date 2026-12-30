@@ -23,6 +23,7 @@ fn block(w: f64, dur_s: f64) -> FlatBlock {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     }
 }
 fn ftp(w: f64) -> AthleteSnapshot {
@@ -78,6 +79,8 @@ fn record(store: &Arc<Store>, id: &str, blocks: Vec<FlatBlock>, rows: &[SecondRo
                 intensity_factor: 0.,
                 time_in_zone_s: [0; 7],
                 issues: vec![],
+                tss_range: None,
+                ranged_groups: Vec::new(),
             },
             athlete: ftp(at),
             trainer_device_id: None,
@@ -258,6 +261,8 @@ async fn a_recovered_ride_is_analysed_and_an_empty_record_is_not_a_failure() {
                     intensity_factor: 0.,
                     time_in_zone_s: [0; 7],
                     issues: vec![],
+                    tss_range: None,
+                    ranged_groups: Vec::new(),
                 },
                 athlete: ftp(250.),
                 trainer_device_id: None,

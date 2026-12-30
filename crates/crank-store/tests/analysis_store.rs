@@ -197,6 +197,7 @@ fn block(w: f64) -> FlatBlock {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     }
 }
 fn analysis(watts: f64) -> RideAnalysis {

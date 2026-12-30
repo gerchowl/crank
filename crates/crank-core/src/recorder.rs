@@ -231,6 +231,7 @@ mod tests {
             dur_range_s: None,
             pinned_from: false,
             pinned_to: false,
+            ranged: None,
         }
     }
     fn meta(blocks: Vec<FlatBlock>) -> RideMeta {
@@ -251,6 +252,8 @@ mod tests {
                 intensity_factor: 0.0,
                 time_in_zone_s: [0; 7],
                 issues: vec![],
+                tss_range: None,
+                ranged_groups: Vec::new(),
             },
             athlete: AthleteSnapshot::default(),
             trainer_device_id: None,

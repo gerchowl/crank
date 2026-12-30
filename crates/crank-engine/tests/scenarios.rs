@@ -98,6 +98,7 @@ fn block(dur_s: f64, w: f64, phase: Phase) -> FlatBlock {
         dur_range_s: None,
         pinned_from: false,
         pinned_to: false,
+        ranged: None,
     }
 }
 async fn launch(blocks: Vec<FlatBlock>, faults: Vec<SimFault>) -> Ride {

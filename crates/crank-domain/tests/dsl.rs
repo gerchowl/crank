@@ -1,7 +1,8 @@
 //! Frozen TypeScript DSL parity and the reference tests (ADR-0001 §3).
 use crank_domain::workout::{
     Cadence, DslError, DslErrorKind as K, Num, OnUnreachable, PowerTarget, Progression, RepeatNode,
-    StepEnd, StepNode, WorkoutNode, format_duration, parse_dsl, parse_duration_word, print_dsl,
+    StepEnd, StepNode, Trigger, Until, WorkoutNode, format_duration, parse_dsl,
+    parse_duration_word, print_dsl,
 };
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -34,6 +35,24 @@ fn without_ids(nodes: &[WorkoutNode]) -> Value {
     let mut value = serde_json::to_value(nodes).expect("serializable workout");
     strip(&mut value);
     value
+}
+
+/// `nodes` as the frozen mock shapes them: it has no ranged repeats (ADR-0010), so the Rust
+/// contract's always-written `until: null` is not one of its fields.
+fn frozen_shape(mut nodes: Value) -> Value {
+    fn strip(value: &mut Value) {
+        for node in value.as_array_mut().expect("workout node array") {
+            let obj = node.as_object_mut().expect("workout node object");
+            if obj.get("until") == Some(&Value::Null) {
+                obj.remove("until");
+            }
+            if let Some(children) = obj.get_mut("children") {
+                strip(children);
+            }
+        }
+    }
+    strip(&mut nodes);
+    nodes
 }
 
 // The frozen mock omits optional properties; ADR-0001 §4 requires null in the
@@ -259,7 +278,7 @@ fn frozen_vectors() {
             let mut expected = case["output"]["nodes"].clone();
             contract_options(&mut expected);
             parity(
-                &without_ids(&nodes),
+                &frozen_shape(without_ids(&nodes)),
                 &expected,
                 &output_shape["fields"]["nodes"],
                 defs,
@@ -497,14 +516,17 @@ fn tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
                 pct_per_rep: Some(Num::from(f64::from(p) / 10.0))
             }),
         ]);
+        // A ranged repeat (ADR-0010 §2.3): `min` below the count, an integer bpm.
+        let until = proptest::option::of((any::<u32>(), 100..=200u32));
         (
             1..=12u32,
             proptest::collection::vec(inner, 1..=4),
             label(),
             progression,
             any::<bool>(),
+            until,
         )
-            .prop_map(|(count, children, label, progression, skip)| {
+            .prop_map(|(count, children, label, progression, skip, until)| {
                 WorkoutNode::Repeat(RepeatNode {
                     id: "r".into(),
                     count: Num::from(f64::from(count)),
@@ -512,6 +534,12 @@ fn tree() -> impl Strategy<Value = Vec<WorkoutNode>> {
                     label,
                     progression,
                     skip_last_rest: skip.then_some(true),
+                    until: until.filter(|_| count > 1).map(|(m, bpm)| Until {
+                        min: Num::from(f64::from(1 + m % (count - 1))),
+                        trigger: Trigger::HrAtLeast {
+                            bpm: Num::from(f64::from(bpm)),
+                        },
+                    }),
                 })
             })
     });

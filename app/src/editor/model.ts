@@ -188,6 +188,8 @@ export const wrapNode = (
       children: [l[i]!],
       progression: null,
       skipLastRest: null,
+      // A fixed count; the core writes `until` on every repeat (ADR-0010 §2.3).
+      until: null,
     },
     ...l.slice(i + 1),
   ]);
