@@ -22,6 +22,7 @@ import type {
   CompiledView,
   DslParse,
   DslProblem,
+  NodeSpan,
   VarDecl,
   Workout,
   WorkoutNode,
@@ -29,13 +30,15 @@ import type {
 import drafts from "../../../crates/crank-core/tests/fixtures/editor.json";
 
 /**
- * A tree's answers: its declarations, its nodes, its printed text, its compiled view or the compiler's refusal, and
- * with declarations what Inline gives for each (editor_fixture.rs `tree`).
+ * A tree's answers: its declarations, its nodes, its printed text with its nodes' spans in that text (what
+ * `workout_get` answers beside it, ADR-0011 §2.3; absent when the printed text does not read back), its compiled view
+ * or the compiler's refusal, and with declarations what Inline gives for each (editor_fixture.rs `tree`).
  */
 type Tree = {
   vars: VarDecl[];
   nodes: WorkoutNode[];
   printed: string;
+  printedSpans?: NodeSpan[];
   inline?: Record<string, { vars: VarDecl[]; nodes: WorkoutNode[] }>;
 } & ({ compiled: CompiledView } | { refused: ApiError });
 /**
@@ -44,7 +47,9 @@ type Tree = {
  * with the problem of parsing that text back.
  */
 export type Draft = { text: string; ftp: number } & (
-  { problem: DslProblem } | Tree | ({ problem: DslProblem } & Tree)
+  | { problem: DslProblem }
+  | (Tree & { spans: NodeSpan[] })
+  | ({ problem: DslProblem } & Tree)
 );
 /** The drafts by name (the `DRAFTS` of crates/crank-core/tests/editor_fixture.rs). */
 export const DRAFTS = drafts as unknown as Record<string, Draft>;
@@ -105,6 +110,21 @@ function byTree(
   return d;
 }
 
+/**
+ * The spans `workout_get` answers for a stored tree: its printed text's (library.rs `Library::detail`, ADR-0011 §2.3).
+ */
+export function printedSpans(
+  nodes: readonly WorkoutNode[],
+  vars: readonly VarDecl[],
+): NodeSpan[] {
+  const d = byTree(nodes, vars);
+  if (d.printedSpans === undefined)
+    throw new Error(
+      `fixture: the printed text ${JSON.stringify(d.printed)} does not read back`,
+    );
+  return d.printedSpans;
+}
+
 /** The core's editor commands, with a fresh `dsl-<n>` id per parsed node as the core gives (core.rs `Core::parse_dsl`). */
 export function editorCommands() {
   let n = 0;
@@ -122,7 +142,12 @@ export function editorCommands() {
         );
       return "problem" in d
         ? { outcome: "invalid", problem: d.problem }
-        : { outcome: "parsed", nodes: reId(d.nodes, fresh), vars: d.vars };
+        : {
+            outcome: "parsed",
+            nodes: reId(d.nodes, fresh),
+            vars: d.vars,
+            spans: d.spans,
+          };
     },
     print_dsl(vars: VarDecl[], nodes: WorkoutNode[]): string {
       return byTree(nodes, vars).printed;

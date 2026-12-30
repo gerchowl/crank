@@ -8,11 +8,12 @@
 //! frozen one for `ride_load`. Its FTP, HR max, resting HR and weight are used; an HR-bearing step
 //! at an HR value that is not measured carries a warning naming it. A stored tree's own `ftp`
 //! (`workout.ftp_at_creation`) is informative only.
-use crate::dto::{CompiledView, WorkoutDetail, WorkoutDraft, WorkoutSummary};
+use crate::dto::{CompiledView, NodeSpan, WorkoutDetail, WorkoutDraft, WorkoutSummary};
 use crate::error::{ApiError, ErrorCode};
 use crank_domain::athlete::AthleteSnapshot;
 use crank_domain::workout::{
-    CompileOptions, CompiledWorkout, Severity, Workout, compile_workout, parse_dsl, print_dsl,
+    CompileOptions, CompiledWorkout, Severity, Workout, compile_workout, node_spans, parse_dsl,
+    print_dsl,
 };
 use crank_store::{Store, StoredWorkout, WorkoutTreeJson};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -236,10 +237,12 @@ impl Library {
         }
         Ok(out)
     }
-    /// One workout with its canonical text and compiled view, at `at`.
+    /// One workout with its canonical text, the head span of each node in that text (ADR-0011
+    /// §2.3) and its compiled view, at `at`.
     ///
     /// # Errors
-    /// As [`Library::get`]; `Internal` if a block index exceeds `u32`.
+    /// As [`Library::get`]; `Internal` if a block index or a span exceeds `u32`, or if the
+    /// printed text does not read back, which a printed tree always does (docs/DSL.md).
     pub(crate) fn detail(
         &self,
         store: &Store,
@@ -247,8 +250,16 @@ impl Library {
         at: &CompileAt,
     ) -> Result<WorkoutDetail, ApiError> {
         let e = self.get(store, id, at)?;
+        let dsl = print_dsl(&e.workout.vars, &e.workout.nodes);
+        let spans = node_spans(&dsl).map_err(|err| {
+            ApiError::new(
+                ErrorCode::Internal,
+                format!("workout {id:?}: its printed text does not read back: {err}"),
+            )
+        })?;
         Ok(WorkoutDetail {
-            dsl: print_dsl(&e.workout.vars, &e.workout.nodes),
+            spans: NodeSpan::all(&spans)?,
+            dsl,
             compiled: CompiledView::new(&e.compiled, at.ftp, &e.workout.vars)?,
             workout: e.workout,
             builtin: e.builtin,

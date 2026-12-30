@@ -15,7 +15,7 @@ import type {
   WorkoutSummary,
 } from "../bindings";
 import { rideView, type UiBackend } from "../stream/uiBackend";
-import { DRAFTS, editorCommands } from "./editorFixture";
+import { DRAFTS, editorCommands, printedSpans } from "./editorFixture";
 export const apiError = (code: string, message: string) => ({ code, message });
 
 export const SUMMARIES: WorkoutSummary[] = [
@@ -75,6 +75,7 @@ export const detail = (
   dsl: "",
   compiled: c,
   builtin: summaries.find((s) => s.id === id)?.builtin ?? false,
+  spans: [],
 });
 export const ERROR_ISSUE: WorkoutIssue = {
   kind: "invalid_ftp",
@@ -272,6 +273,7 @@ export function install(over: Partial<Backend> = {}): Backend {
       dsl: editor.print_dsl(draft.vars, draft.nodes),
       compiled: c,
       builtin: false,
+      spans: printedSpans(draft.nodes, draft.vars),
     };
     b.compiled[saved] = c;
     const summary: WorkoutSummary = {
@@ -306,6 +308,11 @@ export function install(over: Partial<Backend> = {}): Backend {
         if (tree === undefined) return d;
         if (!("compiled" in tree))
           throw new Error(`fixture: draft ${b.trees[id]} does not compile`);
+        // workout_get's spans are its printed text's (library.rs `Library::detail`).
+        if (tree.printedSpans === undefined)
+          throw new Error(
+            `fixture: draft ${b.trees[id]}'s printed text does not read back`,
+          );
         return {
           workout: {
             ...d.workout,
@@ -316,6 +323,7 @@ export function install(over: Partial<Backend> = {}): Backend {
           dsl: tree.printed,
           compiled: tree.compiled,
           builtin: d.builtin,
+          spans: tree.printedSpans,
         } satisfies WorkoutDetail;
       }
       case "ride_load": {

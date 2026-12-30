@@ -35,7 +35,8 @@ fn set_age(dir: &Path, age: u32) {
 }
 
 async fn workout(core: &Core, text: &str) -> Workout {
-    let DslParse::Parsed { nodes, vars } = core.parse_dsl(text.into(), 250.).await.expect("parse")
+    let DslParse::Parsed { nodes, vars, .. } =
+        core.parse_dsl(text.into(), 250.).await.expect("parse")
     else {
         panic!("{text} parses");
     };

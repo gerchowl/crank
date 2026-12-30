@@ -3,8 +3,8 @@
 use crate::error::{ApiError, ErrorCode};
 use crank_domain::athlete::{AthleteParam, AthleteSnapshot, Entry, Estimate, Resolved, Source};
 use crank_domain::workout::{
-    CompileError, CompiledWorkout, DslError, FlatBlock, Phase, Severity, Unit, ValidationIssue,
-    ValidationKind, VarDecl, Workout, WorkoutNode, print_expr, var_values,
+    self, CompileError, CompiledWorkout, DslError, FlatBlock, Phase, Severity, Unit,
+    ValidationIssue, ValidationKind, VarDecl, Workout, WorkoutNode, print_expr, var_values,
 };
 use crank_engine::{LinkStatus, StreamStatus, Tuning};
 use crank_store::Proposal;
@@ -426,6 +426,9 @@ pub struct WorkoutDetail {
     pub compiled: CompiledView,
     /// One of crank's own workouts: read-only (`workout_save` and `workout_delete` refuse its id).
     pub builtin: bool,
+    /// The head span of each node of `workout` in `dsl`, in pre-order (ADR-0011 §2.3): the
+    /// editor opens with them, to place compile issues on their block. Empty for no nodes.
+    pub spans: Vec<NodeSpan>,
 }
 
 /// What `workout_save` stores: a workout without its id, which the library owns (#110). The
@@ -618,6 +621,41 @@ impl TryFrom<&DslError> for DslProblem {
     }
 }
 
+/// The UTF-16 span of a node's head in its text (ADR-0011 §2.3): a step from its end token to
+/// its last attribute, its label excluded; a repeat its count and options, not its body. The
+/// boundary owns this type: `crank-domain`'s `NodeSpan` holds `usize`, which TypeScript cannot
+/// carry without precision loss, so it is converted with a checked cast, as `DslProblem`'s span.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct NodeSpan {
+    /// UTF-16 offset of the head in the text, as in JavaScript strings.
+    pub offset: u32,
+    /// Its UTF-16 length.
+    pub length: u32,
+}
+impl TryFrom<&workout::NodeSpan> for NodeSpan {
+    type Error = ApiError;
+    fn try_from(s: &workout::NodeSpan) -> Result<Self, ApiError> {
+        Ok(Self {
+            offset: utf16_u32(s.offset)?,
+            length: utf16_u32(s.length)?,
+        })
+    }
+}
+impl NodeSpan {
+    /// The boundary's spans of `spans`, in their order.
+    ///
+    /// # Errors
+    /// `Internal` if a span exceeds `u32`.
+    pub fn all(spans: &[workout::NodeSpan]) -> Result<Vec<Self>, ApiError> {
+        spans.iter().map(Self::try_from).collect()
+    }
+}
+/// A UTF-16 offset or length of a DSL text as the boundary carries it.
+fn utf16_u32(n: usize) -> Result<u32, ApiError> {
+    u32::try_from(n).map_err(|_| ApiError::new(ErrorCode::Internal, "DSL span exceeds u32"))
+}
+
 /// Answer of `parse_dsl`. A text that does not parse is an answer, not a failed command:
 /// the editor keeps the draft and shows the problem (DESIGN §5.7, #111).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
@@ -632,6 +670,8 @@ pub enum DslParse {
         #[serde(default)]
         #[specta(optional)]
         vars: Vec<VarDecl>,
+        /// The head span of each node, in pre-order of `nodes` (ADR-0011 §2.3).
+        spans: Vec<NodeSpan>,
     },
     /// The text does not parse.
     Invalid {

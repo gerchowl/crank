@@ -1,5 +1,6 @@
-//! The editor fixture (#111): what the core's `parse_dsl`, `print_dsl`, `compile_workout` and
-//! `inline_var` answer for each draft text the app's tests type. The app's mock (`app/src/views/
+//! The editor fixture (#111): what the core's `parse_dsl` (with its node spans, ADR-0011 §2.3),
+//! `print_dsl`, `compile_workout` and `inline_var` answer for each draft text the app's tests
+//! type. The app's mock (`app/src/views/
 //! workoutsBackend.ts`) answers from this file and nothing else, so it can never accept a
 //! text the core refuses, or parse one differently. `CRANK_WRITE_EDITOR_FIXTURE=1` rewrites
 //! it from the core (`just editor-fixture`); otherwise the test fails on any difference.
@@ -229,7 +230,13 @@ async fn entry(core: &Core, text: &str) -> Value {
                 serde_json::to_value(problem).expect("serialisable"),
             );
         }
-        DslParse::Parsed { nodes, vars } => tree(core, vars, nodes, &mut out).await,
+        DslParse::Parsed { nodes, vars, spans } => {
+            out.insert(
+                "spans".into(),
+                serde_json::to_value(spans).expect("serialisable"),
+            );
+            tree(core, vars, nodes, &mut out).await;
+        }
     }
     Value::Object(out)
 }
@@ -238,7 +245,7 @@ async fn entry(core: &Core, text: &str) -> Value {
 /// (a `problem`, or nothing when it parses), then the tree's own answers as a draft's.
 async fn tree_entry(core: &Core, draft: &str, pointer: &str, value: f64) -> Value {
     let (_, text) = DRAFTS.iter().find(|(n, _)| *n == draft).expect("a draft");
-    let DslParse::Parsed { nodes, vars } = core
+    let DslParse::Parsed { nodes, vars, .. } = core
         .parse_dsl((*text).into(), FTP)
         .await
         .expect("parse answers")
@@ -267,8 +274,9 @@ async fn tree_entry(core: &Core, draft: &str, pointer: &str, value: f64) -> Valu
     Value::Object(out)
 }
 
-/// A tree's answers: its declarations, its nodes (ids renamed), its printed text, and its
-/// compiled view or refusal.
+/// A tree's answers: its declarations, its nodes (ids renamed), its printed text with the spans
+/// of its nodes in that text (as `workout_get` answers them beside it, ADR-0011 §2.3; absent
+/// when the printed text does not read back), and its compiled view or refusal.
 async fn tree(
     core: &Core,
     vars: Vec<VarDecl>,
@@ -294,6 +302,16 @@ async fn tree(
     let mut tree = serde_json::to_value(&nodes).expect("serialisable");
     rename(&mut tree, &mut map);
     out.insert("nodes".into(), tree);
+    if let DslParse::Parsed { spans, .. } = core
+        .parse_dsl(printed.clone(), FTP)
+        .await
+        .expect("parse answers")
+    {
+        out.insert(
+            "printedSpans".into(),
+            serde_json::to_value(spans).expect("serialisable"),
+        );
+    }
     out.insert("printed".into(), json!(printed));
     // Inline of each declaration (ADR-0008 §2.12): the tree and declarations it gives, ids as
     // the entry's (Inline keeps every node, so the tree order is the same).

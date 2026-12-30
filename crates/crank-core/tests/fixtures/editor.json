@@ -263,6 +263,58 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%\n5m 50%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      },
+      {
+        "length": 6,
+        "offset": 93
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      },
+      {
+        "length": 6,
+        "offset": 93
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%\n5m 50%",
     "vars": []
   },
@@ -501,6 +553,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n\"Cool-down\" 5m ramp 60-40%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 14,
+        "offset": 38
+      },
+      {
+        "length": 2,
+        "offset": 53
+      },
+      {
+        "length": 7,
+        "offset": 69
+      },
+      {
+        "length": 6,
+        "offset": 85
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 14,
+        "offset": 38
+      },
+      {
+        "length": 2,
+        "offset": 53
+      },
+      {
+        "length": 7,
+        "offset": 69
+      },
+      {
+        "length": 6,
+        "offset": 85
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n\"Cool-down\" 5m ramp 60-40%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
     "vars": []
   },
@@ -769,6 +865,58 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 15,
+        "offset": 36
+      },
+      {
+        "length": 2,
+        "offset": 52
+      },
+      {
+        "length": 7,
+        "offset": 68
+      },
+      {
+        "length": 6,
+        "offset": 84
+      },
+      {
+        "length": 14,
+        "offset": 104
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 15,
+        "offset": 36
+      },
+      {
+        "length": 2,
+        "offset": 52
+      },
+      {
+        "length": 7,
+        "offset": 68
+      },
+      {
+        "length": 6,
+        "offset": 84
+      },
+      {
+        "length": 14,
+        "offset": 104
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -805,6 +953,8 @@
     "ftp": 250.0,
     "nodes": [],
     "printed": "",
+    "printedSpans": [],
+    "spans": [],
     "text": "",
     "vars": []
   },
@@ -1157,6 +1307,26 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 14,
+        "offset": 38
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 14,
+        "offset": 38
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -1327,6 +1497,42 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 6,
+        "offset": 36
+      },
+      {
+        "length": 14,
+        "offset": 56
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 6,
+        "offset": 36
+      },
+      {
+        "length": 14,
+        "offset": 56
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -1387,6 +1593,18 @@
       }
     ],
     "printed": "5m 50%",
+    "printedSpans": [
+      {
+        "length": 6,
+        "offset": 0
+      }
+    ],
+    "spans": [
+      {
+        "length": 6,
+        "offset": 0
+      }
+    ],
     "text": "5m 50%",
     "vars": []
   },
@@ -1588,6 +1806,18 @@
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n$x = 1m\n\n\"Sweet spot\" $x $sst",
+    "printedSpans": [
+      {
+        "length": 7,
+        "offset": 45
+      }
+    ],
+    "spans": [
+      {
+        "length": 7,
+        "offset": 45
+      }
+    ],
     "text": "$spare = 5w\n$sst = 90%\n\n$x = 1m\n\"Sweet spot\" $x $sst",
     "vars": [
       {
@@ -1748,6 +1978,18 @@
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n\n\"Sweet spot\" 15m $sst",
+    "printedSpans": [
+      {
+        "length": 8,
+        "offset": 37
+      }
+    ],
+    "spans": [
+      {
+        "length": 8,
+        "offset": 37
+      }
+    ],
     "text": "$spare = 5w\n$sst = 90%\n\n\"Sweet spot\" 15m $sst",
     "vars": [
       {
@@ -2021,6 +2263,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Recover\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 61
+      },
+      {
+        "length": 14,
+        "offset": 81
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 61
+      },
+      {
+        "length": 14,
+        "offset": 81
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Recover\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -2259,6 +2545,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Rest\" 4m 55%, \"Sweet spot\" 12m 90%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 6,
+        "offset": 36
+      },
+      {
+        "length": 7,
+        "offset": 57
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 6,
+        "offset": 36
+      },
+      {
+        "length": 7,
+        "offset": 57
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Rest\" 4m 55%, \"Sweet spot\" 12m 90%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -2497,6 +2827,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -2771,6 +3145,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n4x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n4x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -3045,6 +3463,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n4x(\"Sweet spot\" 15m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n4x(\"Sweet spot\" 15m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -3283,6 +3745,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 95%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 95%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -3491,6 +3997,42 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)",
     "vars": []
   },
@@ -3513,10 +4055,22 @@
       }
     ],
     "printed": "200h 50%",
+    "printedSpans": [
+      {
+        "length": 8,
+        "offset": 0
+      }
+    ],
     "refused": {
       "code": "invalid_input",
       "message": "workout does not compile: TraceLimit"
     },
+    "spans": [
+      {
+        "length": 8,
+        "offset": 0
+      }
+    ],
     "text": "200h 50%",
     "vars": []
   },
@@ -3666,6 +4220,42 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n\"Sweet spot\" 12m 90%\n\"Rest\" 4m 55%\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 7,
+        "offset": 39
+      },
+      {
+        "length": 6,
+        "offset": 54
+      },
+      {
+        "length": 14,
+        "offset": 73
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 7,
+        "offset": 39
+      },
+      {
+        "length": 6,
+        "offset": 54
+      },
+      {
+        "length": 14,
+        "offset": 73
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n\"Sweet spot\" 12m 90%\n\"Rest\" 4m 55%\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -4239,6 +4829,50 @@
       }
     ],
     "printed": "$thr = 95%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 16,
+        "offset": 47
+      },
+      {
+        "length": 2,
+        "offset": 64
+      },
+      {
+        "length": 8,
+        "offset": 72
+      },
+      {
+        "length": 9,
+        "offset": 88
+      },
+      {
+        "length": 15,
+        "offset": 111
+      }
+    ],
+    "spans": [
+      {
+        "length": 16,
+        "offset": 47
+      },
+      {
+        "length": 2,
+        "offset": 64
+      },
+      {
+        "length": 8,
+        "offset": 72
+      },
+      {
+        "length": 9,
+        "offset": 88
+      },
+      {
+        "length": 15,
+        "offset": 111
+      }
+    ],
     "text": "$thr = 95%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
     "vars": [
       {
@@ -4708,6 +5342,50 @@
       }
     ],
     "printed": "$thr = 95%\n$rest = 4m / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" 4m $thr, \"Off\" $rest 50%)\n\"Cool-down\" 4m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 16,
+        "offset": 37
+      },
+      {
+        "length": 2,
+        "offset": 54
+      },
+      {
+        "length": 7,
+        "offset": 62
+      },
+      {
+        "length": 9,
+        "offset": 77
+      },
+      {
+        "length": 14,
+        "offset": 100
+      }
+    ],
+    "spans": [
+      {
+        "length": 16,
+        "offset": 37
+      },
+      {
+        "length": 2,
+        "offset": 54
+      },
+      {
+        "length": 7,
+        "offset": 62
+      },
+      {
+        "length": 9,
+        "offset": 77
+      },
+      {
+        "length": 14,
+        "offset": 100
+      }
+    ],
     "text": "$thr = 95%\n$rest = 4m / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" 4m $thr, \"Off\" $rest 50%)\n\"Cool-down\" 4m ramp 60-40%",
     "vars": [
       {
@@ -5307,6 +5985,50 @@
       }
     ],
     "printed": "$thr = 90%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 16,
+        "offset": 47
+      },
+      {
+        "length": 2,
+        "offset": 64
+      },
+      {
+        "length": 8,
+        "offset": 72
+      },
+      {
+        "length": 9,
+        "offset": 88
+      },
+      {
+        "length": 15,
+        "offset": 111
+      }
+    ],
+    "spans": [
+      {
+        "length": 16,
+        "offset": 47
+      },
+      {
+        "length": 2,
+        "offset": 64
+      },
+      {
+        "length": 8,
+        "offset": 72
+      },
+      {
+        "length": 9,
+        "offset": 88
+      },
+      {
+        "length": 15,
+        "offset": 111
+      }
+    ],
     "text": "$thr = 90%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 8m ramp 45%-auto\n3x(\"On\" $on $thr, \"Off\" $rest 50%)\n\"Cool-down\" $on ramp 60-40%",
     "vars": [
       {
@@ -5596,6 +6318,50 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 50-75%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 14,
+        "offset": 78
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 50-75%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -5834,6 +6600,50 @@
       }
     ],
     "printed": "\"Warm-up\" 6s ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 14,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 25
+      },
+      {
+        "length": 7,
+        "offset": 41
+      },
+      {
+        "length": 6,
+        "offset": 57
+      },
+      {
+        "length": 14,
+        "offset": 77
+      }
+    ],
+    "spans": [
+      {
+        "length": 14,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 25
+      },
+      {
+        "length": 7,
+        "offset": 41
+      },
+      {
+        "length": 6,
+        "offset": 57
+      },
+      {
+        "length": 14,
+        "offset": 77
+      }
+    ],
     "text": "\"Warm-up\" 6s ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": []
   },
@@ -6257,6 +7067,50 @@
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 8,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 83
+      },
+      {
+        "length": 14,
+        "offset": 103
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 8,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 83
+      },
+      {
+        "length": 14,
+        "offset": 103
+      }
+    ],
     "text": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": [
       {
@@ -6351,6 +7205,8 @@
     },
     "nodes": [],
     "printed": "$spare = 5w\n$sst = 90%",
+    "printedSpans": [],
+    "spans": [],
     "text": "$spare = 5w\n$sst = 90%",
     "vars": [
       {
@@ -6731,6 +7587,42 @@
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 8,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 83
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 8,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 83
+      }
+    ],
     "text": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)",
     "vars": [
       {
@@ -7071,6 +7963,50 @@
       }
     ],
     "printed": "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 22
+      },
+      {
+        "length": 2,
+        "offset": 38
+      },
+      {
+        "length": 8,
+        "offset": 54
+      },
+      {
+        "length": 6,
+        "offset": 71
+      },
+      {
+        "length": 14,
+        "offset": 91
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 22
+      },
+      {
+        "length": 2,
+        "offset": 38
+      },
+      {
+        "length": 8,
+        "offset": 54
+      },
+      {
+        "length": 6,
+        "offset": 71
+      },
+      {
+        "length": 14,
+        "offset": 91
+      }
+    ],
     "text": "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": [
       {
@@ -7499,6 +8435,50 @@
       }
     ],
     "printed": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 92%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 7,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 82
+      },
+      {
+        "length": 14,
+        "offset": 102
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 34
+      },
+      {
+        "length": 2,
+        "offset": 50
+      },
+      {
+        "length": 7,
+        "offset": 66
+      },
+      {
+        "length": 6,
+        "offset": 82
+      },
+      {
+        "length": 14,
+        "offset": 102
+      }
+    ],
     "text": "$spare = 5w\n$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 92%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "vars": [
       {
@@ -7786,6 +8766,58 @@
       }
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n2x(\"Cool-down\" 5m ramp 60-40%)",
+    "printedSpans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 2,
+        "offset": 66
+      },
+      {
+        "length": 14,
+        "offset": 81
+      }
+    ],
+    "spans": [
+      {
+        "length": 15,
+        "offset": 10
+      },
+      {
+        "length": 2,
+        "offset": 26
+      },
+      {
+        "length": 7,
+        "offset": 42
+      },
+      {
+        "length": 6,
+        "offset": 58
+      },
+      {
+        "length": 2,
+        "offset": 66
+      },
+      {
+        "length": 14,
+        "offset": 81
+      }
+    ],
     "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n2x(\"Cool-down\" 5m ramp 60-40%)",
     "vars": []
   },
