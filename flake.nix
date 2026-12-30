@@ -15,9 +15,9 @@
     # package.json `packageManager` must name the same version, or pnpm tries to switch to it at run time.
     pnpmOverlay = final: prev: {
       pnpm_12 = prev.callPackage "${nixpkgs}/pkgs/development/tools/pnpm/generic-rust.nix" {
-        version = "12.10.1";
-        srcHash = "sha256-4eWC9gbBGpJSNYz6RxC9kdQTdJ9QVFK86/6A4bDwmvw=";
-        cargoHash = "sha256-W1nuK1HwZZ+YbNZkVl8oTWhkszgKp6t7dSwfL++nEVw=";
+        version = "12.10.0";
+        srcHash = "sha256-BVPhfF/piFt6o/okhaiopTpsOLEvuFQTBhzGMVnM/Dw=";
+        cargoHash = nixpkgs.lib.fakeHash;
       };
     };
     project = system: let

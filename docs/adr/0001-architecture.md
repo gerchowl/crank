@@ -973,7 +973,7 @@ agent assumes a hardware result it did not see.
 
 - `flake.nix` at the repo root; inputs `nixpkgs` (nixpkgs-unstable, pinned by `flake.lock`), `crane`, and
   `rust-overlay` for the toolchain from `rust-toolchain.toml` (`craneLib.overrideToolchain`). The devshell
-  (`nix develop`) provides the same toolchain, `pnpm_12` (matches `packageManager: pnpm@12.10.1`; present
+  (`nix develop`) provides the same toolchain, `pnpm_12` (matches `packageManager: pnpm@12.10.0`; present
   in nixpkgs-unstable as of 2026-10-13), Node, `just`, `cargo-nextest`, `cargo-deny` and `cargo-fuzz`.
 - **crane:** one `buildDepsOnly` produces the shared `cargoArtifacts`; every Rust check reuses it
   ([crane API](https://crane.dev/API.html)). Sources are explicit `lib.fileset` unions per derivation, so

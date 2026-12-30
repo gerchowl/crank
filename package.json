@@ -2,7 +2,7 @@
   "name": "crank",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@12.10.1",
+  "packageManager": "pnpm@12.10.0",
   "scripts": {
     "test": "pnpm -C shared test",
     "typecheck": "pnpm -r typecheck"
