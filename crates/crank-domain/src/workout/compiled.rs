@@ -264,7 +264,7 @@ pub struct CompiledWorkout {
     pub tss: f64,
     /// The TSS of the shortest plan (every ranged instance at its `min`) and of the longest
     /// (every one at its `max`), sorted ascending (ADR-0010 §2.8); `None` without ranged
-    /// repeats, where `tss` is exact (see [`Self::tss_bounds`]). Not a bound: an added rep
+    /// repeats, where `tss` is exact (see [`Self::tss_ends`]). Not a bound: an added rep
     /// changes the 30 s NP windows across its seams, so a count in between can land slightly
     /// outside it (`30s 100%, 1..3x[hr>=170](6s 80%, 3s 0%), 30s 100%`: 2 reps score 1.5, the
     /// pair is 1.6–1.6). Omitted when `None`, so a snapshot compiled before ranged repeats
@@ -284,10 +284,11 @@ pub struct CompiledWorkout {
     pub ranged_groups: Vec<RangedGroup>,
 }
 impl CompiledWorkout {
-    /// The TSS range before the ride: [`Self::tss_range`], or `[tss, tss]` for a workout
-    /// without ranged repeats.
+    /// The two ends of the TSS range before the ride: [`Self::tss_range`], or `[tss, tss]` for
+    /// a workout without ranged repeats. Ends, not bounds: a count in between can score
+    /// outside them (ADR-0010 §2.8).
     #[must_use]
-    pub fn tss_bounds(&self) -> [f64; 2] {
+    pub fn tss_ends(&self) -> [f64; 2] {
         self.tss_range.unwrap_or([self.tss, self.tss])
     }
 }

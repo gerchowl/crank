@@ -487,7 +487,7 @@ The decision is made at **rep boundaries**, so a rep is never cut in the middle 
   byte-identically.
 - **Compile:** `compile(ranged)` equals `compile` with `count = max` in every field except the new ones. `tss_range`
   is the TSS of the all-min and all-max fixed-count compiles, sorted (`lo <= hi`); without ranged repeats it is `None`
-  and the bounds are `[tss, tss]`. `total_range_s[0]` equals the all-min length. Generation includes short hard blocks
+  and its two ends are `[tss, tss]`. `total_range_s[0]` equals the all-min length. Generation includes short hard blocks
   around short reps, where the pair inverts before sorting. Goldens show that a count in between can land outside
   the pair (§2.8: it is not a bound). This replaces a containment property that was false.
 - **Evaluator (properties and goldens):** latch only after 5 consecutive valid, watched seconds; a NaN, paused or rest second
