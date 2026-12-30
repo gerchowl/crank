@@ -15,6 +15,7 @@
 //! * [`series`]: the loaded ride's display series, which the core owns and the engine appends
 //!   to (ADR-0001 §4.3.3).
 //! * [`tuning`]: the rider tuning a ride runs with (ADR-0001 §7.2): the ERG release (#589).
+//! * [`intensity`]: the rider's ERG intensity ±, its step and bounds (DESIGN §5.2, #761).
 //!
 //! * [`stream`]: subscriptions with filter chains, the multiplexed `StreamFrame`, flow
 //!   control and the status heartbeat (#219).
@@ -24,6 +25,7 @@ pub mod clock;
 pub mod control;
 pub mod engine;
 pub mod erg;
+pub mod intensity;
 pub mod lap;
 pub mod record;
 pub mod series;
@@ -38,6 +40,7 @@ pub use engine::{
     RideStatus,
 };
 pub use erg::{Compliance, Component, ErgPolicy, TrainerFollowing};
+pub use intensity::{IntensityStep, RiderOffset};
 pub use lap::{Lap, LapBlock, LapEnd, LapGaps, LapStats};
 pub use record::{
     BLOCK_METRIC, METRICS, METRICS_V1, RECORD_VERSION, RecordError, RideFinish, RideRecorder,
@@ -59,6 +62,8 @@ pub use tuning::{ErgTuning, Tuning, TuningError};
 mod erg_tests;
 #[cfg(test)]
 mod hold_tests;
+#[cfg(test)]
+mod intensity_tests;
 #[cfg(test)]
 mod lap_tests;
 #[cfg(test)]

@@ -40,6 +40,7 @@ fn status(state: StreamRideState, marker: u32) -> StreamStatus {
         last_gap_s: None,
         reconnected_at_s: None,
         commanded: None,
+        rider_pct: 0,
     }
 }
 /// A frame budget and a sample count at which a default status and the samples split over exactly
@@ -476,6 +477,7 @@ fn worst_status() -> StreamStatus {
         last_gap_s: Some(f64::MIN),
         reconnected_at_s: Some(f64::MIN),
         commanded: Some(super::types::StreamCommanded::Resistance { pct: f32::MIN }),
+        rider_pct: i8::MIN,
     }
 }
 
@@ -522,6 +524,7 @@ fn every_frame_stays_under_the_byte_budget_at_every_cap() {
         last_gap: Some(crate::ticks::SessionTicks(u64::MAX)),
         reconnected_at: Some(crate::ticks::SessionTicks(u64::MAX)),
         commanded: Some(crank_devices::ControlMode::Resistance { pct: f32::MIN }),
+        rider_pct: i8::MIN,
     };
     ride.state = crate::engine::RideState::Paused(crate::engine::PauseReason::StoppedPedalling);
     let from_engine = StreamStatus::from(&ride);
@@ -1363,6 +1366,7 @@ fn the_wire_status_carries_the_erg_fields_with_their_meaning() {
         last_gap: Some(SessionTicks(122)),
         reconnected_at: Some(SessionTicks(172)),
         commanded: Some(crank_devices::ControlMode::Erg { target_w: 253 }),
+        rider_pct: i8::MIN,
     };
     let v = serde_json::to_value(StreamStatus::from(&ride)).expect("status");
     assert_eq!(v["trainerFollowing"], "not_following");

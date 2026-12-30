@@ -112,6 +112,7 @@ async fn load(handle: &crank_engine::EngineHandle, dur_s: f64) {
             cap_w: None,
             tuning: crank_engine::Tuning::default(),
             athlete: Box::default(),
+            assessment: false,
         }))
         .await
         .unwrap();

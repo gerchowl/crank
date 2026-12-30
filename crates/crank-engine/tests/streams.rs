@@ -95,6 +95,7 @@ async fn launch_at(dur_s: f64, speed: u32) -> (EngineHandle, Arc<Mutex<Vec<u32>>
             cap_w: None,
             tuning: crank_engine::Tuning::default(),
             athlete: Box::default(),
+            assessment: false,
         }))
         .await
         .expect("sim setup");

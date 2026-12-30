@@ -619,7 +619,9 @@ and the ride an end cause (§2.5):
   ADR-0002 §7 composes them). The source of a change is known to the engine when it applies it; recording it is
   what lets P10 tell a rider's − from a coach's easing. (Amended, #717: the engine has neither a rider ± nor a coach
   change yet, so both are written as 0, which is what holds without one; the rider ± command (#761) and the coach's
-  changes (#248) start writing them.)
+  changes (#248) start writing them. #761 has landed: `adj_rider_pct` is the rider's offset in force at the second's
+  last tick, a multiple of 5 from −50 to +25, on every second of the ride, paused and free ones included; `target_w`
+  is the target with it applied.)
 - `block_end`: NaN except on a block's last riding second, where it says how the block ended, from the engine's
   `lap.rs` `LapEnd` plus the live edit: 1 completed (its time ran out), 2 skipped by the rider, 3 stopped (the ride
   ended during it), 4 ended by a live end-set edit (DESIGN §17). (Amended, #717: 4 is not written until the engine

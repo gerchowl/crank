@@ -178,6 +178,7 @@ async fn launch_with(
             cap_w: None,
             tuning: crank_engine::Tuning::default(),
             athlete: Box::default(),
+            assessment: false,
         }))
         .await
         .expect("sim setup");

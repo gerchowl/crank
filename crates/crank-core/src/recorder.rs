@@ -417,4 +417,57 @@ mod tests {
         assert!(s.avg_power_w.is_none() && s.np_w.is_none() && s.avg_hr_bpm.is_none());
         assert!(s.kj.abs() < f64::EPSILON && s.blocks.is_empty());
     }
+
+    /// #761 (ADR-0009 §2.3.2): the rider's ± per second goes through the store and back
+    /// unchanged, at both bounds and between them, beside the adjusted target. The metric has
+    /// been in the version-2 record since #717 and the store keeps metrics by name, so no
+    /// schema migration comes with it; a version-1 record (`tests/record_v1.rs`) has none.
+    #[test]
+    fn the_riders_adjustment_round_trips_through_the_store() {
+        use crank_domain::record::ComplianceClass;
+        use crank_engine::{SecondControl, decode_record};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(Store::open_owner(dir.path()).unwrap());
+        let analysis = crate::analysis::Owner::new(store.clone());
+        let mut rec = StoreRecorder::new(
+            store.clone(),
+            meta(vec![block(0.0, 600.0, 200.0)]),
+            Executor::clone(&analysis),
+        );
+        rec.start(&METRICS).unwrap();
+        let rows: Vec<SecondRow> = [-50_i8, -45, -5, 0, 5, 20, 25]
+            .iter()
+            .map(|pct| SecondRow {
+                power: Some(190.0),
+                workout_s: Some(1.0),
+                block: Some(0),
+                control: Some(SecondControl {
+                    target_w: Some(200.0 * (1.0 + f32::from(*pct) / 100.0)),
+                    compliance: ComplianceClass::Within,
+                    adj_rider_pct: f32::from(*pct),
+                    adj_coach_pct: 0.0,
+                    block_end: None,
+                }),
+                ..SecondRow::default()
+            })
+            .collect();
+        for (s, row) in (0..).zip(&rows) {
+            rec.append_second(s, row).unwrap();
+        }
+        rec.finish(RideFinish::Completed).unwrap();
+        let record = store.record("r").unwrap().expect("the ride's record");
+        assert_eq!(record.record_version, 2);
+        let back = decode_record(record.record_version, &record.metrics).unwrap();
+        assert_eq!(back, rows);
+        let adj: Vec<_> = back
+            .iter()
+            .map(|r| r.control.map(|c| c.adj_rider_pct))
+            .collect();
+        assert_eq!(
+            adj,
+            [-50.0, -45.0, -5.0, 0.0, 5.0, 20.0, 25.0]
+                .map(Some)
+                .to_vec()
+        );
+    }
 }

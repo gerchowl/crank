@@ -43,7 +43,8 @@ pub struct SecondControl {
     /// The second's compliance class.
     pub compliance: ComplianceClass,
     /// The rider's cumulative ± adjustment of the target at that second, % of the planned
-    /// target. Always 0: the engine has no rider ± yet (#761); 0 is what holds without one.
+    /// target: the offset in force at the second's last tick (DESIGN §5.2, #761), written on
+    /// every second, paused and free ones included; 0 until the rider presses ±.
     pub adj_rider_pct: f32,
     /// The coach's cumulative adjustment of the target at that second, % of the planned
     /// target. Always 0: the engine applies no coach change yet (#248).

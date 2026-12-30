@@ -268,6 +268,21 @@ until the eased target has caught up, plus 5 s): the band shows
 "settling" instead, so normal ramp-up never reads as failure. Below the band: cool colour + ▼; above: warm
 colour + ▲; inside: neutral, no arrow.
 
+**ERG intensity ± (owner ruling 2026-12-30, #761).** The status bar's `you [−] ±0% [+]` is the rider's own
+cumulative offset of the ERG target, in percent of the planned target:
+1. **Step and bounds:** each press of Intensity − / + moves it by **5 %**, from **−50 %** to **+25 %** (ten presses
+   down, five up). The target it gives is block target × (1 + offset + coach change), still clamped to the health cap
+   and the trainer's `max_target_w` (ADR-0002 §7 item 1).
+2. **When it is taken:** at any time from Start to End, also while paused, while ERG is released, in a free or SIM
+   block and during a reconnect. It takes effect the next time ERG applies, and it carries across blocks. Before Start
+   it is refused (`WrongState`, "not valid in this state"), and an assessment ride (ADR-0004) refuses it
+   (`intensity_not_allowed`).
+3. **Command shape:** a press is a step, `Intensity(Up | Down)` (Tauri `ride_intensity`, `"up"` / `"down"`), never a
+   value: the engine owns the step and the bounds, so no client can set an offset the design does not allow. A press
+   at a bound is refused with `intensity_at_bound` (code `conflict`), which the UI can show; nothing changes. The status
+   streams the offset as `riderPct`; the record keeps it per second as `adj_rider_pct` (ADR-0009 §2.3.2), and a press
+   is a §7.8 (b) settle discontinuity (5 s). The UI is #830.
+
 **Cadence** (the ERG lever) is a slot like any other but always carries a state: *✓ in range*, *▲ spin
 faster*, *▼ ease cadence*, or *no target*, from the core's cadence band (#13, #29), with a mini band like
 power's. If the rider chose slots without cadence, or Focus density, a cadence state that is not *in range*

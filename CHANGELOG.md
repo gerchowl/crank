@@ -10,6 +10,15 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- The rider's ERG intensity ± in the engine (DESIGN §5.2, ADR-0002 §7 item 1, owner ruling 2026-12-30):
+  `EngineCmd::Intensity(Up | Down)`, `Core::ride_intensity` and the Tauri command `ride_intensity` (`"up"` / `"down"`)
+  move a cumulative offset in 5 % steps from −50 % to +25 % of the planned target. It is added to the coach's change
+  and clamped to the health cap and the trainer's range, and taken from Start to End in any state (paused, released,
+  free block, reconnecting); it applies when ERG next applies and carries across blocks. Before Start it is refused
+  (`conflict`), on an assessment too (`intensity_not_allowed`), and a press past a bound changes nothing
+  (`intensity_at_bound`). A press is a 5 s settle discontinuity (§7.8 b). The ride status streams it as `riderPct`,
+  and the record now writes `adj_rider_pct` (0 since #717) with `target_w` the adjusted target. `RideSetup` gains
+  `assessment`. No ride-screen control yet (#830) ([#761](https://github.com/gerchowl/crank/issues/761))
 - Ranged repeats in the workout language, domain part (ADR-0010, 1 of 5): `3..10x[hr>=170, !last](…)` rides 3 to 10
   reps ending on a heart-rate condition. The parser and printer read and write it (`$lo..$hi x[hr>=$hrv]` with
   variables), with four new errors (`RangeWithoutTrigger`, `TriggerWithoutRange`, `DuplicateTrigger`,

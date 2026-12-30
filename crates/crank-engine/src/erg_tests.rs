@@ -893,6 +893,7 @@ fn a_tuning_out_of_bounds_is_refused_at_load() {
             cap_w: None,
             tuning,
             athlete: Box::default(),
+            assessment: false,
         })),
         Err(CommandError::Tuning(crate::TuningError::Hysteresis { .. }))
     ));
@@ -942,6 +943,7 @@ fn capped(
             cap_w: cap,
             tuning: crate::Tuning::default(),
             athlete: Box::default(),
+            assessment: false,
         }))
         .expect("load");
     let started = r.engine.command(EngineCmd::Start);
@@ -1053,6 +1055,7 @@ fn the_policy_clamps_a_target_above_the_cap_even_if_a_ride_got_through() {
         following: F::Unknown,
         max_target_w: 2000,
         cap_w: Some(180),
+        rider_pct: 0,
     };
     assert_eq!(
         crate::erg::ErgPolicy::default().desired(&ctx),
@@ -1212,6 +1215,7 @@ fn ctx_at(b: &crank_domain::workout::FlatBlock, k: u64) -> crate::control::Polic
         following: F::Following,
         max_target_w: 2000,
         cap_w: Some(180),
+        rider_pct: 0,
     }
 }
 #[test]
