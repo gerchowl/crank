@@ -16,6 +16,7 @@ use std::{
 };
 use tokio::sync::mpsc;
 mod ble147;
+mod btleplug_model;
 mod connect_echo;
 mod end_to_end;
 mod renewed_handle;

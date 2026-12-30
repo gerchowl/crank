@@ -1397,11 +1397,13 @@ warm.
   disconnected are discarded, never replayed. A unit that merely shares the advertised name is rejected
   by `Pairing::verify` after connecting (serial and model, §5). A `device` row is one (peripheral, role)
   pairing, unique per `(platform_id, kind)`: one peripheral may be both trainer and strap.
-  *Note (#817):* every connect, reconnect attempts included, retrieves the peripheral by its identifier
-  (`crank_ble::Handles`), never the handle the adapter lists. On macOS, btleplug 0.13 keeps a dropped
-  peripheral's handle, but the handle's notifications died with the link (btleplug#413). The central is not
-  cleared, because that would cancel the other device's link. A scan that rediscovers the device before the
-  retrieve leaves btleplug with no handle for it (#832); the loop then retries on its backoff.
+  *Note (#817, #832):* every connect, reconnect attempts included, looks the peripheral up again and
+  retrieves it by its identifier (`crank_ble::Handles`), never through a handle held from before. On macOS, a
+  btleplug 0.13 `Peripheral` held across a drop reads a channel that died with the link: it connects and takes
+  writes but delivers no notification (btleplug#413, the HIL tool before #816). btleplug unlists a dropped
+  peripheral, and a rediscovery or a retrieve builds a handle with a live channel, so a scan during the gap
+  (the UI's, the keeper's, the other device's fallback) does not strand the reconnect. #832 assumed otherwise.
+  The central is not cleared, because that would cancel the other device's link.
 - **HR strap dropout:** same reconnect loop; the ride does not pause; HR metrics are `null`; HR-dependent
   blocks and judge features behave as in ADR-0001 §5.
 - **Packet loss without disconnect:** handled by accumulated power (§5); single missing pages are not a

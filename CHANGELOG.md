@@ -320,12 +320,17 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   tuning frozen at its load, not the default 45 rpm: `RidePlan` (the `ride_plan` answer) carries `tuning`, the
   defaults then the stored setting `"tuning"` that the engine runs with (ADR-0001 §7.2). Until the plan has arrived
   the line says "spin up" with no number ([#611](https://github.com/gerchowl/crank/issues/611))
-- The trainer and the heart-rate strap reconnect after a Bluetooth drop on macOS: each connect now retrieves the
-  peripheral by its identifier and goes through the handle btleplug builds for it, never the handle held from before
-  the drop. That handle connects and takes writes, but its notifications died with the link (btleplug#413), so every
-  reconnect timed out on page 54. Nothing is cleared, so the other device's link stays up. A scan that rediscovers the
-  device before its reconnect retrieves it is still open (#832). The HIL tool uses the same retrieve
-  (ADR-0002 §6) ([#817](https://github.com/gerchowl/crank/issues/817))
+- Each connect of the trainer and the heart-rate strap, reconnect attempts included, looks the peripheral up again and
+  retrieves it by its identifier, so no connect goes through a btleplug handle held from before a drop: on macOS such
+  a handle connects and takes writes, but its notifications died with the link (btleplug#413). Nothing is cleared, so
+  the other device's link stays up. The HIL tool uses the same retrieve (ADR-0002 §6)
+  ([#817](https://github.com/gerchowl/crank/issues/817))
+- A scan that sees the trainer or the strap during a reconnect gap (the UI's scan, the keeper's retry scan, the other
+  device's fallback scan) does not strand the reconnect: btleplug 0.13.5 unlists a dropped peripheral, so the
+  rediscovery builds a live handle and the next lookup gets it. #832 assumed the listing kept the dropped id; model
+  tests of btleplug's three peripheral records now drive the rediscovery, the keeper's scan after a ride end, a radio
+  power-off, an empty retrieve and a strap drop through the production connect path. The strap's connect goes through
+  the same seam as the trainer's, so it is tested the same way ([#832](https://github.com/gerchowl/crank/issues/832))
 - A successful trainer or strap reconnect is logged at INFO (`trainer reconnected` / `heart-rate strap reconnected`,
   with `attempt` and `gap_ms`), so a link loss and its recovery can be read from the logs (ADR-0002 §6.1.5)
   ([#799](https://github.com/gerchowl/crank/issues/799))

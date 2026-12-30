@@ -11,7 +11,7 @@
 //! stop waits for that stop to complete, so a late stop never ends a newer scan.
 use crate::{
     Advertisement, Advertisements, BtleplugAdvertisements, BtleplugHrTransport, BtleplugTransport,
-    CaptureDir, ConnectCleanup, FecTrainer, FecTransport, Handles, HrsDriver, Pairing,
+    CaptureDir, ConnectCleanup, FecTrainer, FecTransport, Handles, HrTransport, HrsDriver, Pairing,
     Reconnecting, ReconnectingHr, RideGate, Scanner, classify,
 };
 use btleplug::{
@@ -384,7 +384,7 @@ impl BleCentral {
         let driver_clock = clock.clone();
         supervised_hr(
             |cleanup| PeripheralHr {
-                central: self.clone(),
+                peripherals: self.clone(),
                 clock: driver_clock,
                 cleanup,
             },
@@ -517,24 +517,46 @@ pub(crate) fn fec_trainer(
         }
     }
 }
-struct PeripheralHr {
-    central: BleCentral,
-    clock: Arc<dyn Clock>,
-    cleanup: ConnectCleanup,
+/// A transport to a heart-rate strap and what is remembered of its pairing.
+pub(crate) type OpenedHr =
+    BoxFuture<'static, Result<(Arc<dyn HrTransport>, Option<Pairing>), DeviceError>>;
+/// What a [`PeripheralHr`] needs of its central: the transport to a strap and what is
+/// remembered of it. The seam lets a test run the production connect path without a BLE
+/// adapter, as [`Peripherals`] does for the trainer.
+pub(crate) trait HrPeripherals: Clone + Send + Sync + 'static {
+    /// The transport to `dev` and its stored pairing.
+    fn open_hr(&self, dev: &DeviceRef) -> OpenedHr;
 }
-impl HeartRateDriver for PeripheralHr {
+impl HrPeripherals for BleCentral {
+    fn open_hr(&self, dev: &DeviceRef) -> OpenedHr {
+        let (central, dev) = (self.clone(), dev.clone());
+        Box::pin(async move {
+            let pairing = central.pairing(&dev);
+            let peripheral = resolve(&central.source, &dev, pairing.as_ref(), RESOLVE_SCAN).await?;
+            let transport: Arc<dyn HrTransport> = Arc::new(BtleplugHrTransport::new(
+                peripheral,
+                central.adapter.clone(),
+            ));
+            Ok((transport, pairing))
+        })
+    }
+}
+pub(crate) struct PeripheralHr<P: HrPeripherals> {
+    pub(crate) peripherals: P,
+    pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) cleanup: ConnectCleanup,
+}
+impl<P: HrPeripherals> HeartRateDriver for PeripheralHr<P> {
     fn connect(&self, dev: &DeviceRef) -> BoxFuture<'static, Result<HeartRateLink, DeviceError>> {
-        let (central, clock, dev, cleanup) = (
-            self.central.clone(),
+        let (peripherals, clock, dev, cleanup) = (
+            self.peripherals.clone(),
             self.clock.clone(),
             dev.clone(),
             self.cleanup.clone(),
         );
         Box::pin(async move {
-            let pairing = central.pairing(&dev);
-            let peripheral = resolve(&central.source, &dev, pairing.as_ref(), RESOLVE_SCAN).await?;
-            let transport = BtleplugHrTransport::new(peripheral, central.adapter.clone());
-            let link = HrsDriver::new(Arc::new(transport), clock)
+            let (transport, pairing) = peripherals.open_hr(&dev).await?;
+            let link = HrsDriver::new(transport, clock)
                 .with_cleanup(cleanup)
                 .connect(&dev)
                 .await?;

@@ -1,23 +1,30 @@
-//! The peripheral handle a connect goes through (ADR-0002 §6, #817).
+//! The peripheral handle a connect goes through (ADR-0002 §6, #817, #832).
 //!
-//! btleplug 0.13 on `CoreBluetooth` (macOS) keeps a peripheral's handle in its adapter after
-//! the link drops (on a disconnect or a radio power-off), but the notification channel behind
-//! that handle died with the link. When the peripheral is discovered again, the new channel
-//! goes nowhere, because the adapter already lists that id (deviceplug/btleplug#413). A connect
-//! through the listed handle then connects, discovers and takes writes, which go by UUID, and
-//! never delivers a notification: the FE-C connect times out on page 54 and the strap shows no
-//! heart rate. So a connect never uses the listed handle as it is. It retrieves the
-//! peripheral by its identifier, and the central builds a handle with a live channel
-//! ([`live`]).
+//! btleplug 0.13.5 on `CoreBluetooth` (macOS) keeps three records of a peripheral: the
+//! `CoreBluetooth` thread's entry, which holds the sender of one notification channel
+//! (`corebluetooth/internal.rs`), and the adapter's handles and its `AdapterManager` listing
+//! (`corebluetooth/adapter.rs`, `common/adapter_manager.rs`). When the link drops (a disconnect
+//! or a radio power-off) all three let go of the peripheral: the entry is removed, and
+//! `DeviceDisconnected` removes the id from the handles and from the listing
+//! (`AdapterManager::emit`). A `Peripheral` the app still holds from before the drop reads a
+//! channel nobody sends on any more: a connect through it connects and takes writes, which go
+//! by UUID, and never delivers a notification (deviceplug/btleplug#413, the HIL tool before
+//! #816). A rediscovery or a retrieve builds a new entry and a new handle over a live channel,
+//! and lists it.
+//!
+//! So a connect never goes through a handle held from before: every connect, reconnect attempts
+//! included, looks the peripheral up again ([`live`]). The lookup takes the listed handle's id and
+//! retrieves it by that identifier: the adapter gives back the handle it holds for the id (the
+//! one it lists), and `CoreBluetooth` refreshes the native peripheral object behind the entry.
 //!
 //! The central is not cleared first: btleplug's `clear_peripherals` cancels every connection
 //! the central holds, so a trainer's reconnect would drop a connected strap (and the other way
 //! round). The HIL tool holds a single peripheral, so it does clear (`hil_fec` session).
 //!
-//! Left open (#832): when a scan rediscovers the peripheral after the drop but before this
-//! retrieve, btleplug 0.13 drops the rediscovered channel and the retrieve then gives no handle.
-//! The reconnect fails `NotFound` and keeps retrying on its backoff, and it never falls back
-//! to the stale handle.
+//! #832 assumed that the listing keeps a dropped id, so that a scan's rediscovery would be
+//! dropped and a later retrieve would give nothing. btleplug 0.13.5 removes the id on the drop, so
+//! that state is not reached; the model tests drive it through every sequence that was thought to
+//! reach it (`tests/btleplug_model.rs`).
 use btleplug::{
     api::{Central as _, Peripheral as _, RetrievePeripheralsOptions},
     platform::{Adapter, Peripheral},
@@ -29,8 +36,8 @@ use futures_util::future::BoxFuture;
 pub trait Handles: Send + Sync {
     /// One peripheral's handle (btleplug's [`Peripheral`]).
     type Handle: Send + 'static;
-    /// The handle the central lists for `dev`, if it lists one. After a drop this may be the
-    /// handle held from before it, whose notifications are dead.
+    /// The handle the central lists for `dev`, if it lists one: after a drop, only once a scan
+    /// has rediscovered it.
     fn listed(
         &self,
         dev: &DeviceRef,
@@ -43,23 +50,22 @@ pub trait Handles: Send + Sync {
     ) -> BoxFuture<'static, Result<Option<Self::Handle>, DeviceError>>;
 }
 
-/// The handle a connect to `dev` goes through: the one retrieved by identifier for the handle
-/// the central lists, never the listed one itself. Every connect of the trainer and the strap,
-/// reconnect attempts included, looks its peripheral up here (ADR-0002 §6, #817).
+/// The handle a connect to `dev` goes through: looked up again on every connect of the trainer
+/// and the strap, reconnect attempts included, and retrieved by the identifier of the handle the
+/// central lists (ADR-0002 §6, #817).
 ///
-/// Why: btleplug 0.13 on `CoreBluetooth` keeps a peripheral's handle after its link drops, but
-/// the notification channel behind it died with the link, and a rediscovery's new channel goes
-/// nowhere (deviceplug/btleplug#413). A connect through that handle connects and takes writes,
-/// and never delivers a notification. A retrieve by identifier makes the central build a handle
-/// with a live channel. The central is not cleared first, because `clear_peripherals` cancels
-/// every link it holds, the other device's included. If a scan rediscovered the peripheral
-/// before this retrieve, btleplug gives no handle (#832): the caller gets `NotFound` and retries.
+/// Why: a `Peripheral` held from before a drop reads a channel that died with the link
+/// (deviceplug/btleplug#413): a connect through it connects and takes writes, and never delivers
+/// a notification. btleplug 0.13 unlists a dropped peripheral, and a rediscovery or a retrieve
+/// builds a handle with a live channel; the retrieve also makes `CoreBluetooth` refresh its
+/// native object for the peripheral. The central is not cleared first, because
+/// `clear_peripherals` cancels every link it holds, the other device's included.
 ///
 /// # Errors
 ///
 /// `NotFound` when the central does not list `dev` (a scan has to find it first) or does not
-/// give a live handle for it yet; the central's own errors otherwise. The caller retries: a
-/// reconnect on its backoff (ADR-0002 §6).
+/// give a handle for it (the radio is off or resetting); the central's own errors otherwise. The
+/// caller retries: a reconnect on its backoff (ADR-0002 §6).
 pub async fn live<H: Handles>(central: &H, dev: &DeviceRef) -> Result<H::Handle, DeviceError> {
     let listed = central.listed(dev).await?.ok_or(DeviceError::NotFound)?;
     central

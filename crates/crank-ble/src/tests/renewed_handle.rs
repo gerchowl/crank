@@ -1,7 +1,9 @@
 //! #817: after a drop the production reconnect goes through a handle the central builds after
-//! it, never the one it held from before (ADR-0002 §6, btleplug#413). The central is modelled at
-//! the [`crate::Handles`] seam as btleplug 0.13 on `CoreBluetooth` behaves; the trainer behind
-//! every live handle is the faithful [`Fake`]. Also #799: a successful reconnect is logged once.
+//! it, never the one held from before (ADR-0002 §6, btleplug#413). The central here is a worst
+//! case at the [`crate::Handles`] seam: it lists the handle held from before the drop for ever,
+//! so only the retrieve step reaches a live one. btleplug 0.13.5 itself unlists a dropped
+//! peripheral (`btleplug_model.rs` models it as its source behaves). The trainer behind every
+//! live handle is the faithful [`Fake`]. Also #799: a successful reconnect is logged once.
 use super::*;
 use crate::central::{Opened, PeripheralTrainer, Peripherals, SharedScan, resolve};
 use futures_util::StreamExt as _;
@@ -42,8 +44,8 @@ impl FecTransport for Handle {
 
 #[derive(Default)]
 struct State {
-    /// Every handle the central built; it lists the first for ever (btleplug's adapter keeps
-    /// the handle it first added, and a renewed one is not added).
+    /// Every handle the central built; it lists the first for ever (the worst case: a listing
+    /// that kept the handle held from before the drop).
     handles: Vec<Arc<Handle>>,
     /// The handle whose channel is live; none from a drop until a retrieve builds one.
     live: Option<usize>,
@@ -188,10 +190,10 @@ async fn delivers(link: &mut TrainerLink, handle: &Handle) -> bool {
         .any(|e| matches!(e, TrainerEvent::Sample(s) if s.power_w == Some(200)))
 }
 
-/// #817 as the NEO showed it: after the drop the central still lists the handle held before
-/// it, and a connect through that handle is answered by nothing, so page 54 timed out on every
-/// attempt. The reconnect retrieves the trainer and connects through the new handle: `Ready`,
-/// and the trainer's pages reach the consumer again.
+/// A connect through the handle held from before the drop is answered by nothing (page 54
+/// timed out on every attempt, as the NEO showed it through the HIL tool, #816). With a central
+/// that still lists that handle, the reconnect retrieves the trainer and connects through the new
+/// handle: `Ready`, and the trainer's pages reach the consumer again.
 #[tokio::test(start_paused = true)]
 async fn a_reconnect_after_a_drop_goes_through_a_new_handle_and_pages_flow() {
     let infos = Arc::new(Mutex::new(Vec::new()));
