@@ -292,7 +292,9 @@ faster / warm ▼ ease cadence), the cadence slot gets a coloured edge, and row 
 keeps it from nagging: the state leaves the band only at lo − 3 / hi + 5 rpm and returns at lo / hi; a single-value
 target ("90rpm") counts as 85–95 (#13).
 
-**States** (overlay a template without moving it):
+**States** (overlay a template without moving it). In direction A "row 4" and "lane" in this table both mean the **ride
+state lane** (§18.2, §18.3, #584): coach states fill its coach rows, the other states are its banner, and an ask that
+arrives while a banner holds waits behind it (§18.3).
 
 | State | What changes | Input (§7.2) |
 |---|---|---|
@@ -315,7 +317,7 @@ target ("90rpm") counts as 85–95 (#13).
 ### 5.3 Ride-screen configuration (replaces the layout editor, §9)
 The rider chooses what the **two side slots** show (the same in every phase; from the metric catalogue: HR,
 cadence, W′bal, DFA-α1, HR vs typical, power 10 s, kJ) and a **density**: *Focus* (hero + the first slot + coach
-+ road; the second slot's space stays reserved so the coach lane is in the same place in every density), *Standard* (default; the idle coach lane shows W′ balance quietly at T3 and the
++ road; ~~the second slot's space stays reserved so the coach lane is in the same place in every density~~ superseded by §18.3: the coach lane is the state lane above the traces, in the same place in every density), *Standard* (default; the idle coach lane shows W′ balance quietly at T3 and the
 last call), *Detail* (the idle lane shows a third metric at T2 — it lives in the reserved lane, which a coach
 call takes over, so no density adds a row). Cadence *state* survives every configuration (§5.2). Edited as a
 **draft** with Save / Cancel / Reset to default, validated per slot on load and on save (#4, #8); controls
@@ -738,7 +740,7 @@ timeline 112 px, key row 44 px. ~~Hero rows 1–5 have fixed heights from the ty
 with its caption, the road's "next" label (§16.1), slot labels, the
 coach verb, reason and deadline): every string there has a maximum length (coach reason ≤ 24 characters; a
 recovery caption ≤ 27, the idle lane note ≤ 28, §16.1).
-**Banners** in row 4 are one bold line plus at most two short lines, each ≤ ~~36~~ **26** characters (re-derived for A, #467: banners are T3+ 40 px in the 8-column traces column of ≈ 645 px; the "next" line holds ≈ 14 characters in ≈ 320 px (§18.2), 23 px per character, 0.57 em; the banner's bold line is ≈ 0.6 em = 24 px, so 645 / 24 = 26.9 → 26) so they fit on
+**Banners** (the ride state lane, §18.3; "row 4" in older text) are one bold line plus at most two short lines, each ≤ ~~36~~ **26** characters (re-derived for A, #467: banners are T3+ 40 px in the 8-column traces column of ≈ 645 px; the "next" line holds ≈ 14 characters in ≈ 320 px (§18.2), 23 px per character, 0.57 em; the banner's bold line is ≈ 0.6 em = 24 px, so 645 / 24 = 26.9 → 26) so they fit on
 one line at 1024. The harness fails on any clipped `[data-fit]` text, including the whole coach lane.
 **Screens read from the saddle** — Ready check, Resume sheet, "ride screen restarted" — use the ride tiers too
 (T3+ titles, T3 text, ~~72 px buttons~~ superseded by §18.4: 32 px controls) and show the bound key / remote button on every action.
@@ -804,7 +806,7 @@ transitions. Deadlines and undo windows count down in whole seconds, as numbers 
 | HR lost | ride keeps going; HR `null`; `hr<` blocks fall back to their maximum; the judge gets no HR features (cannot push) | chip ⚠ HR; HR slot "—"; lane note; in `hr<` blocks the caption switches to "HR lost · block ends at its maximum" |
 | Both lost | `paused(trainer_lost)` as above | one banner for both |
 | ERG released (cadence < 30 rpm 5 s, default tuning) | `Resistance 0 %`; re-engage at ≥ 45 rpm for 1.5 s with soft start (thresholds: rider tuning, ADR-0002 §7.4); released seconds excluded from compliance | warning tone; row 4 "ERG released — spin up to 45 rpm" |
-The UI never infers these states: `RideStatus` carries the pause reason, reconnect attempt, gap length,
+In direction A the "row 4" banners above are the ride state lane's banner (§18.3). The UI never infers these states: `RideStatus` carries the pause reason, reconnect attempt, gap length,
 soft-start and released flags (ADR-0001 §5, #29).
 
 ### 6.6 Crashes, restarts and sleep
@@ -1529,7 +1531,8 @@ Today #94, ride anatomy #96, #97, editor #111, layout shift #10.
 
 Superseded by §18.3 for the anatomy: the band row becomes the power trace with its target band, the hero and
 side become the trace stack and the metric column. The content rules below (captions, the "next" label, the lane
-rows, no shift) still hold; where they go in A's anatomy is §18.3, and the coach lane's cell is #462.
+rows, no shift) still hold; where they go in A's anatomy is §18.3: the coach lane is the ride state lane, the 150 px
+band above the traces (#584; it was open as #462).
 
 ```
 ┌ [❚❚ Pause] 13:25 left  ERG you [−] ±0% [+]  ─────── free ───────  (NEO ● │ HR ●) [?] ┐ groups sized to content
@@ -1555,7 +1558,7 @@ rows, no shift) still hold; where they go in A's anatomy is §18.3, and the coac
 | **T1 re-derived** | `clamp(150px, min(24.5vh, 17.2vw), 260px)` → **220 px at 1440×900 (109′), 176 px at 1024×768 (105′)**, was 189 / 161 (94′ / 96′); T1r = 0.62 × T1 → 137 / 109 (68′ / 65′). | The freed rows give row 3 382 px at 1440 and 303 px at 1024, so height no longer bounds T1. At 1024 the hero's width (62 % of the window) bounds the widest T1 strings ("≈ 1:05" with its range, "312 W"), hence the vw term; the two terms meet the accepted 220 / 176. ~~Both stay ≥ 90′ (§6.2);~~ superseded by §18.1: T1 is a fixed 112 px (55′ / 67′); the vh/vw rule still holds only for the reference devices (production computes px from physical size, #52). |
 | **Captions fit row 1** | A caption shares its line with the block's identity, so it is ≤ 27 characters: "block's minimum in", "HR < 118 · or block max", "HR lost · block max in", "paused · block max in" (were 28–41). "min" and "max" never stand alone, so they can't be read as minutes. | The long forms clipped at 1024 ("RECOVER rep 1/3" + caption, 603–781 px in 594 px). The caption still names the event (HR crossing vs the block's rule, P7); the times stay on the row-4 sub-line ("block ends in 2:00–4:00", "HR due below 118 before then"). The T3 tier is unchanged. |
 | **"Next" on the road** | A T3+ label in a label lane above the near road, pinned to its block's start: it begins at the start when it fits, else ends there, so it never straddles the ▼ notch that always marks the start. When neither fits it sheds the word "next", then the watts; only if it still can't, it is right-aligned over the start with a 2 px leader under it from its left edge to the notch. On the last block it marks the ride's end: "ride complete → Review". | The forward look is in one place: the label sits on the block it names, at the time it begins. The label lane costs the near road ≈ 30 px (95 / 77 px tall at 1440 / 1024), the price of not overlaying the profile. The "now" tick stays; the time scale moves to the overview line. |
-| **Coach lane = fixed grid row** | The side column is `auto auto 1fr`; the lane is the 1fr row with a 3 px top rule (border colour by state). Inside, five fixed rows: head (T3+) · reason (T3) · actions (button height) · deadline text + bar · grammar. Idle reserves the button and deadline rows; Detail density's T2 metric spans head–actions and its note takes the deadline row. A band word ("CALIBRATING", "AUTO") ends the head line after a 14 px gutter, never under the headline. | An ask, an applied change or the feel prompt fills rows that already exist, so no state moves any geometry (#10). The deadline bar is drawn in every timed state (ask, undo window, feel save). The idle note is ≤ 28 characters ("last call −3 %: not taken"; the call's time is in Review), which the new `ride-cooldown` scene showed was needed. |
+| **Coach lane = fixed grid row** | ~~The side column is `auto auto 1fr`; the lane is the 1fr row with a 3 px top rule (border colour by state).~~ superseded by §18.2–§18.3 (#584): the lane is the 150 px state lane above the traces, with a 2 px top rule (border colour by state), and its rows have the heights of §18.2. Inside, five fixed rows: head (T3+) · reason (T3) · actions (button height) · deadline text + bar · grammar. Idle reserves the button and deadline rows; Detail density's T2 metric spans head–actions and its note takes the deadline row. A band word ("CALIBRATING", "AUTO") ends the head line after a 14 px gutter, never under the headline. | An ask, an applied change or the feel prompt fills rows that already exist, so no state moves any geometry (#10). The deadline bar is drawn in every timed state (ask, undo window, feel save). The idle note is ≤ 28 characters ("last call −3 %: not taken"; the call's time is in Review), which the new `ride-cooldown` scene showed was needed. |
 
 Unchanged: the states of §5.2, the cap status in row 1 (§15.2 — during an exceedance row 1 is the status alone, the
 T1 below it is still the block countdown), Focus keeps the second slot's exact box (now a hidden real slot, so even a
@@ -1979,7 +1982,8 @@ Follows #243's precedent: **flags on `RideStatus`, bulk by query**, no new lane.
 
 Everything fits the accepted §16.1 ride anatomy: **no region is added, moved or resized** (the `[data-geom]` check
 of §16.4 must hold in every state below). The edit surface is the road (the selection) and the coach lane's five
-fixed rows (what to do with it).
+fixed rows (what to do with it); in direction A that lane is the ride state lane (§18.3, #584), so a state banner
+takes it from the selection and an ask takes it as before.
 
 | Surface | Behaviour |
 |---|---|
@@ -2155,9 +2159,10 @@ selection and lane controls in §17.6) follows §18.4 in the same way.
 view's content, phase templates, states and copy limits (§5, §15, §17), sensor loss, crashes and the re-entry policy
 (§6.5, §6.6), contrast floors (§6.3), the coach model and decision rules (§7.1, §7.2), sound (§7.3), window sizes
 (§8), and the visual-angle definition of the tiers (§6.2). State banners and the road's coach marks are placed in
-§18.3. The coach lane's cell, the recovery hero's size and whether #52 still scales the tokens are open for the owner
-(**#462**), to be decided before the ride-screen work (#438 step 3) builds them; until then the §5.2 and §16.1 rules
-for their content bind.
+§18.3. The coach lane's cell is decided (#584, owner ruling 2026-11-08, with #462): it is the ride state lane, the
+150 px band above the traces (§18.2, §18.3). The recovery hero's size and whether #52 still scales the tokens are still
+open for the owner (**#462**), to be decided before the ride-screen work (#438 step 3) builds them; until then the §5.2
+and §16.1 rules for their content bind.
 
 ### 18.1 Visual language
 
@@ -2215,16 +2220,59 @@ empty reserved strip under the power value made that slot's gap to the next labe
 #97 brings it back as a fixed line of the power slot (`--space-3`, the minimum then 465 px) and keeps the metric
 grid's equal slot gap. ~~Padding above the minimum comes from the 1fr rows~~
 The room above the minimum is shared equally by the four rows (§18.3 "Metric grid"), so the column breathes at 1440
-and is tight at 1024. At 1024 the 4-column metric column is ≈ 320 px wide, so the T3+ "next" line holds ≈ 14 characters and sheds per
+and is tight at 1024. ~~The coach lane goes in the metric column, below the countdown~~ (#438 item 3, 2026-11-03, #536:
+the lane does not fit the column's budget) superseded by #584 (owner ruling 2026-11-08): the coach lane is the ride
+state lane above the traces (below), and the metric column holds no coach cell. Its budget is therefore the whole main
+row: 479 − 453 = **26 px** of room at 1024×768 (479 − 465 = **14 px** once #97 draws the power band) and 614 − 453 =
+**161 px** at 1440×900 (149 px with the band), shared equally by the four slots (≈ 6.5 / 3.5 px each at 1024, ≈ 40 / 37
+px at 1440). The column's minimum may grow by at most those 14 px before it overflows at 1024. At 1024 the 4-column metric column is ≈ 320 px wide, so the T3+ "next" line holds ≈ 14 characters and sheds per
 §16.1 (the word "next", then the watts).
 
-**Traces column (#467).** The traces column reserves the banner band of row 4 (§6.1): one bold line plus two short lines at T3+, 3 × 48 px (40 px at line-height 1.2) = **144 px**, budgeted as **150 px** with its padding. The trace stack above it is therefore **329 px** at 1024×768 (479 − 150) and **464 px** at 1440×900 (614 − 150), whether or not a banner shows (the band does not collapse, so a banner never moves a trace).
+~~**Traces column (#467).** The traces column reserves the banner band of row 4 (§6.1): one bold line plus two short lines at T3+, 3 × 48 px (40 px at line-height 1.2) = **144 px**, budgeted as **150 px** with its padding.~~ superseded by #584 (below): the band is the ride state lane.
+
+**Ride state lane (#467, #584, owner ruling 2026-11-08).** The traces column reserves a **150 px band** at its top,
+whether or not it shows anything. It is the *ride state lane*: in normal riding it holds the **coach lane** (the idle
+note, an ask with Coach / Keep and its deadline, an applied change with its undo, the feel prompt); while a state holds
+(trainer lost, paused, HR lost, …, §18.3) a **state banner** takes the whole lane. The lane is one fixed box: it is 150
+px tall at every viewport, the same width as the traces column, and no state moves, grows or shrinks it (P4, #10,
+#498). The trace stack below it is **329 px** at 1024×768 (479 − 150) and **464 px** at 1440×900 (614 − 150) in every
+state, so no trace ever moves.
+
+The lane's budget, from existing tokens only (`--space-1` = 4 px; T3+ 40 px, T3 32 px, chrome 12 px at line-height 1.33
+= 16 px, §18.1; `--control-h` 32 px, §18.4; the top rule is a 2 px border, the panel's border width):
+
+| Lane content | Row | Height (px) | Rule |
+|---|---|---|---|
+| both | top rule (the state's tone: neutral, ask, warning) | 2 | border |
+| coach | head: the verb and its result in watts, T3+ (line-height 1) | 40 | §16.1 head |
+| coach | gap | 4 | `--space-1` |
+| coach | reason: T3 (line-height 1) | 32 | §16.1 reason |
+| coach | gap | 4 | `--space-1` |
+| coach | actions: Coach and Keep, `--control-h` | 32 | §18.4 |
+| coach | gap | 4 | `--space-1` |
+| coach | deadline: chrome text with its bar beside it | 16 | §16.1 deadline |
+| coach | grammar: chrome | 16 | §16.1 grammar |
+| **coach lane** | 2 + 40 + 4 + 32 + 4 + 32 + 4 + 16 + 16 | **150** | = the band |
+| banner | three lines at T3+, 40 px at line-height 1.2 = 48 | 3 × 48 = 144 | §6.1 |
+| banner | bottom padding | 4 | `--space-1` |
+| **banner** | 2 + 144 + 4 | **150** | = the band |
+
+Both columns sum to the band, so the band is the same 150 px at both viewports; only the width differs. The traces
+column is 8 of 12 columns: (1024 − 2 × 24 − 11 × 16) / 12 = 66.7 px per column, so 8 columns and 7 gutters = **≈ 645
+px** at 1024; (1440 − 48 − 176) / 12 = 101.3 px, so **≈ 923 px** at 1440. The rows' copy limits (§6.1: a banner's lines
+≤ 26 characters; the reason ≤ 24; the idle note ≤ 28; the ask's head ≤ 24 characters beside its band word tag) are
+set for the 645 px case, so every row also fits at 1440. The two heights that need line-height 1 (head 40, reason 32)
+cannot take the 1.2 of a banner line: 48 + 38.4 + 32 + 16 + 16 = 150.4 already exceeds the band before any gap or
+rule.
 
 ### 18.3 Ride anatomy
 
 ```text
 ┌ title · ERG · 1:22 / 3:00 · −1:38 ───────────────────── ⌁ NEO ● · ♡ HR ● · FTP 250 ┐ 48 px status bar
 ├──────────── traces (8 col) ─────────────────────────┬──── metric column (4 col) ────┤
+│ ride state lane, 150 px: coach lane, or a state banner│                               │
+│ (idle · ask · applied · feel  |  trainer lost · paused│                               │
+│  · HR lost …); never moves, never resizes            │                               │
 │ POWER · target band ±5 % · 3 s        ▒▒▒▒ ghosted   │ ⏱ WORK · LEFT    next … (T3+) │
 │  ~~~~/‾‾‾‾‾‾ (band = target ± 5 %, dashed target)    │ 0:38                ← T1 112  │
 │                                     │ now            │ ⚡ POWER 3 S   target 200 ▼ 2 │
@@ -2237,7 +2285,7 @@ and is tight at 1024. At 1024 the 4-column metric column is ≈ 320 px wide, so 
 └ [❚❚ Pause Space] [⏭ Skip block S] [−5 % −] [+5 % +]   status line   [? ?] [■ End Esc] ┘ 44 px key row
 ```
 
-- **Traces replace the band row (amends §16.1).** Power over its target band (2 / 4 of the stack), heart rate
+- **Traces replace the band row (amends §16.1).** Below the state lane (§18.2), power over its target band (2 / 4 of the stack), heart rate
   and cadence (1 / 4 each) share one x axis: the whole workout, with the planned target drawn ahead of "now",
   ghosted. The target line follows the eased S-curve on both sides of "now" (§19.2, #585). The ERG band's rules (§5.2: settle hides Δ, edges not gradients, ▲ / ▼) apply to the trace's band and to
   the band under the power readout.
@@ -2309,10 +2357,57 @@ and is tight at 1024. At 1024 the 4-column metric column is ≈ 320 px wide, so 
   text; a block with neither fails the check. The strip has no free room beside a short block (its neighbours own their
   lanes), so the §16.1 form that sets the label beside the notch does not apply here. Check: the layout audit's
   `strip.label` (rule 6) and the `ride-short-block` fixture (a 30 s block in an hour).
-- **State banners** (§5.2 States, §6.5: trainer lost, ERG released, reconnected, paused, free ride) sit at the **top
-  of the traces column** at T3+ (one bold line and at most two short lines, §6.1), in a band the column always
-  reserves, so a banner appearing or leaving moves nothing (P4). The traces keep the space below it.
-- Coach marks, "next" and banner placement are architect decisions recorded from #462; the owner may override them.
+- **The ride state lane (#584, amends §5.2, §16.1; settles #462 items 1 and 2).** The 150 px band at the top of the
+  traces column (§18.2) shows **one thing at a time**, and always in the same box:
+  - **Coach lane** (normal riding): the five rows of §16.1 at the heights of §18.2, filled by the coach's state.
+    ~~The coach lane cell goes in the metric column, below the countdown~~ (#438 item 3, #536) superseded by the owner
+    ruling of 2026-11-08 (#584).
+
+    | Coach state (§5.2) | head (T3+) | reason (T3) | actions (32) | deadline (16) | grammar (16) |
+    |---|---|---|---|---|---|
+    | Idle | empty (reserved) | W′ balance or the last call, ≤ 28 characters | empty (reserved) | empty (reserved) | empty |
+    | Ask (`pending`) | verb and result in watts ("Ease off to 245 W?"), band word tag after a 14 px gutter | reason, ≤ 24 characters | Coach `Enter`, Keep `N` | "keeps plan in 24 s" and its bar | "lean −3 % · Coach = accept · Keep = keep plan" |
+    | Applied (`auto_applied`) | "Eased off −5 %" | reason | Keep `N`, labelled "Back to plan" | "Back to plan · 11 s" and its bar | "Keep = back to plan" |
+    | Feel prompt | "How was that?" | empty | the three words, nothing preselected | "saves “hard” in 2 s" and its bar | "Coach = next · Keep = skip" |
+
+    A rider's selection and an applied rider edit (§17.6) use the same rows; a pending ask takes the lane from the
+    selection (§17.6), the selection is kept. Detail density's third metric (T2, 64 px) spans head through actions
+    (40 + 4 + 32 + 4 + 32 = 112 px ≥ 64) and its note takes the deadline row (§5.3). The idle rows are drawn empty, never
+    collapsed, so an ask fills rows that already exist.
+  - **State banner**: while one of these states holds, its banner is the lane's whole content, one bold line and at
+    most two short lines at T3+ (§6.1), in the warning tone for faults and the neutral tone for information (§6.5).
+    The states are the §5.2 States table's: trainer lost (and its ≥ 30 s and back-after-≥-2-min forms), trainer
+    reconnected, both lost, ERG released, paused, HR lost, free ride, and the easer fault (§19.4). The status bar's
+    device pills and the metric slots keep their own marks (§6.5), so a banner never carries a state alone. The
+    banner holds no button: in "Trainer lost ≥ 30 s" the §5.2 "End…" is the key row's End `Esc` (§18.4), named on the
+    banner's third line ("End: Esc"). The symptom stop (§5.8) replaces the whole screen, not the lane.
+  - **One banner at a time.** If two states hold at once, the first of this order is the banner and the rest stay on
+    their pills and slots: trainer lost or both lost (with its back forms) › trainer reconnected › easer fault › ERG
+    released › paused › HR lost › free ride.
+  - **An ask that arrives while a banner holds.** The banner keeps the lane. The ask is **not drawn, plays no tone**
+    (sound never carries what is not on screen, §7.3) and **Coach and Keep act on nothing** (an input never acts on a
+    prompt that is not on screen; the §7.2 debounce is unchanged). The ask's deadline is the engine's and keeps
+    running. If the banner goes first, the ask appears in the lane with the whole seconds that remain, never a reset
+    deadline. If the deadline runs out first, it resolves as Keep ("silence = keep", §7.2) and Review's list of calls
+    records it as "not shown: <state>" (for the feel prompt, which saves nothing without input, and an applied
+    change's undo window, the same: the window lapses and the change stays applied). In practice a held ask arises
+    only under paused, reconnected and the easer fault: under trainer lost, both lost and HR lost the coach cannot
+    push (§6.5), under ERG released and free ride it does not ask (§5.2).
+    **Rejected alternative:** the ask takes the lane and the banner shrinks to the status bar's pill and the key row.
+    It would hide a state that carries its own clock ("Trainer lost 0:12", "Paused 0:42") and the instructions to
+    recover, behind a question the rider cannot act on safely (the trainer is not following, or the plan is paused),
+    and it would make the lane's content depend on timing. Stacking the ask as a fourth banner line was also
+    rejected: the ask needs five rows and the band has none to spare (§18.2).
+  - **Implementation owes** (the issue that builds the lane): a pure `laneState` function (the order above, the held
+    ask and its lapse) with a table-driven test over every banner × every coach state; fixtures for every row of the
+    table and every banner, and "ask during a banner" in two frames (held; the banner cleared with the remaining
+    deadline); each at 1024×768 and 1440×900, both themes, with reviewed Linux baselines (rule 13). The audit needs
+    no per-component rule (owner, 2026-11-14, #630): the lane joins rule 10's region set (`data-geom`), banners carry
+    `data-state` and `[data-state-label]` (rule 11), the head and banner lines carry `data-tier="t3plus"` (rule 16,
+    40 px), every lane row is `[data-fit]` text (§6.1), and rules 6 and 10 run over the new scenes; a new `t3` tier
+    attribute (32 px) covers the reason row.
+- **Block timeline coach marks and "next"** are unchanged from the architect decisions recorded from #462 (the owner may override them); the lane
+  adds no mark to the strip.
 - **Key row:** the ride controls (§18.4) and one status line (trainer following, settle, compliance; ADR-0002
   §4.4.1, §7.8). `?` opens the bindings list.
 
@@ -2488,7 +2583,7 @@ prediction and behind it as ridden. Whether the editor warns about such blocks i
 - **Pause, ERG released, end, free ride:** unchanged, and immediate: none of them waits for an ease (ADR-0002
   §7.10.5).
 - **Easer degraded** (ADR-0002 §7.10.2 X5, `ergEaserDegraded`, round 13; also a plan or cap that is not a number,
-  round 14): a warning banner in row 4, "⚠ ERG easing
+  round 14): a warning banner in the ride state lane (§18.3), "⚠ ERG easing
   fault · target held at 253 W", with the warning tone of §6.5, for as long as the status is raised. The target holds
   (after easing to rest) instead of following the plan, so the power row says "settling" and those seconds are
   excluded from compliance, as any off-line second. When the easer recovers the banner goes and the target eases back

@@ -259,6 +259,15 @@
           python3 ${./scripts/test-window-config.py} ${source (lib.fileset.unions [ ./docs/design/DESIGN.md ./docs/design/sizes.json ./app/src-tauri/tauri.conf.json ])} ${./scripts/check-window-config.py}
           touch $out
         '';
+        # DESIGN §18.2's ride state lane rows sum to the 150 px band at both viewports, and #536 / #438 item 3 are superseded (#584).
+        design-lane = pkgs.runCommand "design-lane" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 -I ${./scripts/check-design-lane.py} ${source (lib.fileset.unions [ ./docs/design/DESIGN.md ])}
+          touch $out
+        '';
+        design-lane-test = pkgs.runCommand "design-lane-test" { nativeBuildInputs = [ pkgs.python3 ]; } ''
+          python3 -I ${./scripts/test-check-design-lane.py} ${source (lib.fileset.unions [ ./docs/design/DESIGN.md ])} ${./scripts/check-design-lane.py}
+          touch $out
+        '';
         package-licenses = pkgs.runCommand "package-licenses" { nativeBuildInputs = [ pkgs.python3 ]; } ''
           python3 ${./scripts/check-licenses.py} ${source (lib.fileset.intersection (lib.fileset.gitTracked ./.) (lib.fileset.fileFilter (f: f.name == "package.json") ./.))}
           touch $out
