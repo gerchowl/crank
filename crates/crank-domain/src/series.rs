@@ -3,10 +3,17 @@
 //! A span of `to_s − from_s` seconds is cut into buckets of `⌈span / max_points⌉` whole
 //! seconds, so there are at most `max_points` of them and exactly one per second when the span
 //! is no longer than `max_points`. Each bucket holds the min, max and mean of the samples that
-//! have data in it and their count `n`; a bucket with none is `None`. Nothing is interpolated: a
-//! second without data adds nothing, and a consumer that draws the buckets breaks its line
-//! wherever `n` is below the bucket's width ([`Downsampled::width`]), so a gap stays a gap at any
-//! zoom.
+//! have data in it and their count `n` (the mean is their sum over `n`, never over the bucket's
+//! width); a bucket with none is `None`. Nothing is interpolated: a second without data adds
+//! nothing.
+//!
+//! **What marks a gap depends on the axis.** On session time every second ends on a whole
+//! second, so a bucket holds at most its width of samples, and a bucket whose `n` is below its
+//! width ([`Downsampled::width`]) holds a gap: a consumer breaks its line there, so a gap stays a
+//! gap at any zoom. On workout time (riding ticks / 4) a second that a pause or a resume cuts
+//! ends on a fractional position, so two seconds can end in one 1 s bucket and `n` can exceed
+//! the width: `n` counts samples, and the gap test is a `None` bucket only. Flooring or ceiling
+//! the positions would not help: two cut seconds still land on one whole second.
 //!
 //! [`downsample`] is the one rule for stored traces (`ride_series`, #721) and the live trace's
 //! backfill (#599), so a stored ride and the live ride draw the same vertices.
@@ -23,7 +30,8 @@ pub struct Bucket {
     pub max: f64,
     /// Mean value; always within `min..=max`.
     pub mean: f64,
-    /// Samples with data in the bucket (at least 1).
+    /// Samples with data in the bucket (at least 1); on session time at most the bucket's
+    /// width, on workout time possibly more (see the module docs).
     pub n: u32,
 }
 
@@ -248,19 +256,70 @@ mod tests {
     }
 
     #[test]
-    fn workout_positions_bucket_by_where_the_second_ends() {
-        // A skip from 2 s to 10 s of workout time, then a paused second (NaN position).
+    fn workout_positions_bucket_by_where_the_second_ends_and_a_pause_takes_none() {
+        // Workout time is riding ticks / 4: a paused second has no position (NaN) and takes no
+        // room; a skip does not move it (it keeps counting), so no workout time is left empty.
         let samples = [
             (1.0, Some(100.)),
             (2.0, Some(110.)),
-            (10.0, Some(200.)),
+            (3.0, Some(120.)),
             (f64::NAN, Some(0.)),
-            (11.0, Some(210.)),
+            (4.0, Some(200.)),
+            (5.0, Some(210.)),
+            (6.0, Some(220.)),
         ];
-        let d = downsample(samples, 0, 12, 4).unwrap();
+        let d = downsample(samples, 0, 6, 2).unwrap();
         assert_eq!(d.bucket_s, 3);
-        let n: Vec<u32> = d.buckets.iter().map(|b| b.map_or(0, |b| b.n)).collect();
-        assert_eq!(n, vec![2, 0, 0, 2], "the skipped workout time is empty");
+        let means: Vec<(f64, u32)> = d
+            .buckets
+            .iter()
+            .map(|b| b.map(|b| (b.mean, b.n)).unwrap())
+            .collect();
+        assert_eq!(
+            means,
+            vec![(110., 3), (210., 3)],
+            "the pause shifts nothing"
+        );
+    }
+
+    #[test]
+    fn on_workout_time_a_second_cut_by_a_pause_can_share_a_bucket() {
+        // A pause after 2 ticks of second 10 and a resume: that second ends at 10.5, the next
+        // riding second at 10.75. Both end in (10, 11]: one 1 s bucket with n = 2 > its width,
+        // and no gap; the gap test on this axis is a `None` bucket.
+        let d = downsample([(10.5, Some(1.)), (10.75, Some(3.))], 0, 12, 2_000).unwrap();
+        assert_eq!(d.bucket_s, 1);
+        assert_eq!(
+            d.buckets[10],
+            Some(Bucket {
+                min: 1.,
+                max: 3.,
+                mean: 2.,
+                n: 2
+            })
+        );
+        assert!(d.buckets[10].unwrap().n > d.width(10));
+        assert!(
+            d.buckets[..10]
+                .iter()
+                .chain(&d.buckets[11..])
+                .all(Option::is_none)
+        );
+    }
+
+    #[test]
+    fn the_mean_counts_only_the_seconds_with_data() {
+        // [10, 30, none, none] in one 4 s bucket: mean 20 over n = 2, not 10 over the width.
+        let d = session(&[Some(10.), Some(30.), None, None], 0, 4, 1);
+        assert_eq!(
+            d.buckets,
+            vec![Some(Bucket {
+                min: 10.,
+                max: 30.,
+                mean: 20.,
+                n: 2
+            })]
+        );
     }
 
     #[test]
@@ -293,11 +352,25 @@ mod tests {
             let d = session(&v, from, to, max);
             prop_assert!(u32::try_from(d.buckets.len()).unwrap() <= max);
             prop_assert_eq!(u32::try_from(d.buckets.len()).unwrap(), (to - from).div_ceil(d.bucket_s));
+            // Each bucket's own seconds with data, from the series itself.
+            let mut sums = vec![(0.0_f64, 0_u32); d.buckets.len()];
+            for (s, x) in v.iter().enumerate() {
+                let s = u32::try_from(s).unwrap();
+                if let Some(x) = x.filter(|x| x.is_finite()) && s >= from && s < to {
+                    let k = ((s - from) / d.bucket_s) as usize;
+                    sums[k].0 += x;
+                    sums[k].1 += 1;
+                }
+            }
             let mut total = 0;
             for (k, b) in d.buckets.iter().enumerate() {
+                let (sum, n) = sums[k];
+                prop_assert_eq!(b.map_or(0, |b| b.n), n);
                 if let Some(b) = b {
                     prop_assert!(b.min <= b.mean && b.mean <= b.max, "{:?}", b);
                     prop_assert!(b.n >= 1 && b.n <= d.width(k));
+                    let mean = sum / f64::from(n);
+                    prop_assert!((b.mean - mean).abs() <= 1e-9 * mean.abs().max(1.0), "{} vs {}", b.mean, mean);
                     total += b.n;
                 }
             }

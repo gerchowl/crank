@@ -702,9 +702,14 @@ live ride draw the same vertices; #599's acceptance test (vertices equal the ful
 omitted is the end of the record on the axis) is cut into fixed buckets of `⌈(to_s − from_s) / max_points⌉` s, the
 last ending at `to_s`; `max_points` is 1 to 2 000. A second belongs to the bucket in which it ends (session second `s`
 ends at `s + 1`; on the workout axis, at its recorded `workout_s`; a paused second has no workout position and is in no
-bucket). Each bucket carries the min, max and mean of its seconds **that have data**, and `n`, the count of those
-seconds; a bucket with none is `null`. Nothing is interpolated: the consumer breaks the line wherever `n` is below the
-bucket's width, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). The rule is one pure function,
+bucket). Each bucket carries the min, max and mean of its seconds **that have data** (the mean over them, never over
+the bucket's width), and `n`, the count of those seconds; a bucket with none is `null`. Nothing is interpolated. On
+**session time** a bucket holds at most its width of seconds, and the consumer breaks the line wherever `n` is below the
+bucket's width, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). On **workout time** (`workout_s`, riding ticks
+/ 4) a second cut by a pause or a resume ends on a fractional position, so two seconds can end in one 1 s bucket and
+`n` can exceed the width: there `n` counts samples and only a `null` bucket is a gap (flooring the positions would
+still put both seconds on one whole second). A skip does not move `workout_s` (it keeps counting), so on workout time
+the blocks after a skip sit earlier than planned; a pause takes no room (amended in #721 review, 2026-12-31). The rule is one pure function,
 `crank_domain::series::downsample`, which #599's backfill reuses. Rejected:
 
 - *a new bucket at every gap*, so no bucket spans one: exact, but the count is no longer bounded by 2 000 (a strap
