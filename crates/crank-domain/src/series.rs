@@ -1,0 +1,330 @@
+//! Downsampling of a 1 Hz series into fixed time buckets (ADR-0009 §2.4.2).
+//!
+//! A span of `to_s − from_s` seconds is cut into buckets of `⌈span / max_points⌉` whole
+//! seconds, so there are at most `max_points` of them and exactly one per second when the span
+//! is no longer than `max_points`. Each bucket holds the min, max and mean of the samples that
+//! have data in it and their count `n`; a bucket with none is `None`. Nothing is interpolated: a
+//! second without data adds nothing, and a consumer that draws the buckets breaks its line
+//! wherever `n` is below the bucket's width ([`Downsampled::width`]), so a gap stays a gap at any
+//! zoom.
+//!
+//! [`downsample`] is the one rule for stored traces (`ride_series`, #721) and the live trace's
+//! backfill (#599), so a stored ride and the live ride draw the same vertices.
+
+/// The most buckets one series may have (ADR-0009 §2.4.2).
+pub const MAX_BUCKETS: u32 = 2_000;
+
+/// The samples of one bucket that have data.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bucket {
+    /// Smallest value.
+    pub min: f64,
+    /// Largest value.
+    pub max: f64,
+    /// Mean value; always within `min..=max`.
+    pub mean: f64,
+    /// Samples with data in the bucket (at least 1).
+    pub n: u32,
+}
+
+/// A downsampled series ([`downsample`]).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Downsampled {
+    /// Start of the span, s.
+    pub from_s: u32,
+    /// End of the span, s.
+    pub to_s: u32,
+    /// Width of every bucket but possibly the last, s (at least 1).
+    pub bucket_s: u32,
+    /// The buckets in order; `None` where no sample has data.
+    pub buckets: Vec<Option<Bucket>>,
+}
+impl Downsampled {
+    /// Width of bucket `k`, s: `bucket_s`, except the last, which ends at `to_s`. 0 for a `k`
+    /// past the end.
+    #[must_use]
+    pub fn width(&self, k: usize) -> u32 {
+        let Ok(k) = u32::try_from(k) else { return 0 };
+        let start = self.from_s.saturating_add(k.saturating_mul(self.bucket_s));
+        self.to_s.saturating_sub(start).min(self.bucket_s)
+    }
+}
+
+/// Why [`downsample`] refused its arguments.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownsampleError {
+    /// `max_points` is 0 or above [`MAX_BUCKETS`].
+    MaxPoints(u32),
+    /// `to_s` is before `from_s`.
+    Span {
+        /// Start, s.
+        from_s: u32,
+        /// End, s.
+        to_s: u32,
+    },
+}
+impl std::fmt::Display for DownsampleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::MaxPoints(n) => write!(f, "max_points {n} is not in 1..={MAX_BUCKETS}"),
+            Self::Span { from_s, to_s } => write!(f, "to_s {to_s} is before from_s {from_s}"),
+        }
+    }
+}
+impl std::error::Error for DownsampleError {}
+
+/// The bucket width for a span: `⌈span_s / max_points⌉`, at least 1 s (`max_points` 0 counts
+/// as 1).
+#[must_use]
+pub fn bucket_width(span_s: u32, max_points: u32) -> u32 {
+    span_s.div_ceil(max_points.max(1)).max(1)
+}
+
+#[derive(Clone, Copy)]
+struct Acc {
+    min: f64,
+    max: f64,
+    sum: f64,
+    n: u32,
+}
+
+/// Downsample `samples` over the span `from_s..to_s` into at most `max_points` buckets.
+///
+/// Each sample is `(end, value)`: `end` is where its second ends on the chosen axis (session
+/// second `s` ends at `s + 1`; on the workout axis, the second's recorded `workout_s`), `value`
+/// its value. A sample belongs to the bucket `k` with `from_s + k·w < end ≤ from_s + (k+1)·w`
+/// (`w` the bucket width); samples outside `from_s < end ≤ to_s`, with a non-finite `end`
+/// (a paused second on the workout axis) or without a finite value are no data. Samples need not
+/// be in order.
+///
+/// # Errors
+/// [`DownsampleError::MaxPoints`] for `max_points` outside `1..=MAX_BUCKETS`;
+/// [`DownsampleError::Span`] when `to_s < from_s`.
+pub fn downsample(
+    samples: impl IntoIterator<Item = (f64, Option<f64>)>,
+    from_s: u32,
+    to_s: u32,
+    max_points: u32,
+) -> Result<Downsampled, DownsampleError> {
+    if max_points == 0 || max_points > MAX_BUCKETS {
+        return Err(DownsampleError::MaxPoints(max_points));
+    }
+    if to_s < from_s {
+        return Err(DownsampleError::Span { from_s, to_s });
+    }
+    let span = to_s - from_s;
+    let w = bucket_width(span, max_points);
+    let count = span.div_ceil(w);
+    let mut acc: Vec<Option<Acc>> = vec![None; count as usize];
+    let (from, to, wf) = (f64::from(from_s), f64::from(to_s), f64::from(w));
+    for (end, value) in samples {
+        let Some(v) = value.filter(|v| v.is_finite()) else {
+            continue;
+        };
+        if !(end.is_finite() && end > from && end <= to) {
+            continue;
+        }
+        // `end − from` is in (0, span], so the index is in 0..count.
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a non-negative whole number below `count`, itself a u32"
+        )]
+        let k = (((end - from) / wf).ceil() as usize)
+            .saturating_sub(1)
+            .min(acc.len() - 1);
+        acc[k] = Some(match acc[k] {
+            None => Acc {
+                min: v,
+                max: v,
+                sum: v,
+                n: 1,
+            },
+            Some(a) => Acc {
+                min: a.min.min(v),
+                max: a.max.max(v),
+                sum: a.sum + v,
+                n: a.n + 1,
+            },
+        });
+    }
+    let buckets = acc
+        .into_iter()
+        .map(|a| {
+            a.map(|a| Bucket {
+                min: a.min,
+                max: a.max,
+                // The rounded quotient of n equal values can land one ulp past them.
+                mean: (a.sum / f64::from(a.n)).clamp(a.min, a.max),
+                n: a.n,
+            })
+        })
+        .collect();
+    Ok(Downsampled {
+        from_s,
+        to_s,
+        bucket_s: w,
+        buckets,
+    })
+}
+
+/// The samples of a 1 Hz session series, second `s` at index `s`: `(s + 1, value)` for
+/// [`downsample`] on the session axis.
+pub fn session_samples(
+    values: impl IntoIterator<Item = Option<f64>>,
+) -> impl Iterator<Item = (f64, Option<f64>)> {
+    (0_u32..).zip(values).map(|(s, v)| (f64::from(s) + 1.0, v))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn session(values: &[Option<f64>], from: u32, to: u32, max: u32) -> Downsampled {
+        downsample(session_samples(values.iter().copied()), from, to, max).unwrap()
+    }
+
+    #[test]
+    fn refuses_max_points_outside_the_bound_and_a_reversed_span() {
+        assert_eq!(downsample([], 0, 10, 0), Err(DownsampleError::MaxPoints(0)));
+        assert_eq!(
+            downsample([], 0, 10, MAX_BUCKETS + 1),
+            Err(DownsampleError::MaxPoints(MAX_BUCKETS + 1))
+        );
+        assert_eq!(
+            downsample([], 5, 4, 10),
+            Err(DownsampleError::Span { from_s: 5, to_s: 4 })
+        );
+        let empty = downsample([], 4, 4, 10).unwrap();
+        assert!(empty.buckets.is_empty());
+        assert_eq!(empty.bucket_s, 1);
+    }
+
+    #[test]
+    fn a_gap_is_a_missing_bucket_or_a_short_count_never_a_bridge() {
+        // 0..6 s at 2 s buckets: [10, NaN | NaN, NaN | 30, 40].
+        let v = [Some(10.), None, None, Some(f64::NAN), Some(30.), Some(40.)];
+        let d = session(&v, 0, 6, 3);
+        assert_eq!(d.bucket_s, 2);
+        assert_eq!(
+            d.buckets,
+            vec![
+                Some(Bucket {
+                    min: 10.,
+                    max: 10.,
+                    mean: 10.,
+                    n: 1
+                }),
+                None,
+                Some(Bucket {
+                    min: 30.,
+                    max: 40.,
+                    mean: 35.,
+                    n: 2
+                }),
+            ]
+        );
+        // The first bucket is short of its width: the consumer breaks the line there.
+        assert!(d.buckets[0].unwrap().n < d.width(0));
+    }
+
+    #[test]
+    fn the_last_bucket_ends_at_to_s() {
+        // 5 s at 2 points: 3 s buckets, the last 2 s wide and full.
+        let v = [Some(1.); 5];
+        let d = session(&v, 0, 5, 2);
+        assert_eq!((d.bucket_s, d.buckets.len()), (3, 2));
+        assert_eq!((d.width(0), d.width(1), d.width(2)), (3, 2, 0));
+        assert_eq!(d.buckets[1].unwrap().n, d.width(1));
+    }
+
+    #[test]
+    fn a_window_takes_only_its_seconds() {
+        let v: Vec<Option<f64>> = (0..10).map(|s| Some(f64::from(s))).collect();
+        let d = session(&v, 3, 6, 10);
+        let means: Vec<f64> = d.buckets.iter().map(|b| b.unwrap().mean).collect();
+        assert_eq!(means, vec![3., 4., 5.]);
+    }
+
+    #[test]
+    fn workout_positions_bucket_by_where_the_second_ends() {
+        // A skip from 2 s to 10 s of workout time, then a paused second (NaN position).
+        let samples = [
+            (1.0, Some(100.)),
+            (2.0, Some(110.)),
+            (10.0, Some(200.)),
+            (f64::NAN, Some(0.)),
+            (11.0, Some(210.)),
+        ];
+        let d = downsample(samples, 0, 12, 4).unwrap();
+        assert_eq!(d.bucket_s, 3);
+        let n: Vec<u32> = d.buckets.iter().map(|b| b.map_or(0, |b| b.n)).collect();
+        assert_eq!(n, vec![2, 0, 0, 2], "the skipped workout time is empty");
+    }
+
+    #[test]
+    fn the_mean_of_equal_values_stays_within_them() {
+        let d = session(&[Some(0.1); 3], 0, 3, 1);
+        let b = d.buckets[0].unwrap();
+        assert!(b.min <= b.mean && b.mean <= b.max, "{b:?}");
+    }
+
+    fn series() -> impl Strategy<Value = Vec<Option<f64>>> {
+        prop::collection::vec(
+            prop_oneof![
+                3 => (-2_000.0..2_000.0_f64).prop_map(Some),
+                1 => Just(None),
+                1 => Just(Some(f64::NAN)),
+            ],
+            0..6_000,
+        )
+    }
+
+    proptest! {
+        #[test]
+        fn buckets_are_bounded_ordered_and_count_every_valid_second(
+            v in series(),
+            from in 0_u32..100,
+            extra in 0_u32..7_000,
+            max in 1_u32..=MAX_BUCKETS,
+        ) {
+            let to = from + extra;
+            let d = session(&v, from, to, max);
+            prop_assert!(u32::try_from(d.buckets.len()).unwrap() <= max);
+            prop_assert_eq!(u32::try_from(d.buckets.len()).unwrap(), (to - from).div_ceil(d.bucket_s));
+            let mut total = 0;
+            for (k, b) in d.buckets.iter().enumerate() {
+                if let Some(b) = b {
+                    prop_assert!(b.min <= b.mean && b.mean <= b.max, "{:?}", b);
+                    prop_assert!(b.n >= 1 && b.n <= d.width(k));
+                    total += b.n;
+                }
+            }
+            let valid = v
+                .iter()
+                .enumerate()
+                .filter(|(s, x)| {
+                    let s = u32::try_from(*s).unwrap();
+                    s >= from && s < to && x.is_some_and(f64::is_finite)
+                })
+                .count();
+            let valid = u32::try_from(valid).unwrap();
+            prop_assert_eq!(total, valid);
+        }
+
+        #[test]
+        fn a_span_within_max_points_is_the_series_itself(
+            v in series(),
+            max in 1_u32..=MAX_BUCKETS,
+        ) {
+            let to = u32::try_from(v.len()).unwrap().min(max);
+            let d = session(&v, 0, to, max);
+            prop_assert_eq!(d.bucket_s, 1);
+            for (s, b) in d.buckets.iter().enumerate() {
+                let want = v[s].filter(|x| x.is_finite());
+                prop_assert_eq!(b.map(|b| (b.min, b.max, b.mean, b.n)), want.map(|x| (x, x, x, 1)));
+            }
+        }
+    }
+}

@@ -698,6 +698,26 @@ and mean of each metric (≤ 2 000 buckets; one per second when the span is shor
 chunks. It is the same downsampling rule as #599's live trace (min/max per pixel column), so a stored ride and the
 live ride draw the same vertices; #599's acceptance test (vertices equal the full series at one per second) is reused.
 
+**Buckets and gaps** (amended in #721, architect ruling 2026-12-30). The span `from_s..to_s` (whole seconds; `to_s`
+omitted is the end of the record on the axis) is cut into fixed buckets of `⌈(to_s − from_s) / max_points⌉` s, the
+last ending at `to_s`; `max_points` is 1 to 2 000. A second belongs to the bucket in which it ends (session second `s`
+ends at `s + 1`; on the workout axis, at its recorded `workout_s`; a paused second has no workout position and is in no
+bucket). Each bucket carries the min, max and mean of its seconds **that have data**, and `n`, the count of those
+seconds; a bucket with none is `null`. Nothing is interpolated: the consumer breaks the line wherever `n` is below the
+bucket's width, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). The rule is one pure function,
+`crank_domain::series::downsample`, which #599's backfill reuses. Rejected:
+
+- *a new bucket at every gap*, so no bucket spans one: exact, but the count is no longer bounded by 2 000 (a strap
+  dropping every other second doubles it) and would need a second bound;
+- *a fixed bucket that is `null` when any of its seconds lacks data*: bounded and simple, but one dropped second
+  blanks a whole bucket, ~11 s of a 6 h ride.
+
+**Metrics.** `power`, `cadence`, `speed`, `hr`, `target_w`, `adj_rider_pct` and `adj_coach_pct`. The coded metrics
+(`compliance`, `block_end`, `block`), whose min and mean mean nothing, and `workout_s`, the workout axis, are refused
+with `InvalidInput` naming the metric. A version-2 metric of a version-1 ride (§2.3.2) is not an error: its series is
+`null` with the reason `not_recorded`. An unknown ride is `NotFound`; a store failure or a record the decoder refuses
+is `Storage`.
+
 #### 2.4.3 Choosing the set
 
 ```rust

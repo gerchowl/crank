@@ -15,10 +15,10 @@ use crate::backend::{Backend, DeviceMode};
 use crate::dto::{
     AthleteModel, AthleteParamState, AthleteProposalView, AthleteSnapshotView, CompiledView,
     CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, DslTree, EstimateView,
-    HistoryEntry, KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, ReleaseReason,
-    ResolvedView, RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan, RideRecord,
-    RideStatusView, RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail, WorkoutDraft,
-    WorkoutSummary,
+    HistoryEntry, KnownDevice, LinkIntent, LinkPhase, LinksId, PairedDevice, RecordMetric,
+    ReleaseReason, ResolvedView, RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan,
+    RideRecord, RideSeries, RideStatusView, RideSummary, ScannedDevice, SeriesAxis, UiChannelId,
+    UiState, WorkoutDetail, WorkoutDraft, WorkoutSummary,
 };
 use crate::error::{ApiError, ErrorCode};
 use crate::keeper::channel::{Channels, LinkSink};
@@ -3409,6 +3409,45 @@ impl Core {
         let queued = self.0.analysis.queued(&ride_id);
         Ok(RideAnalysisView::of(ride_id, queued, stored))
     }
+    /// A stored ride's traces, downsampled (ADR-0009 §2.4.2): per bucket the min, max, mean and
+    /// count of the seconds with data of each of `metrics`, at most `max_points` buckets of
+    /// `⌈(to_s − from_s) / max_points⌉` s each, one per second when the span is shorter.
+    ///
+    /// `axis` `session` places each second on session time, `workout` on its recorded
+    /// `workout_s` (a paused second has none and is left out). `from_s` is floored and `to_s`
+    /// ceiled to whole seconds; `to_s` `None` is the end of the record on that axis. A bucket
+    /// without data is `null`; a bucket whose `n` is below its width holds a gap, never bridged
+    /// (DESIGN §18.7 rule 17). A version-2 metric (`target_w`, `adj_rider_pct`,
+    /// `adj_coach_pct`) of a version-1 ride is a `null` series with `absent: not_recorded`, not
+    /// an error. An open ride's record so far is read as it stands.
+    ///
+    /// # Errors
+    /// `InvalidInput` for no metric, a repeated metric, one that is not drawn (`compliance`,
+    /// `block_end`, `block`, `workout_s`; the message names it), `max_points` outside
+    /// `1..=2000`, a time outside `0..=u32::MAX` s or `to_s` before `from_s`, all before the
+    /// store is read; `NotFound` for an unknown ride; `Storage` for a store failure or a record
+    /// the decoder refuses.
+    pub async fn ride_series(
+        &self,
+        ride_id: String,
+        metrics: Vec<RecordMetric>,
+        axis: SeriesAxis,
+        from_s: f64,
+        to_s: Option<f64>,
+        max_points: u32,
+    ) -> Result<RideSeries, ApiError> {
+        let req = crate::series::Request::new(metrics, axis, from_s, to_s, max_points)?;
+        let store = self.0.store.clone();
+        let id = ride_id.clone();
+        tokio::task::spawn_blocking(move || {
+            let record = store
+                .record(&id)?
+                .ok_or_else(|| ApiError::new(ErrorCode::NotFound, format!("no ride {id:?}")))?;
+            crate::series::series(id, &record, &req)
+        })
+        .await
+        .map_err(|e| ApiError::new(ErrorCode::Internal, e.to_string()))?
+    }
     /// Analyse a closed ride again, before the backfill (ADR-0009 §2.2.6, Review's
     /// "Recompute").
     ///
@@ -3446,6 +3485,9 @@ mod contract_tests;
 #[cfg(test)]
 #[path = "keeper/core_tests.rs"]
 mod keeper_tests;
+#[cfg(test)]
+#[path = "series_core_tests.rs"]
+mod series_core_tests;
 #[cfg(test)]
 #[path = "ui_core_tests.rs"]
 mod ui_core_tests;

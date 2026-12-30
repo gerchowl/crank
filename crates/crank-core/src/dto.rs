@@ -1098,6 +1098,106 @@ impl RideAnalysisView {
     }
 }
 
+/// The x axis of a ride's series (`ride_series`, ADR-0009 §2.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesAxis {
+    /// Session time: every second of the ride, paused ones included.
+    Session,
+    /// Workout time (`workout_s`): paused seconds have no position and are left out, so a pause
+    /// does not shift the blocks; a skip leaves the skipped workout time empty.
+    Workout,
+}
+
+/// A metric of a ride's 1 Hz record (ADR-0009 §2.3.2), by its stored name.
+///
+/// `ride_series` draws `power`, `cadence`, `speed`, `hr`, `target_w`, `adj_rider_pct` and
+/// `adj_coach_pct`; it refuses the others (`compliance`, `block_end` and `block` are codes, whose
+/// min and mean mean nothing; `workout_s` is the workout axis).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum RecordMetric {
+    /// Mean power, W.
+    Power,
+    /// Mean cadence, rpm.
+    Cadence,
+    /// Mean speed, m/s.
+    Speed,
+    /// Mean heart rate, bpm.
+    Hr,
+    /// Workout position at the end of the second, s.
+    WorkoutS,
+    /// The controlled ERG target, W (version 2).
+    TargetW,
+    /// The compliance class code (version 2).
+    Compliance,
+    /// The rider's cumulative adjustment, % of the planned target (version 2).
+    AdjRiderPct,
+    /// The coach's cumulative adjustment, % of the planned target (version 2).
+    AdjCoachPct,
+    /// How the block ended, code (version 2).
+    BlockEnd,
+    /// The block index.
+    Block,
+}
+
+/// One bucket of a metric's series: the seconds in it that have data (ADR-0009 §2.4.2).
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct SeriesBucket {
+    /// Smallest value.
+    pub min: f32,
+    /// Largest value.
+    pub max: f32,
+    /// Mean value, within `min..=max`.
+    pub mean: f32,
+    /// Seconds with data. Below the bucket's width (`RideSeries::bucket_s`, or `last_bucket_s`
+    /// for the last bucket) the bucket holds a gap: a trace breaks its line there.
+    pub n: u32,
+}
+
+/// Why a metric's series has no buckets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum SeriesAbsence {
+    /// The ride's record does not hold the metric: a version-2 metric (`target_w`,
+    /// `adj_rider_pct`, `adj_coach_pct`) of a ride recorded at version 1 (ADR-0009 §2.3.2).
+    NotRecorded,
+}
+
+/// One metric of a ride's series.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MetricSeries {
+    /// The metric.
+    pub metric: RecordMetric,
+    /// One entry per bucket, `null` where no second of it has data; `null` as a whole when
+    /// `absent` says why.
+    pub buckets: Option<Vec<Option<SeriesBucket>>>,
+    /// Set exactly when `buckets` is `null`.
+    pub absent: Option<SeriesAbsence>,
+}
+
+/// A stored ride's series, downsampled (`ride_series`, ADR-0009 §2.4.2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RideSeries {
+    /// Ride id.
+    pub ride_id: String,
+    /// The x axis.
+    pub axis: SeriesAxis,
+    /// Start of the span on the axis, s (a whole second).
+    pub from_s: f64,
+    /// End of the span on the axis, s (a whole second).
+    pub to_s: f64,
+    /// Width of every bucket but the last, s: `⌈(to_s − from_s) / max_points⌉`, at least 1.
+    pub bucket_s: f64,
+    /// Width of the last bucket, s (it ends at `to_s`); 0 when there are no buckets.
+    pub last_bucket_s: f64,
+    /// The metrics, in the order asked; every series has the same buckets.
+    pub series: Vec<MetricSeries>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -411,8 +411,8 @@ figures in 4 (duration, work, average and normalized power, average heart rate),
 block. The traces are item 4's panels as far as the contract carries them: power, heart rate on 80–200 bpm and cadence
 on one x axis of session time with time ticks, each series in its colour with its word, one vertex per second and a
 gap never bridged (§18.3, §18.7 rule 17). They come from the window's own ride session, so they show for the ride just
-ridden until the next load; the core returns no stored ride's samples, so a ride opened from the list says it shows
-its figures only (#107, #557). An aborted ride says no summary was recorded; one the core ended by force carries the
+ridden until the next load; the core returns a stored ride's series (`ride_series`, ADR-0009 §2.4.2, #721) but the
+view does not read it yet, so a ride opened from the list says it shows its figures only (#722). An aborted ride says no summary was recorded; one the core ended by force carries the
 note (#346). A failed read is a notice with ⚠ and Retry; an unknown ride says it is not in the history.
 
 ### 5.6 History — *"Am I improving, can I trust the numbers?"*

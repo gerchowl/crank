@@ -19,6 +19,13 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   (`intensity_at_bound`). A press is a 5 s settle discontinuity (§7.8 b). The ride status streams it as `riderPct`,
   and the record now writes `adj_rider_pct` (0 since #717) with `target_w` the adjusted target. `RideSetup` gains
   `assessment`. No ride-screen control yet (#830) ([#761](https://github.com/gerchowl/crank/issues/761))
+- `ride_series` (ADR-0009 §2.4.2): a stored ride's power, cadence, speed, HR, ERG target and adjustment traces,
+  downsampled in the core into at most 2 000 fixed buckets (one per second when the span is shorter), each with the
+  min, max and mean of its seconds that have data and their count `n`, `null` without any; on session time or on
+  workout time, where a pause takes no room. Coded metrics are refused naming the metric, a version-2 metric of a
+  version-1 ride is a `null` series with the reason `not_recorded`, an unknown ride is `NotFound`. The downsampling
+  rule is the pure `crank_domain::series::downsample`, for the live trace's backfill (#599) to reuse. The ADR
+  records the bucket and gap rule. Review reads it in #722 ([#721](https://github.com/gerchowl/crank/issues/721))
 - Ranged repeats in the workout language, domain part (ADR-0010, 1 of 5): `3..10x[hr>=170, !last](…)` rides 3 to 10
   reps ending on a heart-rate condition. The parser and printer read and write it (`$lo..$hi x[hr>=$hrv]` with
   variables), with four new errors (`RangeWithoutTrigger`, `TriggerWithoutRange`, `DuplicateTrigger`,

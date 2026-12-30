@@ -299,6 +299,13 @@ export const commands = {
 	 */
 	rideAnalysis: (rideId: string) => typedError<RideAnalysisView, ApiError>(__TAURI_INVOKE("ride_analysis", { rideId })),
 	/**
+	 *  A stored ride's traces, downsampled (ADR-0009 §2.4.2).
+	 * 
+	 *  # Errors
+	 *  As [`Core::ride_series`].
+	 */
+	rideSeries: (rideId: string, metrics: RecordMetric[], axis: SeriesAxis, fromS: number | null, toS: number | null, maxPoints: number) => typedError<RideSeries, ApiError>(__TAURI_INVOKE("ride_series", { rideId, metrics, axis, fromS, toS, maxPoints })),
+	/**
 	 *  Analyse a closed ride again, before the backfill.
 	 * 
 	 *  # Errors
@@ -1092,6 +1099,19 @@ export type MetricId =
  */
 "power_lap";
 
+/**  One metric of a ride's series. */
+export type MetricSeries = {
+	/**  The metric. */
+	metric: RecordMetric,
+	/**
+	 *  One entry per bucket, `null` where no second of it has data; `null` as a whole when
+	 *  `absent` says why.
+	 */
+	buckets: (SeriesBucket | null)[] | null,
+	/**  Set exactly when `buckets` is `null`. */
+	absent: SeriesAbsence | null,
+};
+
 /**  One point of the MMP curve. */
 export type MmpPoint = {
 	/**  Duration, s. */
@@ -1232,6 +1252,37 @@ export type ProposedValueView = {
 	/**  Its sd. */
 	sd: number | null,
 };
+
+/**
+ *  A metric of a ride's 1 Hz record (ADR-0009 §2.3.2), by its stored name.
+ * 
+ *  `ride_series` draws `power`, `cadence`, `speed`, `hr`, `target_w`, `adj_rider_pct` and
+ *  `adj_coach_pct`; it refuses the others (`compliance`, `block_end` and `block` are codes, whose
+ *  min and mean mean nothing; `workout_s` is the workout axis).
+ */
+export type RecordMetric = 
+/**  Mean power, W. */
+"power" | 
+/**  Mean cadence, rpm. */
+"cadence" | 
+/**  Mean speed, m/s. */
+"speed" | 
+/**  Mean heart rate, bpm. */
+"hr" | 
+/**  Workout position at the end of the second, s. */
+"workout_s" | 
+/**  The controlled ERG target, W (version 2). */
+"target_w" | 
+/**  The compliance class code (version 2). */
+"compliance" | 
+/**  The rider's cumulative adjustment, % of the planned target (version 2). */
+"adj_rider_pct" | 
+/**  The coach's cumulative adjustment, % of the planned target (version 2). */
+"adj_coach_pct" | 
+/**  How the block ended, code (version 2). */
+"block_end" | 
+/**  The block index. */
+"block";
 
 /**  Why the keeper's links are released at once (ADR-0002 §5.1.3). */
 export type ReleaseReason = 
@@ -1452,6 +1503,24 @@ export type RideRecord = {
 	summary: RideSummary | null,
 };
 
+/**  A stored ride's series, downsampled (`ride_series`, ADR-0009 §2.4.2). */
+export type RideSeries = {
+	/**  Ride id. */
+	rideId: string,
+	/**  The x axis. */
+	axis: SeriesAxis,
+	/**  Start of the span on the axis, s (a whole second). */
+	fromS: number | null,
+	/**  End of the span on the axis, s (a whole second). */
+	toS: number | null,
+	/**  Width of every bucket but the last, s: `⌈(to_s − from_s) / max_points⌉`, at least 1. */
+	bucketS: number | null,
+	/**  Width of the last bucket, s (it ends at `to_s`); 0 when there are no buckets. */
+	lastBucketS: number | null,
+	/**  The metrics, in the order asked; every series has the same buckets. */
+	series: MetricSeries[],
+};
+
 /**  The ride's state (`ride_status`): the engine's status, and the load in flight, if any. */
 export type RideStatusView = {
 	/**
@@ -1520,6 +1589,39 @@ export type ScannedDevice = {
 	heartRate: boolean,
 	/**  Already remembered in any role. */
 	paired: boolean,
+};
+
+/**  Why a metric's series has no buckets. */
+export type SeriesAbsence = 
+/**
+ *  The ride's record does not hold the metric: a version-2 metric (`target_w`,
+ *  `adj_rider_pct`, `adj_coach_pct`) of a ride recorded at version 1 (ADR-0009 §2.3.2).
+ */
+"not_recorded";
+
+/**  The x axis of a ride's series (`ride_series`, ADR-0009 §2.4.2). */
+export type SeriesAxis = 
+/**  Session time: every second of the ride, paused ones included. */
+"session" | 
+/**
+ *  Workout time (`workout_s`): paused seconds have no position and are left out, so a pause
+ *  does not shift the blocks; a skip leaves the skipped workout time empty.
+ */
+"workout";
+
+/**  One bucket of a metric's series: the seconds in it that have data (ADR-0009 §2.4.2). */
+export type SeriesBucket = {
+	/**  Smallest value. */
+	min: number | null,
+	/**  Largest value. */
+	max: number | null,
+	/**  Mean value, within `min..=max`. */
+	mean: number | null,
+	/**
+	 *  Seconds with data. Below the bucket's width (`RideSeries::bucket_s`, or `last_bucket_s`
+	 *  for the last bucket) the bucket holds a gap: a trace breaks its line there.
+	 */
+	n: number,
 };
 
 /**  The points of each series from the channel's cursor. */

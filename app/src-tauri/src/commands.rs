@@ -4,9 +4,10 @@
 use crate::logging::Logging;
 use crank_core::{
     ApiError, AthleteModel, CompiledView, Core, CoreInfo, DeviceLinkInfo, DeviceRole, DslParse,
-    DslTree, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView,
-    RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink,
-    VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
+    DslTree, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RecordMetric,
+    RideAnalysisView, RidePlan, RideRecord, RideSeries, RideStatusView, ScannedDevice, SeriesAxis,
+    SinkClosed, UiChannelId, UiFrame, UiSink, VarDecl, Workout, WorkoutDetail, WorkoutDraft,
+    WorkoutNode, WorkoutSummary,
 };
 use crank_engine::{
     IntensityStep, MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts,
@@ -594,6 +595,25 @@ pub async fn ride_analysis(
     ride_id: String,
 ) -> Result<RideAnalysisView, ApiError> {
     core.ride_analysis(ride_id).await
+}
+
+/// A stored ride's traces, downsampled (ADR-0009 §2.4.2).
+///
+/// # Errors
+/// As [`Core::ride_series`].
+#[tauri::command]
+#[specta::specta]
+pub async fn ride_series(
+    core: State<'_, Core>,
+    ride_id: String,
+    metrics: Vec<RecordMetric>,
+    axis: SeriesAxis,
+    from_s: f64,
+    to_s: Option<f64>,
+    max_points: u32,
+) -> Result<RideSeries, ApiError> {
+    core.ride_series(ride_id, metrics, axis, from_s, to_s, max_points)
+        .await
 }
 
 /// Analyse a closed ride again, before the backfill.

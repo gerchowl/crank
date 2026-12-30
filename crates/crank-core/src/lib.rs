@@ -9,7 +9,7 @@
 //! editor's DSL parse/print and compile (#111).
 //! The athlete model (ADR-0009 §2.1.3, #715): its commands, and the snapshot each ride is
 //! loaded with. The post-ride analysis executor (ADR-0009 §2.2, #719): `ride_analysis`,
-//! `analysis_rerun`, the derived baselines. Deferred, each with its own issue: coach and planner
+//! `analysis_rerun`, the derived baselines; a stored ride's traces, `ride_series` (§2.4.2, #721). Deferred, each with its own issue: coach and planner
 //! commands (#248), the medical stop (#81), proposals (#720), the compile's CP, W′
 //! and HR-recovery τ (#247), the health cap (#244), live edits (#240), live device readings
 //! before a ride (#267).
@@ -22,6 +22,7 @@ mod keeper;
 mod library;
 mod links;
 mod recorder;
+mod series;
 mod ui;
 
 pub use backend::DeviceMode;
