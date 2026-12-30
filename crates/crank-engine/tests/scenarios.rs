@@ -211,9 +211,12 @@ async fn full_45_minute_workout() {
     // 5 min warm-up + 5 x (5 min work + 3 min recovery) = 45 min of workout time.
     // With seed 1 the simulated trainer also goes silent once, without a link event,
     // for a few seconds around 915 s (SimCore's "link blip"): the 8-tick rule fires
-    // inside this very ride, so session time ends 6 ticks after workout time. The last
-    // sample before it is a page 16, which keeps no trainer alive (#437): the silence counts
-    // from the page 25 one tick earlier.
+    // inside this very ride. The last sample before it is a page 16, which keeps no trainer
+    // alive (#437): the silence counts from the page 25 one tick earlier. The link stayed
+    // ready with 200 W on the trainer, so the silence hold keeps that command (ADR-0002
+    // §6.1.4); page 25 returns within it, the window sees the keep-alive's page-71 echo of
+    // 200 W and the rider at it, and the ride resumes with no write: session time ends 10
+    // ticks (the silence, then the window) after workout time.
     let mut blocks = vec![block(300.0, 120.0, Phase::Warmup)];
     for _ in 0..5 {
         blocks.push(block(300.0, 200.0, Phase::Work));
@@ -221,22 +224,22 @@ async fn full_45_minute_workout() {
     }
     let r = launch(blocks, vec![]).await;
     assert_eq!(*r.gate.lock().expect("test mutex"), vec![true]);
-    sleep(secs(2702)).await;
+    sleep(secs(2703)).await;
     let st = r.handle.status();
     assert_eq!(st.state, RideState::Finished);
     assert_eq!(
         st.workout.0, 10_800,
         "45 min of workout time = 10 800 ticks"
     );
-    assert_eq!(st.session.0, 10_806, "plus the 6 paused ticks of the blip");
+    assert_eq!(st.session.0, 10_810, "plus the 10 paused ticks of the blip");
     assert_eq!(st.block_index, None);
     assert_eq!((st.late_samples, st.record_error), (0, None));
     assert_eq!(*r.gate.lock().expect("test mutex"), vec![true, false]);
     let rows = r.rows();
     assert_eq!(
         rows.len(),
-        2701,
-        "complete seconds only; the last 1/4 s is dropped"
+        2702,
+        "complete seconds only; the last 1/2 s is dropped"
     );
     for (i, (s, row)) in rows.iter().enumerate() {
         assert_eq!(*s as usize, i, "consecutive session seconds");
@@ -245,23 +248,19 @@ async fn full_45_minute_workout() {
             ..915 => assert_eq!(row.workout_s, Some(at)),
             // one riding tick inside the 2 s window (null values), the rest paused
             915 => assert_eq!((row.workout_s, row.power), (Some(915.25), None)),
-            916 => assert_eq!(row.workout_s, Some(915.5)),
-            _ => assert_eq!(row.workout_s, Some(at - 1.5)),
+            // paused throughout: the hold, then the window deciding
+            916 => assert_eq!((row.workout_s, row.power), (None, None)),
+            _ => assert_eq!(row.workout_s, Some(at - 2.5)),
         }
-        // Second 916's one riding tick comes before the first page 16 after the blip, and the
-        // silence cleared the speed held from before it (#437): its speed is unknown.
-        if i != 915 {
+        if i != 915 && i != 916 {
             assert!(row.power.is_some() && row.cadence.is_some(), "{i}: {row:?}");
-            assert_eq!(row.speed.is_some(), i != 916, "{i}: {row:?}");
+            assert!(row.speed.is_some(), "{i}: {row:?}");
         }
     }
-    // Controls: one mode per block on its boundary tick (ADR-0002 §7.2). The blip is
-    // detected at 915.35 s and the mode re-issued then at 0 W (no pedalling sample yet,
-    // #231); the soft start runs once samples flow again, from the then-current 3 s
-    // power (58 W: the trainer is spinning up from the 0 W it was given) to the target, one
-    // step per second. The ride
-    // start is a reconnect too (#250): the first ramp runs from the rider's 29 W to the first
-    // block's 120 W. Every later boundary lies 1.5 s later in session time.
+    // Controls: one mode per block on its boundary tick (ADR-0002 §7.2). The blip sends
+    // nothing: no Erg { 0 }, no soft start (§6.1.4, the observed resume). The ride start is
+    // a reconnect (#250): the first ramp runs from the rider's 29 W to the first block's
+    // 120 W. Every later boundary lies 2.5 s later in session time.
     assert_eq!(
         r.modes(),
         [
@@ -274,20 +273,13 @@ async fn full_45_minute_workout() {
             (300_100, 200),
             (600_100, 100),
             (780_100, 200),
-            (915_350, 0),
-            (916_850, 58),
-            (917_850, 86),
-            (918_850, 115),
-            (919_850, 143),
-            (920_850, 172),
-            (921_850, 200),
-            (1_081_600, 100),
-            (1_261_600, 200),
-            (1_561_600, 100),
-            (1_741_600, 200),
-            (2_041_600, 100),
-            (2_221_600, 200),
-            (2_521_600, 100),
+            (1_082_600, 100),
+            (1_262_600, 200),
+            (1_562_600, 100),
+            (1_742_600, 200),
+            (2_042_600, 100),
+            (2_222_600, 200),
+            (2_522_600, 100),
         ]
     );
     let rec = r.rec.lock().expect("test mutex");
@@ -444,6 +436,68 @@ async fn reconnect_reissues_the_mode_with_a_soft_start_and_resumes_on_cadence() 
     let rows = r.rows();
     assert_eq!(rows[112].1.workout_s, Some(100.25));
     assert_eq!(rows[113].1.workout_s, Some(101.25));
+}
+
+/// Golden traces of the observed resume (ADR-0002 §6.1, #807): the same 1 s drop at 100 s,
+/// back at attempt 2 (101.5 s), as a BLE-only drop (the NEO keeps ERG 200 W), a power cycle and
+/// a stale echo. Each returns every `SetMode` after the drop.
+async fn after_a_drop(fault: SimFault) -> (Ride, Vec<(u64, u16)>) {
+    let r = launch(vec![block(600.0, 200.0, Phase::Work)], vec![fault]).await;
+    sleep(secs(130)).await;
+    let modes = r.modes();
+    let start = modes.iter().take_while(|(t, _)| *t < 100_000).count();
+    assert_eq!(modes[start - 1].1, 200, "the start's ramp is repaid");
+    let after = modes[start..].to_vec();
+    (r, after)
+}
+
+#[tokio::test(start_paused = true)]
+async fn golden_a_ble_only_drop_resumes_at_the_held_target_with_no_dip() {
+    let (r, after) = after_a_drop(SimFault::LinkDrop {
+        at: secs(100),
+        down: secs(1),
+        stale_echo: false,
+    })
+    .await;
+    // Ready at 101.5 s opens the window (tick 405); page 25 at 101.75, 102.0, 102.5 and
+    // 102.75 s span 1 s on tick 410, which ends at 102.85 s: Erg { T_echo }, nothing else.
+    assert_eq!(after, [(102_850, 200)], "no Erg {{ 0 }}, no soft start");
+    let st = r.handle.status();
+    assert_eq!(st.state, RideState::Riding);
+    assert_eq!(st.soft_start_target_w, None);
+}
+
+#[tokio::test(start_paused = true)]
+async fn golden_a_power_cycle_falls_back_to_the_soft_start() {
+    let (r, after) = after_a_drop(SimFault::Dropout {
+        at: secs(100),
+        down: secs(1),
+    })
+    .await;
+    // The power-on echo fails P1: no window, today's Ready tick (with the sample of 101.5 s
+    // the soft start's first step), then five 1 Hz steps.
+    assert_eq!(after.len(), 6, "{after:?}");
+    assert_eq!(after[0].0, 101_600, "{after:?}");
+    assert!(after[0].1 < 200, "{after:?}");
+    assert_eq!(after[5], (106_600, 200), "{after:?}");
+    assert_eq!(r.handle.status().state, RideState::Riding);
+}
+
+#[tokio::test(start_paused = true)]
+async fn golden_a_stale_echo_falls_back_on_the_power_clause() {
+    let (r, after) = after_a_drop(SimFault::LinkDrop {
+        at: secs(100),
+        down: secs(1),
+        stale_echo: true,
+    })
+    .await;
+    // The NEO left ERG at the drop (its free 137.5 W), its echo still names 200 W: P4 fails
+    // when the window decides (tick 410), Erg { 0 } then, and the soft start from the next
+    // pedalling sample.
+    assert_eq!(after[0], (102_850, 0), "{after:?}");
+    assert_eq!(after.last().map(|m| m.1), Some(200), "{after:?}");
+    assert!(after[1..].iter().all(|(_, w)| *w > 0), "{after:?}");
+    assert_eq!(r.handle.status().state, RideState::Riding);
 }
 
 #[tokio::test(start_paused = true)]

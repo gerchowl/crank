@@ -10,6 +10,14 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- The observed resume after a link drop (ADR-0002 §6.1, step 3 of #801). After a short BLE-only drop, a rider still
+  pedalling at a held ERG target resumes at that target: no `Erg { 0 }` dip and no soft start. The engine reads the
+  connect's echo and samples, then watches a window of at most 2 s with no write, and decides with the shared predicate
+  P0–P4. A silence on a ready link with an ERG target on the trainer keeps that command for up to `release_after_s`
+  after the last page 25 (the silence hold), then ends with the §7.4 release or `Erg { 0 }`. Every other case falls
+  back to today's path (`Erg { 0 }`, then the soft start). Each decision is logged as `trainer resume`, and the driver
+  logs `trainer reconnected` with the attempt and the gap (#799). `T_gap_max` is a provisional 5 s until HIL check 11d
+  ([#807](https://github.com/gerchowl/crank/issues/807))
 - HIL check 11d, `hil_fec check11d` (ADR-0002 §6.1.6, step 2 of #801): with the trainer plugged in and the rider at
   ERG 150 W, the harness turns the host's Bluetooth off (`blueutil`, now in the macOS devShell) for 2, 5, 15 and 40 s,
   reconnects, runs the §6.1.1 observe step itself, records 3 s with no write and whether a page-54 request overwrites
@@ -22,7 +30,7 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   page 71 (a page-70 request, sent at most three times, 0.3 s apart) and collects page 25 for at most 0.9 s, before
   page 55 and the page-54 request, and reports the result as `TrainerEvent::ConnectEcho { echo, samples }` just before
   `Link(Ready)` (`echo: None` after three unanswered requests). `TrainerSample` gains `fe_state` (page 16 and page 25
-  FE state). A connect takes up to 0.9 s longer; the engine ignores the report until the observed resume (#807)
+  FE state). A connect takes up to 0.9 s longer; the engine uses the report for the observed resume (#807)
   ([#805](https://github.com/gerchowl/crank/issues/805))
 - The workout editor shows and edits variables and auto ramps (ADR-0008 §2.5, §2.12, DESIGN §5.7): the outline's
   first rows are the declarations under a Variables heading ("$thr = 95 %", "$rest = $on / 2 · 2:00"), a bound field

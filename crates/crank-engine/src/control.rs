@@ -78,6 +78,17 @@ pub trait TargetPolicy: Send + 'static {
     /// A tick on which no control could be sent (the link is not ready): the policy may
     /// still account for the tick.
     fn skipped(&mut self, _ctx: &PolicyContext<'_>) {}
+    /// The observed resume after a trainer loss (ADR-0002 §6.1.2): the engine's observe window
+    /// found the trainer holding `echo_w` under a pedalling rider. The policy takes the new
+    /// `ctx.link_epoch` *without* owing a soft start (nothing learned before the loss carries
+    /// over otherwise), accounts the tick, and returns the mode to send on it: `Erg { echo_w }`
+    /// for an ERG policy. Called once per resume, instead of [`TargetPolicy::desired`].
+    fn observed_resume(&mut self, ctx: &PolicyContext<'_>, echo_w: u16) -> Option<ControlMode>;
+    /// The silence hold ended without a decision (ADR-0002 §6.1.4): with the §7.4 release on,
+    /// the release is in force from now on (the held command was a target > 0 and no cadence
+    /// counts as 0). The engine has started a new link epoch before the next
+    /// [`TargetPolicy::desired`].
+    fn silence_hold_ended(&mut self);
     /// State for the ride status.
     fn status(&self) -> PolicyStatus {
         PolicyStatus::default()

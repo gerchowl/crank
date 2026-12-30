@@ -17,6 +17,7 @@ serde_json.workspace = true
 specta = { workspace = true, optional = true }
 thiserror.workspace = true
 tokio = { version = "1", features = ["rt", "sync", "time", "macros"] }
+tracing = { version = "0.1", default-features = false, features = ["std"] }
 
 [features]
 specta = ["dep:specta", "crank-domain/specta"]

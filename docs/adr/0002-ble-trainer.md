@@ -1650,7 +1650,8 @@ What the result decides:
    §6.1.1. Driver tests: the order of writes, three requests at most, `None` after three misses, no control page
    before `Ready`.
 2. `hil_fec check11d` and its analysis, then the owner's run, with the result in `docs/hil/<date>-fec.md`.
-3. After 2: the engine's observe window, predicate, silence hold, resumed state and `trainer resume` log. FM-STEADY-28
+3. After 2: the engine's observe window, predicate, silence hold, resumed state and `trainer resume` log (#807, notes
+   in §6.1.8). FM-STEADY-28
    to 30 become guarded, and the fault plans of FM-RAMP-01 and FM-STEADY-01 are updated. Engine tests:
    - each clause failing alone gives the fallback;
    - no `SetMode` while the window is open;
@@ -1658,6 +1659,42 @@ What the result decides:
    - the silence hold ends at `release_after_s`;
    - golden traces for both paths.
 4. The record metric `resume`, `trainerResume`, and the ride view.
+
+#### 6.1.8 Engine implementation notes (#807)
+
+Step 3 is `crank_engine::observe` (the hold, the window, the decision) over `crank_engine::erg::resume` (the
+predicate), wired in the engine actor. Where the text above leaves a choice to the implementation, it is:
+
+- **`T_gap_max` is provisional.** `observe::T_GAP_MAX_US` is 5 s, the second of 11d's gaps, on the safe side (a shorter
+  bound only sends more reconnects down the fallback). The PR is held until check 11d (#806) sets it; a result that
+  amends this section adjusts it first.
+- **P0 and P1 are decided on the `Ready` tick.** Neither depends on a window sample, so a disconnect whose echo or
+  eligibility fails opens no window: the fallback is today's `Ready` tick, with no added delay. The window opens only
+  when P0's state part and P1 hold and every connect sample passes P2 and P3; P0's gap is judged on the window's first
+  page 25. On the silence path P0 is judged when the window opens, P1 when the first page-71 reply in it arrives.
+- **The hold holds an ERG target.** The silence hold starts only when the last command is `Erg { w > 0 }` on a `Ready`
+  link. For any other command the silence is today's: its re-sent mode is the command already on the trainer.
+- **Eligibility is re-judged on every tick of the hold and the window.** A rider pause or a block change to a non-ERG
+  block ends either at once with the fallback, so the rider's pause is never held back.
+- **A link transition during the hold or a window leaves the link.** The loss being decided is kept and the transition
+  is handled as on the disconnect path: a `Ready` decides it from its connect echo (none: P1 fails, the fallback). A
+  window is never left open across an epoch reset.
+- **The fallback after a window or a hold is the epoch reset at that tick**, as if the link had just become ready: the
+  last command, the trainer hold, the 3 s power and the flow start are reset. The tick sends `Erg { 0 }` (or the §7.4
+  release when an expired hold had the release on), and the soft start runs from the next pedalling sample.
+- **The resumed state before the easer.** The ERG easer of §7.10 is not implemented yet (#620, #621). Until it is,
+  "the easer restarts at `(T_echo, 0, 0)` and plans to the line" is: `Erg { T_echo }` on the decision tick, then the
+  line (§7.3) from the next tick; the line has not moved during the gap, so that is no step or one ramp step. A soft start
+  in flight at the drop is not restarted from 0 W: it runs on as the five 1 Hz steps of §7.5 from `T_echo` to the line,
+  and completes as before. On the silence path the decision's `Erg { T_echo }` is the command the hold kept, so nothing
+  is written.
+- **The decision** is `observe::TrainerResume`, logged as `trainer resume` (§6.1.5) and kept as `Engine::last_resume`,
+  the hook for step 4 (#808). The driver logs `trainer reconnected` with `attempt` and `gap_ms` and the connect echo at
+  debug (#799).
+- **The simulator** models a BLE-only drop as `SimFault::LinkDrop` (the trainer keeps its control and echoes it, with
+  the reconnect tick's page 25 in the observe step; or, `stale_echo`, it leaves ERG while the echo names page 49). A
+  `SimFault::Dropout` is a power cycle: the power-on echo (page 48 at 0 %) and no page 25 in the step, so its reconnect
+  is the fallback, the fault plan of FM-RAMP-01 and FM-STEADY-01 (§6.1.3).
 
 ## 7. Decision: ERG behaviour (from first principles)
 

@@ -161,6 +161,31 @@ pub fn decides(readings: &[Reading]) -> bool {
     }
 }
 
+/// P2 and P3 alone: every report of `readings` is `IN_USE` (P2) and every page 25 has a cadence
+/// of at least `reengage_rpm` (P3; no cadence counts as 0). The engine's observe window ends at
+/// once when they fail, whatever else it still waits for (§6.1.1), and gates its opening on the
+/// connect samples with them.
+///
+/// # Errors
+///
+/// [`Reason::FeState`] or [`Reason::Cadence`], in that order.
+pub fn pedalling(readings: &[Reading], reengage_rpm: u8) -> Result<(), Reason> {
+    if readings
+        .iter()
+        .any(|r| r.fe_state.is_some_and(|s| s != FeState::InUse))
+    {
+        return Err(Reason::FeState);
+    }
+    if readings
+        .iter()
+        .filter(|r| r.page25)
+        .any(|r| r.cadence_rpm.is_none_or(|c| c < reengage_rpm))
+    {
+        return Err(Reason::Cadence);
+    }
+    Ok(())
+}
+
 /// The §6.1.2 predicate: `Ok(T_echo)` (quarter-watts) when every clause holds, else the first
 /// failed one, in the order P0, P1, P2, P3, then whether the window decides at all, then P4
 /// (a window too small to decide never reaches the power clause; a P2 or P3 breach ends it at
@@ -186,21 +211,7 @@ pub fn evaluate(input: &Input<'_>) -> Result<u16, Reason> {
     if !input.targets_quarter_w.contains(&quarter_w) {
         return Err(Reason::EchoMismatch);
     }
-    if input
-        .readings
-        .iter()
-        .any(|r| r.fe_state.is_some_and(|s| s != FeState::InUse))
-    {
-        return Err(Reason::FeState);
-    }
-    if input
-        .readings
-        .iter()
-        .filter(|r| r.page25)
-        .any(|r| r.cadence_rpm.is_none_or(|c| c < input.reengage_rpm))
-    {
-        return Err(Reason::Cadence);
-    }
+    pedalling(input.readings, input.reengage_rpm)?;
     if !decides(input.readings) {
         return Err(Reason::TooFewSamples);
     }

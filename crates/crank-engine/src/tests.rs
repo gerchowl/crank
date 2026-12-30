@@ -146,6 +146,15 @@ pub(crate) const PRE_589: ErgTuning = ErgTuning {
     reengage_rpm: 60,
     reengage_after_s: 2.0,
 };
+/// A tuning with no silence hold (ADR-0002 §6.1.4: `release_after_s` within the 2 s silence)
+/// and no release: the silence tick is an epoch at once, for the tests of what follows one.
+pub(crate) const NO_HOLD: ErgTuning = ErgTuning {
+    release_enabled: false,
+    release_rpm: 30,
+    release_after_s: 1.0,
+    reengage_rpm: 45,
+    reengage_after_s: 1.5,
+};
 impl Rig {
     pub(crate) fn load(&mut self, blocks: Vec<FlatBlock>) {
         self.load_tuned(blocks, ErgTuning::default());
@@ -905,8 +914,9 @@ fn feed(r: &Rig, from: u64, to: u64, w: u16) {
 
 #[test]
 fn the_soft_start_is_not_spent_in_silence_and_starts_from_current_power() {
+    // the silence path without a hold (ADR-0002 §6.1.4): the epoch at the silence tick
     let mut r = rig();
-    r.load(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
+    r.load_tuned(vec![block(600.0, 200.0, 200.0, Phase::Work)], NO_HOLD);
     r.start();
     feed(&r, 0, 8, 150);
     r.through(7);
@@ -929,8 +939,9 @@ fn the_soft_start_is_not_spent_in_silence_and_starts_from_current_power() {
 
 #[test]
 fn the_ramp_restarts_when_samples_stop_mid_ramp_and_return() {
+    // the silence path without a hold (ADR-0002 §6.1.4): the epoch at the silence tick
     let mut r = rig();
-    r.load(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
+    r.load_tuned(vec![block(600.0, 200.0, 200.0, Phase::Work)], NO_HOLD);
     r.start();
     feed(&r, 0, 8, 150);
     r.through(40);
@@ -1047,8 +1058,9 @@ fn pre_loss_power_is_not_a_soft_start_origin_on_the_link_path() {
 
 #[test]
 fn pre_loss_power_is_not_a_soft_start_origin_on_the_silence_path() {
+    // the silence path without a hold (ADR-0002 §6.1.4): the epoch at the silence tick
     let mut r = rig();
-    r.load(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
+    r.load_tuned(vec![block(600.0, 200.0, 200.0, Phase::Work)], NO_HOLD);
     r.start();
     feed(&r, 0, 8, 300);
     // 8 silent ticks lose the trainer; 300 W from ticks 3..=7 is still inside 3 s
@@ -1373,6 +1385,17 @@ mod soft_start_property {
         user_paused: bool,
         /// The last mode the engine sent in this epoch (the engine forgets it at an epoch).
         current: Option<ControlMode>,
+        /// `release_after_s` in ticks: the silence hold's bound after the last page 25.
+        hold_ticks: u64,
+        /// The loss being decided (ADR-0002 §6.1.4): the hold, then the window.
+        deciding: Option<Decide>,
+    }
+    /// A silence loss being decided: the hold until tick `until`, or the window `opened` at
+    /// the first page 25 back. The rides carry no page-71 echo, so it always falls back.
+    #[derive(Clone, Copy, Debug)]
+    enum Decide {
+        Hold { until: u64 },
+        Window { opened: u64 },
     }
     /// ADR-0002 §7.4's release criteria of a tuning, in ticks (0.25 s each).
     #[derive(Clone, Copy)]
@@ -1427,10 +1450,87 @@ mod soft_start_property {
                 high: 0,
                 user_paused: false,
                 current: None,
+                hold_ticks: crate::tuning::ticks(tuning.release_after_s),
+                deciding: None,
             }
         }
         fn pause(&mut self) {
             self.user_paused = true;
+        }
+        /// P0's state part (ADR-0002 §6.1.2): an ERG block, no release, no rider pause.
+        fn eligible(&self) -> bool {
+            self.blocks
+                .get(self.block)
+                .is_some_and(|b| !matches!(b, Blk::Free))
+                && !self.user_paused
+                && !self.released
+        }
+        /// The loss being decided at tick `k`, `deciding` whether the engine still decides it
+        /// after the tick. `true` while it is: the engine is quiet. On the silence tick a hold
+        /// begins iff the link is ready, a non-zero ERG target is on the trainer, the ride is
+        /// eligible and `release_after_s` reaches past the silence; it ends at once on a
+        /// rider pause or block change, at its bound (with the §7.4 release when that is on)
+        /// or when page 25 returns, which opens the window; the window falls back at the
+        /// latest after `T_OBSERVE_TICKS`. Every end is an epoch.
+        fn decide(
+            &mut self,
+            k: u64,
+            had_sample: bool,
+            deciding: bool,
+        ) -> Result<bool, TestCaseError> {
+            if self.block >= self.blocks.len() {
+                // the ride is over: only the end mode is judged (`Want::Over`)
+                self.deciding = None;
+                return Ok(false);
+            }
+            if let Some(Decide::Hold { until }) = self.deciding {
+                if had_sample {
+                    self.deciding = Some(Decide::Window { opened: k });
+                } else {
+                    let eligible = self.eligible();
+                    let expired = k >= until;
+                    let stays = eligible && !expired;
+                    prop_assert_eq!(deciding, stays, "k={}: the silence hold until {}", k, until);
+                    if stays {
+                        return Ok(true);
+                    }
+                    self.deciding = None;
+                    self.new_epoch();
+                    if eligible && self.rel.enabled {
+                        self.released = true;
+                        self.high = 0;
+                    }
+                    return Ok(false);
+                }
+            }
+            if let Some(Decide::Window { opened }) = self.deciding {
+                if deciding {
+                    prop_assert!(
+                        k - opened < 8,
+                        "k={k}: the window of tick {opened} still open"
+                    );
+                    return Ok(true);
+                }
+                self.deciding = None;
+                self.new_epoch();
+                return Ok(false);
+            }
+            if !had_sample && self.silent == 8 {
+                let until = (k + self.hold_ticks).saturating_sub(8);
+                let held = self.ready
+                    && matches!(self.current, Some(ControlMode::Erg { target_w }) if target_w > 0)
+                    && self.eligible()
+                    && until > k;
+                prop_assert_eq!(deciding, held, "k={}: a silence hold begins", k);
+                if held {
+                    self.deciding = Some(Decide::Hold { until });
+                    self.epoch.clear();
+                    self.flow = None;
+                    return Ok(true);
+                }
+                self.new_epoch();
+            }
+            Ok(false)
         }
         fn resume(&mut self) {
             self.user_paused = false;
@@ -1457,6 +1557,7 @@ mod soft_start_property {
         }
         fn link(&mut self, state: LinkState) {
             self.ready = state == LinkState::Ready;
+            self.deciding = None;
             self.new_epoch();
         }
         /// The cadence of the last page-25 sample, for 4 ticks: page 16 carries none and leaves
@@ -1529,20 +1630,28 @@ mod soft_start_property {
             }
             Ok(())
         }
-        /// After tick `k` was processed; `modes` are the commands it sent.
+        /// After tick `k` was processed; `modes` are the commands it sent, `deciding` whether
+        /// the engine still decides a loss after it.
         fn tick(
             &mut self,
             k: u64,
             had_sample: bool,
             modes: &[ControlMode],
+            deciding: bool,
         ) -> Result<(), TestCaseError> {
             if had_sample {
                 self.silent = 0;
             } else {
                 self.silent += 1;
-                if self.silent == 8 {
-                    self.new_epoch();
-                }
+            }
+            if self.decide(k, had_sample, deciding)? {
+                // ADR-0002 §6.1.1: no SetMode while the loss is decided; the command stays
+                prop_assert!(
+                    modes.is_empty(),
+                    "k={k}: {modes:?} while the loss is decided"
+                );
+                self.age += 1;
+                return Ok(());
             }
             let cadence = self.held_cadence(k);
             if cadence.is_some_and(|c| c > 0) {
@@ -1695,6 +1804,8 @@ mod soft_start_property {
         /// discontinuity by design (ADR-0002 §7.8 a; the ramp continues at its progress, DESIGN §17.3),
         /// so the origin bound is not asked of it.
         engage_block: Option<usize>,
+        /// The engine is deciding a loss (ADR-0002 §6.1): the hold or the window.
+        deciding: bool,
     }
     /// What may stand on the trainer when no torque is allowed: no power target, no
     /// resistance.
@@ -1730,6 +1841,7 @@ mod soft_start_property {
                 paused_before: false,
                 engaging: true,
                 engage_block: None,
+                deciding: false,
             }
         }
 
@@ -1747,6 +1859,7 @@ mod soft_start_property {
         }
         fn link(&mut self, state: LinkState) {
             self.ready = state == LinkState::Ready;
+            self.deciding = false;
             self.epoch();
         }
         fn pause(&mut self) {
@@ -1860,20 +1973,36 @@ mod soft_start_property {
             let mean = live.iter().sum::<f64>() / live.len() as f64;
             if live.is_empty() { 0.0 } else { mean }
         }
-        /// One processed tick. `sample` is a *valid* sample of the tick (a stale one is not).
+        /// One processed tick. `sample` is a *valid* sample of the tick (a stale one is not);
+        /// `deciding` whether the engine decides a loss after it (ADR-0002 §6.1).
         fn tick(
             &mut self,
             k: u64,
             sample: Option<(Option<u16>, Option<u8>)>,
             block: Option<(usize, Blk)>,
             modes: &[ControlMode],
+            deciding: bool,
         ) -> Result<(), TestCaseError> {
             if block.is_none() {
                 // finished: the end mode is the only thing sent; `end` judges it
                 self.absorb(modes);
                 return Ok(());
             }
+            let kept = self.applied;
             let cadence = self.ingest(k, sample);
+            if deciding {
+                // §6.1.1: no SetMode while a loss is decided; the hold keeps the command on
+                // the trainer, though the silence forgot the samples of the old epoch
+                prop_assert!(
+                    modes.is_empty(),
+                    "k={k}: {modes:?} while the loss is decided"
+                );
+                self.applied = kept;
+            } else if self.deciding {
+                // the decision fell back: an epoch, as an applied link transition
+                self.epoch();
+            }
+            self.deciding = deciding;
             let before = self.applied;
             // rule 1 bookkeeping: ticks on which non-zero ERG was applied at low cadence
             let torque = |m: Option<ControlMode>| matches!(m, Some(ControlMode::Erg { target_w }) if target_w > 0);
@@ -2040,10 +2169,11 @@ mod soft_start_property {
                         valid: Option<(Option<u16>, Option<u8>)>| {
                 r.through(*k);
                 let modes = r.modes();
+                let deciding = r.engine.resume_deciding();
                 let block = m.blocks.get(m.block).map(|b| (m.block, *b));
                 let out = m
-                    .tick(*k, valid.is_some(), &modes)
-                    .and_then(|()| mon.tick(*k, valid, block, &modes));
+                    .tick(*k, valid.is_some(), &modes, deciding)
+                    .and_then(|()| mon.tick(*k, valid, block, &modes, deciding));
                 *k += 1;
                 out
             };
@@ -2758,7 +2888,8 @@ fn a_trainer_loss_commands_nothing_until_the_mode_is_reissued() {
 
 #[test]
 fn a_silence_loss_retells_zero_watts_not_the_plan() {
-    let mut c = Commanded::new(vec![block(600.0, 200.0, 200.0, Phase::Work)]);
+    // without a silence hold (ADR-0002 §6.1.4); with one, the hold keeps the command
+    let mut c = Commanded::tuned(vec![block(600.0, 200.0, 200.0, Phase::Work)], NO_HOLD);
     c.r.start();
     c.ticks(40, 150, 90);
     // 8 silent ticks lose the trainer; with the link still up the engine re-tells it 0 W

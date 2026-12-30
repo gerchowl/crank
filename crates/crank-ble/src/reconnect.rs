@@ -180,6 +180,7 @@ async fn supervise_trainer<D: TrainerDriver>(
         if releasing || !gate.is_active() {
             return; // Outside a ride the loss is surfaced; rediscovery reconnects.
         }
+        let lost_at = clock.now();
         let mut attempt = 0;
         link = loop {
             attempt += 1;
@@ -210,7 +211,12 @@ async fn supervise_trainer<D: TrainerDriver>(
                 return;
             };
             match connected {
-                Ok(link) => break link,
+                Ok(link) => {
+                    // ADR-0002 §6.1.5 (#799): the success, with the time since the loss.
+                    let gap_ms = clock.now().0.saturating_sub(lost_at.0) / 1000;
+                    tracing::info!(attempt, gap_ms, "trainer reconnected");
+                    break link;
+                }
                 Err(error) => {
                     tracing::warn!(attempt, %error, "trainer reconnect failed");
                     if events.send(TrainerEvent::Fault(error)).await.is_err() {

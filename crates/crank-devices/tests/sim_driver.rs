@@ -1269,3 +1269,100 @@ async fn a_strap_receiver_dropped_while_the_run_loop_waits_does_not_tear_down_it
     }
     assert!(n >= 6, "{n} samples on the replacement strap link");
 }
+
+// ---- the observe step on a reconnect (ADR-0002 §6.1.1, #807) ----
+
+/// The `ConnectEcho` events of `ev`, and whether each comes right before a `Ready`.
+fn connect_echoes(ev: &[TrainerEvent]) -> Vec<(Option<ObservedControl>, Vec<TrainerSample>)> {
+    ev.iter()
+        .enumerate()
+        .filter_map(|(i, e)| match e {
+            TrainerEvent::ConnectEcho { echo, samples } => {
+                assert_eq!(
+                    ev.get(i + 1),
+                    Some(&TrainerEvent::Link(LinkState::Ready)),
+                    "the observe step is reported just before its Ready"
+                );
+                Some((echo.as_ref().and_then(|o| o.control), samples.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_power_cycle_reconnects_with_the_power_on_echo_and_no_page_25() {
+    let r = rig(vec![SimFault::Dropout {
+        at: s(10),
+        down: s(1),
+    }]);
+    let mut link = connect(&r).await;
+    set(&link, ControlMode::Erg { target_w: 200 }).await;
+    let ev = run(&mut link, 15).await;
+    assert_eq!(
+        connect_echoes(&ev),
+        [(Some(ObservedControl::Resistance { half_pct: 0 }), vec![])]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_ble_only_drop_keeps_the_control_and_echoes_it_with_the_steps_page_25() {
+    let r = rig(vec![SimFault::LinkDrop {
+        at: s(10),
+        down: s(1),
+        stale_echo: false,
+    }]);
+    let mut link = connect(&r).await;
+    set(&link, ControlMode::Erg { target_w: 200 }).await;
+    let ev = run(&mut link, 15).await;
+    let steps = connect_echoes(&ev);
+    assert_eq!(steps.len(), 1);
+    let (echo, step_samples) = &steps[0];
+    assert_eq!(*echo, Some(ObservedControl::Erg { quarter_w: 800 }));
+    assert_eq!(step_samples.len(), 1, "the reconnect tick's page 25");
+    assert!(step_samples[0].event_count.is_some());
+    // Still in ERG: power after the reconnect is the held target, and the step's page 25 is
+    // not also sent as a sample.
+    let ready = ev
+        .iter()
+        .rposition(|e| *e == TrainerEvent::Link(LinkState::Ready))
+        .expect("sim");
+    let after = samples(&ev[ready..]);
+    assert!(after.iter().all(|x| x.at > step_samples[0].at));
+    let powers: Vec<u16> = after.iter().filter_map(|x| x.power_w).collect();
+    assert!(
+        powers.iter().all(|p| p.abs_diff(200) <= 20),
+        "ERG held: {powers:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_echo_names_the_last_control_page_while_the_trainer_left_it() {
+    let r = rig(vec![SimFault::LinkDrop {
+        at: s(10),
+        down: s(1),
+        stale_echo: true,
+    }]);
+    let mut link = connect(&r).await;
+    set(&link, ControlMode::Erg { target_w: 200 }).await;
+    let ev = run(&mut link, 20).await;
+    let steps = connect_echoes(&ev);
+    assert_eq!(
+        steps.iter().map(|(e, _)| *e).collect::<Vec<_>>(),
+        [Some(ObservedControl::Erg { quarter_w: 800 })]
+    );
+    // The rider's own power now, not the echoed 200 W.
+    let ready = ev
+        .iter()
+        .rposition(|e| *e == TrainerEvent::Link(LinkState::Ready))
+        .expect("sim");
+    let late: Vec<u16> = samples(&ev[ready..])
+        .iter()
+        .filter_map(|x| x.power_w)
+        .skip(8)
+        .collect();
+    assert!(
+        late.iter().all(|p| p.abs_diff(200) > 20),
+        "standalone: {late:?}"
+    );
+}
