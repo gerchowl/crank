@@ -17,7 +17,7 @@
       pnpm_12 = prev.callPackage "${nixpkgs}/pkgs/development/tools/pnpm/generic-rust.nix" {
         version = "12.10.1";
         srcHash = "sha256-4eWC9gbBGpJSNYz6RxC9kdQTdJ9QVFK86/6A4bDwmvw=";
-        cargoHash = nixpkgs.lib.fakeHash;
+        cargoHash = "sha256-W1nuK1HwZZ+YbNZkVl8oTWhkszgKp6t7dSwfL++nEVw=";
       };
     };
     project = system: let
