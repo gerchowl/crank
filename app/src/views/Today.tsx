@@ -15,6 +15,7 @@ import {
   type DeviceView,
   type RideRecord,
 } from "../bindings";
+import { riderText, type Doing } from "../errors";
 import { LinkChip, LinkHints, RetryLinks } from "../links/chips";
 import { navigate } from "../router";
 import { useCommand } from "../stream";
@@ -26,18 +27,20 @@ import "./today.css";
 
 const icon = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
-/** A failed read, as a notice: ⚠ and the core's message (§18.7 rule 11), and Retry where it helps. */
+/** A failed read, as a notice: ⚠ and the rider's words for it (§18.7 rule 11, §5.10), and Retry where it helps. */
 function ErrorLine({
   error,
+  doing,
   onRetry,
 }: {
   error: ApiError;
+  doing: Doing;
   onRetry?: () => void;
 }) {
   return (
     <div role="alert" className="today-notice" data-state="error">
       <p>
-        <span data-state-label>⚠</span> {error.message}
+        <span data-state-label>⚠</span> {riderText(error, doing)}
       </p>
       {onRetry && (
         <button type="button" onClick={onRetry}>
@@ -151,7 +154,9 @@ function Devices() {
       {devices === null && error === null && (
         <p className="today-hint">Loading…</p>
       )}
-      {error && <ErrorLine error={error} onRetry={() => client.reopen()} />}
+      {error && (
+        <ErrorLine error={error} doing="live" onRetry={() => client.reopen()} />
+      )}
       {devices && (
         <ul className="today-devices" aria-label="Paired devices">
           <DeviceRow of="trainer" info={devices.trainer} />
@@ -344,7 +349,9 @@ function Rides({ now }: { now: number }) {
       <section aria-labelledby="today-last" className="today-panel">
         <h2 id="today-last">Last ride</h2>
         {loadingHint}
-        {error && <ErrorLine error={error} onRetry={() => void run()} />}
+        {error && (
+          <ErrorLine error={error} doing="read" onRetry={() => void run()} />
+        )}
         {rides?.length === 0 && (
           <p className="today-hint">
             No rides yet. Every ride you start is saved in History.

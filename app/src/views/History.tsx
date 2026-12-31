@@ -14,6 +14,7 @@ import {
   type RideOutcome,
   type RideRecord,
 } from "../bindings";
+import { riderText } from "../errors";
 import { navigate } from "../router";
 import type { Point, Series } from "../stream/ui";
 import { useUi } from "../stream/uiHooks";
@@ -62,7 +63,7 @@ export function startedText(startedAt: number | null): string {
   });
 }
 
-/** A failed command, as a notice: ⚠ and the core's message (§18.7 rule 11), and Retry where it helps. */
+/** A failed command, as a notice: ⚠ and the rider's words for it (§18.7 rule 11, §5.10), and Retry where it helps. */
 function ErrorLine({
   error,
   onRetry,
@@ -74,7 +75,7 @@ function ErrorLine({
     <div role="alert" className="history-notice" data-state="error">
       <p>
         <span data-state-label>⚠</span>{" "}
-        {typeof error === "string" ? error : error.message}
+        {typeof error === "string" ? error : riderText(error, "read")}
       </p>
       {onRetry && (
         <button type="button" onClick={onRetry}>

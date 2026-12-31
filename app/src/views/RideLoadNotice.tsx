@@ -6,6 +6,7 @@
 // and is the first thing read and tabbed to; ⚠ or ✓ and a word carry its state (DESIGN §18.7 rule 11), and its buttons
 // are the 32 px family (§18.4).
 import { useEffect, useRef } from "react";
+import { riderText } from "../errors";
 import { useRoute } from "../router";
 import {
   dismissRideLoad,
@@ -52,7 +53,7 @@ export function RideLoadNotice() {
         <p role="alert" className="ride-notice" data-state="error">
           <span className="ride-notice-text">
             <span data-state-label>⚠</span> Could not load {load.name}:{" "}
-            {load.error.message}
+            {riderText(load.error, "load")}
           </span>
           <span className="ride-notice-actions">
             <button type="button" onClick={dismissRideLoad}>

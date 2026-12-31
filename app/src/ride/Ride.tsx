@@ -3,8 +3,8 @@
 // the metric column (countdown and next, power, heart rate, cadence), the block timeline and the key row; each region
 // carries `data-region`, and the design harness checks its box is the same in every state (rule 10, #498). It renders
 // what the snapshot channel's last frame says (`useUi`, ADR-0001 §4.3: the ride, its devices and its series) and the
-// commands' refusals, and branches on `ApiError.code`, never on `message` (ADR-0001 §4.4); the core's text is shown as
-// the reason of a refusal. A command's answer never feeds what is drawn: its effect arrives as the next frame. The key
+// commands' refusals, and branches on `ApiError.code`, never on `message` (ADR-0001 §4.4); a refusal reads in the
+// rider's words of errors.ts (DESIGN §5.10), the core's text stays in the log. A command's answer never feeds what is drawn: its effect arrives as the next frame. The key
 // hints are labels: the bindings come with the dispatcher (#104).
 //
 // Loss and reconnect states (#100, DESIGN §6.5/§6.6) are read from the status and the devices' links only, never
@@ -49,6 +49,7 @@ import type {
   WorkoutDetail,
 } from "../bindings";
 import { snapshotHrRefs } from "../athleteHr";
+import { riderError, riderText } from "../errors";
 import { Num } from "../Num";
 import { navigate } from "../router";
 import { useCommand } from "../stream";
@@ -210,14 +211,6 @@ export function lossView(
     erg: kind === "riding" && st?.ergReleased === true,
   };
 }
-
-const REFUSAL: Record<string, string> = {
-  conflict: "Not possible right now",
-  device_unavailable: "Trainer not ready",
-  storage: "The ride could not be recorded",
-  internal: "The ride engine stopped",
-  engine_unresponsive: "The ride engine is not answering",
-};
 
 /** One value of the grid: its slot reserves the widest form (`ch`), so a longer number moves nothing (P4, §16.1). */
 
@@ -600,9 +593,12 @@ function Screen({
         readyBanner(sheet),
       ]
     : rideBanners;
-  const refusalLine = refusal && (
+  // The rider's words for the refusal (errors.ts, DESIGN §5.10): what happened in bold, then what to do.
+  const refusalWords = refusal && riderError(refusal, "ride");
+  const refusalLine = refusal && refusalWords && (
     <p role="alert" className="ride-refusal" data-code={refusal.code}>
-      <strong>{REFUSAL[refusal.code] ?? "Failed"}:</strong> {refusal.message}
+      <strong>{refusalWords.said}</strong>
+      {refusalWords.todo !== null && ` ${refusalWords.todo}`}
     </p>
   );
   const endHelp = (
@@ -970,7 +966,7 @@ export function Ride() {
       </h1>
       <p role={refused ? "alert" : undefined}>
         {refused
-          ? `${refused.message}. Trying again every 2 s.`
+          ? riderText(refused, "live")
           : coming
             ? "Connecting your devices and loading the ride."
             : "Pick a workout in Workouts and choose Ride this."}

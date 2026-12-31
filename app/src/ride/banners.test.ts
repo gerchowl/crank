@@ -139,7 +139,7 @@ describe("the banner band (DESIGN §5.2, §6.5, §18.3)", () => {
     expect(
       compact(input({ unresponsive: true }, { ...lost, erg: true })),
     ).toEqual({
-      "engine-unresponsive": "Engine silent: End works",
+      "engine-unresponsive": "Not responding: End works",
       "loss-trainer": "NEO lost: pedal or stop",
       "loss-erg": "ERG off: spin up to 45 rpm",
     });
@@ -158,11 +158,7 @@ describe("the banner band (DESIGN §5.2, §6.5, §18.3)", () => {
 
   test("the engine not answering with a lost trainer: both actions show (End still ends the ride, keep pedalling)", () => {
     expect(band(input({ unresponsive: true }, lost))).toEqual([
-      [
-        "engine-unresponsive",
-        "Engine not answering",
-        "End still ends the ride",
-      ],
+      ["engine-unresponsive", "Ride not responding", "End still ends the ride"],
       ["loss-trainer", "NEO lost: pedal or stop"],
     ]);
   });
@@ -179,7 +175,7 @@ describe("the banner band (DESIGN §5.2, §6.5, §18.3)", () => {
     expect(
       band(input({ unresponsive: true }, { ...lost, long: true })),
     ).toEqual([
-      ["engine-unresponsive", "Engine silent: End works"],
+      ["engine-unresponsive", "Not responding: End works"],
       ["loss-trainer", "NEO lost: pedal or stop", "power-cycle · close Zwift"],
     ]);
   });

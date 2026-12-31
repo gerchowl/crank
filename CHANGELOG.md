@@ -272,6 +272,16 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Changed
 
+- Errors read in the rider's words (DESIGN §5.10, P6): one table in `app/src/errors.ts` maps a refused command's
+  `ErrorCode`, and what the rider was doing (read, save, load, ride, live), to what happened and what to do. Today,
+  Workouts, the ride-load notice, the Ready sheet and ride refusal row, the live-data notice, History, Settings →
+  Athlete model and Settings → Devices no longer show the core's message ("database is locked", "disk I/O error",
+  "cannot open the record"); `invalid_input` keeps the core's reason. The ride band says "Ride not responding" instead
+  of "Engine not answering", and a stored workout that does not compile says it does not open in this version and to
+  delete it instead of its compile chain. The desktop now logs every refused command (`command refused`, with
+  `api_command`, `code` and the message; the bug report keeps the first two) and the library logs a stored workout
+  that does not compile ([#829](https://github.com/gerchowl/crank/issues/829), [#797](https://github.com/gerchowl/crank/issues/797))
+
 - The library's block list rounds a steady block to whole watts as it does a ramp ("238 W", formerly "237.5 W"; DESIGN
   §5.7), and a block whose ends round to the same watt is steady ("237 W", never "237 → 237 W")
   ([#793](https://github.com/gerchowl/crank/issues/793))

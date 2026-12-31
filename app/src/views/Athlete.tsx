@@ -21,6 +21,7 @@ import {
   type HistoryEntry,
   type ResolvedView,
 } from "../bindings";
+import { riderText, type Doing } from "../errors";
 import { Num } from "../Num";
 import { useDraft } from "../settings/draft";
 import { useCommand } from "../stream";
@@ -108,12 +109,20 @@ function valueText(param: AthleteParam, r: ResolvedView | null): string {
   return withSd(param, r.value, r.sd);
 }
 
-/** A refusal, as a notice: ⚠ and the core's message (§18.7 rule 11), and Retry where it helps. */
-function Notice({ error, onRetry }: { error: ApiError; onRetry?: () => void }) {
+/** A refusal, as a notice: ⚠ and the rider's words for it (§18.7 rule 11, §5.10), and Retry where it helps. */
+function Notice({
+  error,
+  doing,
+  onRetry,
+}: {
+  error: ApiError;
+  doing: Doing;
+  onRetry?: () => void;
+}) {
   return (
     <div role="alert" className="device-notice" data-state="error">
       <p>
-        <span data-state-label>⚠</span> {error.message}
+        <span data-state-label>⚠</span> {riderText(error, doing)}
       </p>
       {onRetry && (
         <button type="button" onClick={onRetry}>
@@ -167,7 +176,7 @@ function EditForm({
       const r = await api(
         commands.athleteSet(param, parse(t.value)! * m.per, sd),
       );
-      return r.status === "ok" ? null : r.error.message;
+      return r.status === "ok" ? null : riderText(r.error, "save");
     });
     if (saved) onDone(true);
   };
@@ -391,7 +400,7 @@ function Row({ state, now }: { state: AthleteParamState; now: number }) {
       )}
       {refusal && (
         <div className="athlete-wide">
-          <Notice error={refusal} />
+          <Notice error={refusal} doing="save" />
         </div>
       )}
       {showHistory && (
@@ -399,6 +408,7 @@ function Row({ state, now }: { state: AthleteParamState; now: number }) {
           {history.error ? (
             <Notice
               error={history.error}
+              doing="read"
               onRetry={() => void runHistory(param)}
             />
           ) : history.data ? (
@@ -480,7 +490,11 @@ export function Athlete() {
         </p>
       </div>
       {error && (
-        <Notice error={error} onRetry={() => void refreshAthleteModel()} />
+        <Notice
+          error={error}
+          doing="read"
+          onRetry={() => void refreshAthleteModel()}
+        />
       )}
       {model && (
         <>

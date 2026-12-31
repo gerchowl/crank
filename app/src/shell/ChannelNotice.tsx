@@ -8,6 +8,7 @@
 // notice is (App.tsx `Destination`); the ride screen shows it itself (its band, or its empty page). A refusal is not
 // repeated where the view already shows it beside the devices it hides (Today, Settings → Devices). It goes with the
 // next frame. ⚠ and a word carry its state (DESIGN §18.7 rule 11), and its button is the 32 px family (§18.4).
+import { riderText } from "../errors";
 import { useRoute } from "../router";
 import { useUi, useUiClient } from "../stream/uiHooks";
 
@@ -25,7 +26,7 @@ export function ChannelNotice() {
         <p role="alert" className="ride-notice" data-state="error">
           <span className="ride-notice-text" data-testid="channel-refused">
             <span data-state-label>⚠</span> Live data is not available:{" "}
-            {refused.message}. Trying again every 2 s.
+            {riderText(refused, "live")}
           </span>
           <span className="ride-notice-actions">
             <button type="button" onClick={() => client.reopen()}>

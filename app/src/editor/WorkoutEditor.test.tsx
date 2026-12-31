@@ -233,7 +233,10 @@ test("a failed parse shows its error until the next parse answers, even one that
   const { b, box } = await open();
   b.fail.parse_dsl = apiError("internal", "core gone");
   setText(box, text("sweet-spot-4x"));
-  expect((await screen.findByRole("alert")).textContent).toContain("core gone");
+  // In the rider's words (DESIGN §5.10); the core's text is the log's.
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toContain("Something went wrong inside crank.");
+  expect(alert).not.toContain("core gone");
   delete b.fail.parse_dsl;
   setText(box, text("sweet-spot")); // the saved text: the answer commits nothing
   await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());

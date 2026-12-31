@@ -283,16 +283,19 @@ test("Save is refused while the workout has an error or no name, and the core's 
   await screen.findByText("Fix the text to save the workout.");
   expect(calls(b, "workout_save")).toEqual([]);
 
-  // The core's own refusal (here the store failing) is shown, and nothing is marked saved.
+  // The core's refusal (here the store failing) is shown in the rider's words (DESIGN §5.10), and nothing is marked
+  // saved; an `invalid_input` reason is the core's own (above).
   type(text("sweet-spot-4x"));
   b.fail.workout_save = { code: "storage", message: "database is locked" };
   await waitFor(() =>
     expect((button("Save") as HTMLButtonElement).disabled).toBe(false),
   );
   await user.click(button("Save"));
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    "database is locked",
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toContain(
+    "crank could not save the change. Try again, or restart crank.",
   );
+  expect(alert).not.toContain("database is locked");
   expect(screen.getByText("Unsaved changes")).toBeTruthy();
 });
 

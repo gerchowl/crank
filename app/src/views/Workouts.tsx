@@ -25,6 +25,7 @@ import {
   type WorkoutIssue,
 } from "../bindings";
 import { api } from "../api";
+import { DOES_NOT_OPEN, riderText, type Doing } from "../errors";
 import { WorkoutEditor, type EditorStart } from "../editor/WorkoutEditor";
 import { Dialog } from "../shell/Dialog";
 import { PHASE_NAME } from "../ride/Timeline";
@@ -55,20 +56,20 @@ const number = (n: number | null, digits: number) =>
   n === null || !Number.isFinite(n) ? "—" : n.toFixed(digits);
 const icon = { size: 16, strokeWidth: 1.5, "aria-hidden": true } as const;
 
-/** A failed command, as a notice: ⚠ and the core's message (§18.7 rule 11), what to do, and Retry where it helps. */
+/** A failed command, as a notice: ⚠ and the rider's words for it (§18.7 rule 11, §5.10), and Retry where it helps. */
 export function ErrorLine({
   error,
+  doing,
   onRetry,
 }: {
   error: ApiError;
+  doing: Doing;
   onRetry?: () => void;
 }) {
   return (
     <div role="alert" className="workouts-notice" data-state="error">
       <p>
-        <span data-state-label>⚠</span> {error.message}
-        {error.code === "device_unavailable" &&
-          ". Pair or check your trainer in Settings → Devices."}
+        <span data-state-label>⚠</span> {riderText(error, doing)}
       </p>
       {onRetry && (
         <button type="button" onClick={onRetry}>
@@ -383,15 +384,19 @@ export function Workouts() {
           New workout
         </button>
       </div>
-      {failure && <ErrorLine error={failure} />}
+      {failure && <ErrorLine error={failure} doing="save" />}
       {list.error && (
-        <ErrorLine error={list.error} onRetry={() => void runList()} />
+        <ErrorLine
+          error={list.error}
+          doing="read"
+          onRetry={() => void runList()}
+        />
       )}
       {refusal && !here && (
         <div role="alert" className="workouts-notice" data-state="error">
           <p>
             <span data-state-label>⚠</span> Could not load {refusal.name}:{" "}
-            {refusal.error.message}
+            {riderText(refusal.error, "load")}
           </p>
           <button type="button" onClick={dismissRideLoad}>
             Dismiss
@@ -483,7 +488,17 @@ export function Workouts() {
               <h2>{broken.name}</h2>
             </div>
           )}
-          {picked !== null && get.error && <ErrorLine error={get.error} />}
+          {broken && !get.pending && (
+            <div role="alert" className="workouts-notice" data-state="error">
+              <p>
+                <span data-state-label>⚠</span> {DOES_NOT_OPEN.said}{" "}
+                {DOES_NOT_OPEN.todo}
+              </p>
+            </div>
+          )}
+          {picked !== null && !broken && get.error && (
+            <ErrorLine error={get.error} doing="read" />
+          )}
           {broken && !get.pending && !broken.builtin && (
             <div className="workouts-buttons">
               <button
@@ -568,7 +583,9 @@ export function Workouts() {
                   </p>
                 )}
               </div>
-              {refusal && here && <ErrorLine error={refusal.error} />}
+              {refusal && here && (
+                <ErrorLine error={refusal.error} doing="load" />
+              )}
               <Summary compiled={detail.compiled} />
               <Blocks blocks={detail.compiled.blocks} />
             </>
