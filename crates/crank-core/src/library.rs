@@ -133,6 +133,8 @@ fn stored(s: &StoredWorkout, at: &CompileAt) -> Result<Entry, ApiError> {
     let workout = s.tree.workout().clone();
     let id = workout.id.clone();
     Entry::at(workout, at, false).map_err(|e| {
+        // The rider sees only that it does not open (DESIGN §5.10); the reason is the log's.
+        tracing::warn!(workout_id = %id, error = %e.message, "a stored workout does not compile");
         ApiError::new(
             ErrorCode::Storage,
             format!("stored workout {id:?} does not compile: {}", e.message),

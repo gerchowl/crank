@@ -31,6 +31,37 @@ pub enum ErrorCode {
     /// whose engine does not answer by force.
     EngineUnresponsive,
 }
+impl ErrorCode {
+    /// Every code, in declaration order.
+    pub const ALL: [Self; 9] = [
+        Self::InvalidInput,
+        Self::NotFound,
+        Self::Conflict,
+        Self::DeviceUnavailable,
+        Self::PermissionDenied,
+        Self::Upstream,
+        Self::Storage,
+        Self::Internal,
+        Self::EngineUnresponsive,
+    ];
+
+    /// The wire name (`serde`'s), for a log field: the desktop logs every refused command with
+    /// its code (ADR-0001 §7, amendment #829), and a bug report keeps only this closed vocabulary.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidInput => "invalid_input",
+            Self::NotFound => "not_found",
+            Self::Conflict => "conflict",
+            Self::DeviceUnavailable => "device_unavailable",
+            Self::PermissionDenied => "permission_denied",
+            Self::Upstream => "upstream",
+            Self::Storage => "storage",
+            Self::Internal => "internal",
+            Self::EngineUnresponsive => "engine_unresponsive",
+        }
+    }
+}
 
 /// A failed command: a code plus a human-readable message.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type, thiserror::Error)]
@@ -140,6 +171,15 @@ mod tests {
             serde_json::to_value(&e).unwrap(),
             serde_json::json!({"code": "device_unavailable", "message": "no trainer paired"})
         );
+    }
+    #[test]
+    fn as_str_is_the_wire_name_of_every_code() {
+        for code in ErrorCode::ALL {
+            assert_eq!(
+                serde_json::to_value(code).unwrap(),
+                serde_json::json!(code.as_str())
+            );
+        }
     }
     #[test]
     fn every_device_error_has_its_own_tested_code() {
