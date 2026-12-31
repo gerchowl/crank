@@ -340,7 +340,7 @@ fn a_ranged_workout_compiles_as_its_maximum_with_ranges_from_its_minimum() {
     let at_min = compile_nodes(&fixed(&d.nodes, &mut |min, _| min)).expect("compiles");
     assert_eq!(without_ranged(&c), without_ranged(&at_max));
     assert_eq!(c.tss_range, Some([at_min.tss, at_max.tss]));
-    assert_eq!(bits(c.tss_bounds()), bits([at_min.tss, at_max.tss]));
+    assert_eq!(bits(c.tss_ends()), bits([at_min.tss, at_max.tss]));
     assert_eq!(
         bits(c.total_range_s),
         bits([at_min.total_range_s[0], at_max.total_range_s[1]])
@@ -352,7 +352,7 @@ fn a_ranged_workout_compiles_as_its_maximum_with_ranges_from_its_minimum() {
     // Without ranged repeats nothing new is set or written.
     let plain = compile("10m 50%, 3x(30s 120%, 15s 50%)");
     assert_eq!((plain.tss_range, plain.ranged_groups.len()), (None, 0));
-    assert_eq!(bits(plain.tss_bounds()), bits([plain.tss, plain.tss]));
+    assert_eq!(bits(plain.tss_ends()), bits([plain.tss, plain.tss]));
     let v = serde_json::to_value(&plain).expect("serialisable");
     for key in ["tssRange", "rangedGroups"] {
         assert!(v.get(key).is_none(), "{key}");
@@ -911,7 +911,7 @@ proptest! {
         prop_assert_eq!(without_ranged(&c), without_ranged(&at_max));
         let at_min = compile_nodes(&fixed(&nodes, &mut |min, _| min)).expect("compiles");
         prop_assert_eq!(bits(c.total_range_s), bits([at_min.total_range_s[0], at_max.total_range_s[1]]));
-        let [lo, hi] = c.tss_bounds();
+        let [lo, hi] = c.tss_ends();
         prop_assert!(lo <= hi, "{} > {}", lo, hi);
         prop_assert_eq!(c.tss_range.is_some(), !c.ranged_groups.is_empty());
         if c.tss_range.is_some() {

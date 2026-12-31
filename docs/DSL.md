@@ -10,8 +10,10 @@ the neighbouring block (`ramp auto-75%`, ADR-0008 §2.1–§2.5, #743) are imple
 [Auto ramps](#auto-ramps).
 Ranged repeats that end on a ride-time HR condition (`3..10x[hr>=170](…)`, [ADR-0010](adr/0010-workout-language-ranged-repeats.md),
 #736) are implemented in the domain (#746): grammar, tree, compiling at the maximum, the length and TSS ranges and their
-errors; see [Ranged repeats](#ranged-repeats). A ranged set does not yet end on its condition during a ride: the
-evaluator, the engine, the app and the analysis are #747–#750, so until #748 a ranged set rides all its `max` reps.
+errors; see [Ranged repeats](#ranged-repeats), and the condition's evaluator `workout::until` (#747: the 5 s hold, the
+latch, the decision points and the HR-loss rule, ADR-0010 §2.4, §2.5, §2.7). A ranged set does not yet end on its
+condition during a ride: the engine, the app and the analysis are #748–#750, so until #748 a ranged set rides all its
+`max` reps.
 
 ```text
 "Warm-up" 8m ramp 45-75% 90rpm
@@ -243,7 +245,7 @@ lands). What is new:
   30 s NP windows across its seams, so the shortest plan can score above the longest, and a count in between can land
   slightly outside the pair (`30s 100%, 1..3x[hr>=170](6s 80%, 3s 0%), 30s 100%`: 2 reps score 1.5, the pair is
   1.6–1.6; ADR-0010 §2.8). It is `None` (and omitted) without ranged repeats, where `tss` is exact, so a snapshot
-  compiled before ranged repeats reads unchanged; `tss_bounds()` gives `[tss, tss]` then. ADR-0010 writes the field
+  compiled before ranged repeats reads unchanged; `tss_ends()` gives `[tss, tss]` then (its ends, not bounds). ADR-0010 writes the field
   as `[f64; 2]`; the `Option` is what lets an old snapshot read without inventing a range. IF and time in zone are at
   the maximum.
 
