@@ -956,6 +956,22 @@ wanted.engine = "paused(trainer_lost) from the silence tick; trainer resume path
 wanted.ui = "state.kind=paused reason trainer_lost; trainerResume path soft_start"
 
 [[row]]
+id = "FM-STEADY-31"
+phase = "steady"
+severity = "S2"
+failure_mode = "The strap search or a late strap connect beside the controlled trainer link disturbs it"
+cause = "a scan in the cap's pattern, or a GATT connect to the strap, while the NEO is connected, notifying and under control (unmeasured: btleplug and CoreBluetooth document no interaction)"
+fault_plan = "HIL check of ADR-0002 §5.1.10 (scan and strap connects beside an ERG ride); sim: strap advertising late during an ERG ride"
+detection = "following machine (page-71 silence: unknown) and trainer loss (8 ticks without page 25, or a disconnect)"
+guard = "ADR-0002 §5.1.10 (the trainer is never touched by the search; the HIL check decides the fallback), §4.4.1, §6"
+status = "missing"
+test = "missing"
+issue = 450
+wanted.trainer = "no command from the search or the join; the trainer's connect count unchanged; a disturbance handled as any other (§6)"
+wanted.engine = "ride continues; a disturbance shows as trainer_following unknown or paused(trainer_lost), exactly as without the search"
+wanted.ui = "links[hr] absent until the join, then ready; trainer chip and status as for any loss"
+
+[[row]]
 id = "FM-REL-01"
 phase = "released"
 severity = "S1"
@@ -1530,6 +1546,22 @@ wanted.trainer = "the core itself sends Resistance{pct: 0} with its own sequence
 wanted.engine = "the engine runs on its own thread (EngineHost::Thread, #344), so a blocked engine cannot starve the core's deadlines; it is cut off from its links and its ride-active signal, aborted (detached if blocked in synchronous code); the ride is closed as aborted, off the async executor, and stays so when the engine wakes (its writes are refused: ride is not live); the ride-active gate is cleared unless a newer ride's engine has taken it over (a late forced end of a replaced ride leaves the newer ride's gate and signal up, #370), and a newer load that builds no session gives its claim back (SignalClaim), so no load leaves the gate up; the engine sets it only while not cut off and while its ride owns it (ride_activity), so an engine reaped after it dropped the signal itself, still ending or detached, cannot touch a newer ride's (#392); the reaper's reap (not forced) clears the signal for its ride as it takes the session out, and from then on that engine cannot set it (SignalOwner::settable), so an engine that calls set_active(true) after its own normal End cannot raise it with no ride loaded (#399; that reap does not cut the engine off, which would drop its own end mode queued in the command gate); settle's forced reap (Stop answered, signal never dropped within REAP_TIMEOUT) cuts the engine off before it reaps, as a forced end does, so an engine it detaches cannot raise the signal after the clear (#392); it stays up with no ride loaded only if a forced end or settle's forced reap is cancelled between its reap and its clear, which in the app only shutdown's cap does, right before the process exits (the next load's claim takes it over); a settle cancelled between its cut-off and its reap leaves the ride loaded with its engine cut off and the signal up, owned by that loaded ride, and the next End or load settles it again, reaping it by force after REAP_TIMEOUT (#399); a new ride can be loaded at once; no other request waits on the engine under the state lock, so none holds End (#351): each is bounded by REQUEST_TIMEOUT (1 s) and answers engine_unresponsive"
 wanted.ui = "ride_end answers {rideId, forced: true} (dto.rs RideEnded); the rider leaves the ride; the summary says the data may be incomplete, keyed on forced and not on the recorded outcome (app/src/ride/forcedEnds.ts, #346; an aborted ride that was not ended by force shows no note); while the engine does not answer, the ride view says so (engine_unresponsive) and End stays available"
 note = "residual: a GATT write stalled for more than END_MODE_TIMEOUT lets the core give up on the end mode and drop the link, as in FM-FIN-02 (the trainer sees the link drop and disconnect)"
+
+[[row]]
+id = "FM-FIN-06"
+phase = "finishing"
+severity = "S4"
+failure_mode = "A late strap join racing the ride's end leaves the strap connected after the ride, or its span open"
+cause = "the keeper's Join reaches the core while the ride is released, ended by force (takeover raised) or the app quits"
+fault_plan = "Join raced against ride_end, a forced end, Core::shutdown, and an engine that never answers AttachHr"
+detection = "the core's join checks under the session lock (ride id, takeover Engine, no strap held, not quitting); AttachHr bounded 1 s"
+guard = "ADR-0002 §5.1.10 decision 4; §5.1.1 (#573)"
+status = "missing"
+test = "missing"
+issue = 450
+wanted.trainer = "unchanged"
+wanted.engine = "the strap joins inside the session and is released with it, or the join is refused and its link dropped; the ride's release completes within RELEASE_TIMEOUT"
+wanted.ui = "strap phase cold after the ride; no device span after the ride's"
 
 [[row]]
 id = "FM-ROUTE-07"

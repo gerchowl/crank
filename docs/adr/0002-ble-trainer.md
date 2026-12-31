@@ -1,8 +1,8 @@
 # ADR-0002: Bluetooth stack and Trainer abstraction (FE-C first)
 
-- **Status:** Proposed, Amended (#54, #250, #264, #266, #435, #588, #589, #585); amendment #801 accepted 2026-12-04 (§6.1)
+- **Status:** Proposed, Amended (#54, #250, #264, #266, #435, #588, #589, #585); amendment #801 accepted 2026-12-04 (§6.1); amendment #450 proposed (§5.1.10)
 - **Date:** 2026-10-13
-- **Issue:** #27 (decides the design questions of #23); amendment #54 (trainer-following state machine, §4.4.1); amendment #435 (connection lifecycle, §5.1); amendment #585 (eased ERG target, §7.10); amendment #610 (phase-locked page-71 request, §4.4, proposed); amendment #801 (observed resume after a link drop, §6.1, accepted 2026-12-04)
+- **Issue:** #27 (decides the design questions of #23); amendment #54 (trainer-following state machine, §4.4.1); amendment #435 (connection lifecycle, §5.1); amendment #585 (eased ERG target, §7.10); amendment #610 (phase-locked page-71 request, §4.4, proposed); amendment #801 (observed resume after a link drop, §6.1, accepted 2026-12-04); amendment #450 (a strap found after the load joins the ride, §5.1.10, proposed)
 - **Related:** ADR-0001 (crate layout, clock, testing), `spec/TRAINER-BLE.md`
 
 ## 1. Context
@@ -959,8 +959,8 @@ facade command (ADR-0001 §4) with `LinkIntent`:
   `ready`.
 
 **While a ride is loaded or active the keeper is inactive.** It ignores every `Likely`, whatever any window shows,
-and warms up no device. The session owns its links (§5.1.4). A strap that missed the load stays out of that ride
-(#450). The core still counts the throttled `Likely` refresh of the Ready sheet as rider input for `T_abandon`
+and warms up no device. The session owns its links (§5.1.4). The one exception is a strap that missed the load: the
+keeper keeps searching for it and hands it to the ride when found (§5.1.10, #450). The core still counts the throttled `Likely` refresh of the Ready sheet as rider input for `T_abandon`
 (§5.1.3): only the keeper ignores it.
 
 On `Likely` the keeper starts an attempt for every paired device that is `cold` or `not_found`, **trainer and strap in
@@ -1083,7 +1083,7 @@ streams: the drivers `try_send` into bounded channels, and a full channel would 
     ride loaded but not started, "Release trainer" is reachable: it unloads that ride (back to choosing a workout,
     the path of Cancel, as `T_abandon` below), its links are released, and the latch is set, so there is no silent
     re-acquire until the rider asks for a ride again. During a started ride (riding or paused by the rider or by
-    the engine) it is **not** reachable: the ride owns the trainer and the keeper is inactive, so `links_intent`
+    the engine) it is **not** reachable: the ride owns the trainer and the keeper is inactive for it (§5.1.10), so `links_intent`
     refuses it with `Conflict` and changes nothing; the rider ends the ride first, and the ride's own end releases
     the trainer (§7.9). A ride whose Start was sent counts as started, also when the Start races the release past
     the core's own check: the discard then finds it started, and the release answers `Conflict`.
@@ -1161,8 +1161,8 @@ starting value: HIL #44 Part B logs the keeper's timings (§5.1.6), and the owne
 - `cold` or `not_found`: an attempt starts now, in parallel with the other device's.
 
 The trainer is required, as today (`DeviceUnavailable` when it fails). The strap is optional: one that is not
-`warm` once its attempt has ended gives a ride without HR, as today. A strap that is found later joining the running
-ride is not decided here (#450).
+`warm` once its attempt has ended gives a ride without HR at the start; the keeper keeps searching for it and it
+joins the ride when found (§5.1.10, #450).
 
 Details of the implementation (#469):
 
@@ -1204,8 +1204,9 @@ window's snapshot channel (ADR-0001 §4.3). Each entry is `DeviceView { paired, 
   so a loss and the pause it brings are in the same frame. From the hand-over until the session is installed there is
   no engine status yet: `link` is then `ready`, the state the link was handed over in, and the frame says
   `loading: true`, `ride: null`. The ride's values reach the page as the snapshot's series, not as a sample.
-- The rule is per device: a strap that was not `warm` at `ride_load` stays the keeper's during the ride, in its own
-  phase (`not_found`), beside the trainer's `riding`.
+- The rule is per device: a strap that was not `warm` at `ride_load` is the keeper's, in its own phase
+  (`searching`, `connecting`, `not_found`), beside the trainer's `riding`, until it joins the ride; from its join it
+  is `riding` and read from the ride (§5.1.10).
 - When the ride's hold is released (an unload, a discard, the ride's end), the devices it held come back `cold`, with
   no sample; a device it never held keeps its phase.
 
@@ -1317,8 +1318,9 @@ cold warm-up per phase. No timing is derived from the UI.
   (links released, phase `cold`). Input at 9 min restarts the timer.
 - **Sleep discards an unstarted ride.** `Release(Sleep)` with a loaded, unstarted ride discards it and releases its
   links. With a started ride, the ride and its links are untouched.
-- **`Likely` during a ride warms nothing.** With a ride loaded or active and the strap not linked, `Likely` from any
-  view starts no attempt (connect count unchanged).
+- **`Likely` during a ride warms nothing.** With a ride loaded or active, `Likely` from any view starts no attempt
+  for the trainer (connect count unchanged). A strap not linked at load is searched for by §5.1.10, whatever the
+  intent.
 - **Scan cap.** With the trainer never advertising and intent `Likely` for 10 min, the scan is continuous for
   `SCAN_CONTINUOUS`, then on for `RESOLVE_SCAN` in every `SCAN_PERIOD`. It stops on `Left` / cool-down. An
   advertisement in a window starts the attempt.
@@ -1365,9 +1367,187 @@ warm.
   background or the Mac sleeps. Leaving the sheet does not release them at once: it starts `T_cool` (§5.1.3).
 - A device that returns is seen within about 34 s under the scan cap, or at once with Retry.
 - Until #314, "held by another app" cannot be told from "off".
-- A strap missing at load stays missing for that ride (#450).
+- A strap missing at load joins the ride when found (§5.1.10), within about 34 s of advertising or at once with
+  Retry; the search costs radio time for a ride without a strap.
 - A disconnect that timed out may leave a peripheral connected (#335).
 - The sleep observer is macOS only (#41).
+
+#### 5.1.10 A strap found after the load joins the ride (amendment, #450, 2026-12-31). Status: proposed
+
+*Amends §5.1.2 ("While a ride is loaded or active the keeper is inactive"), §5.1.4 (the strap at `ride_load`, the
+one-source rule) and §5.1.9 (the known limit "A strap missing at load stays missing"). §6 and §7 are unchanged.*
+
+**Why.** DESIGN §5.4 tells the rider who presses *Start without HR* that the strap "joins as soon as it's found".
+Today it never does: the session's strap is fixed by `ride_load` (`core.rs` `Core::connect_links`), the keeper is
+inactive while a ride is loaded (`keeper/mod.rs` `Keeper::loaded_intent` ignores every intent, Retry included), and
+`ReconnectingHr` does not retry a first connect (§6). A strap that sleeps until it touches skin, or that the rider puts
+on after pressing Start, is therefore absent for the whole ride.
+
+**Decision.**
+
+1. **The keeper searches for the strap during a ride without one.** In ride state `Loaded` (started or not), when a
+   strap is paired and the session holds none, the keeper is **strap-active**: it runs the strap's attempts and the
+   capped retry scan of §5.1.2 for the strap only. For the trainer it stays inactive: the trainer is `riding` and
+   nothing of the keeper touches it. In `Handed` nothing changes (the load is still deciding the strap).
+2. **The search follows the ride, not the intent.** A loaded ride holds its links whatever the focus (§5.1.3), and
+   the search is part of that ride. So in strap-active `Loaded`:
+   - `Likely`, `Left`, `Background`, `Release(Hidden)` and `Release(Devices)` neither start nor stop it. The ride
+     screen's `Left` keeps its one meaning outside a ride (start `T_cool` for keeper-owned links); in a ride the
+     keeper owns no link that `T_cool` applies to, so it changes nothing, as today.
+   - **Retry** (the HR row's "Retry now", DESIGN §5.4) restarts the cap: an attempt at once and the continuous scan
+     again (§5.1.2 "Retry"). It is still no Ready-sheet input for `T_abandon` (#681).
+   - `Release(Sleep)` stops the search. On an unstarted ride it discards the ride anyway (§5.1.3). On a started ride
+     the ride itself is untouched (sleep during a ride is #51) and the search is not restarted at wake; Retry restarts
+     it.
+   - `Release(RiderRelease)` is unchanged (it discards an unstarted ride, is refused on a started one).
+3. **The cap is §5.1.2's, counted from the load.** The strap became `not_found` at the load's attempt, so the cap's
+   clock started then: continuous for `SCAN_CONTINUOUS` (30 s), then a `RESOLVE_SCAN` window every `SCAN_PERIOD`
+   (30 s). Start, pauses and trainer losses do not restart it; only Retry or a failed attempt that no advertisement
+   started does (the §5.1.2 rule, #469). A strap put on at any time is seen within about 34 s, or at once with Retry.
+   The search stops when the strap is handed to the session, at `Release(Sleep)` (above), and when the ride's hold
+   is released (End, discard, forced end, quit). There is no time limit beyond the cap's duty cycle; see the
+   alternatives.
+4. **A strap that reaches `warm` in strap-active `Loaded` is handed to the session at once** (the **join**). The
+   keeper emits `Join(link)` and the strap's phase stays `connecting` until the core answers:
+   - **The core's checks, under the session lock, in this order:** a ride is loaded and its id is the one the keeper
+     names; its takeover is `Engine` (a forced end has not begun, `core.rs` `Takeover`); the session holds no strap;
+     the core is not shutting down. Any failed check **refuses** the join.
+   - **On success** the core opens the strap's `device{kind,id}` span under the ride's span (as at the handover,
+     §5.1.4), relays the strap's events through the same relay and takeover receiver as a strap linked at load
+     (`relay_links`), adds the strap's closed signal to the session's release (`DriversClosed.hr`, so the ride's
+     release waits for it, §5.1.1, #573), and sends the engine `EngineCmd::AttachHr(HeartRateLink)`, bounded by 1 s
+     like every engine request (#351). The keeper gets `Joined` and the phase becomes `riding`.
+   - **On a refusal, a refused `AttachHr` or its timeout** the core drops the link (the strap's driver disconnects:
+     it has no control channel) and the keeper gets `JoinRefused`: the phase becomes `cold` and the search ends for
+     this ride. A refusal means the ride is ending or the engine is not answering, so searching again would only
+     reconnect a strap that cannot be used; Retry restarts the search if the ride is still there.
+   - **The ride's release during a join.** The core decides under the lock that also releases the session, so a
+     join is either inside the session (released with it, phase `cold`) or refused. The keeper applies its own
+     reports queued before a core message ahead of it (§5.1.1), so `Released` after `Joined` leaves every link
+     `cold`, as for a strap linked at load.
+5. **In the engine a join is the strap's link transition to `Ready`.** `AttachHr` is accepted while a ride is
+   loaded, idle or active, riding or paused for any reason (rider, trainer lost, stopped pedalling), and refused
+   `WrongState` once finishing or finished. It installs the strap's event channel and queues
+   `LinkItem::State(Ready)` stamped at its arrival, applied at the tick whose window holds that stamp
+   (`engine.rs` `apply_links`), so `status.hr_link` goes from `None` to `Ready` at a tick boundary, in the same frame as
+   the ride status (§5.1.4's overlay). From that tick every HR consumer resumes by the rule it has for a strap that
+   reconnects after a loss (§6 "HR strap dropout", ADR-0001 §5, FM-STEADY-18): `hr<` blocks evaluate HR again (a
+   recovery running to its maximum may end at once if HR is already below its threshold), the judge's HR features
+   come back, HR steering is no longer frozen. ERG, the release (§7.4), the soft start and the following machine are
+   untouched: HR feeds none of them.
+6. **The record: `null` before the join, no backfill.** Every second before the join's tick has `hr` `null`
+   (ADR-0001 §5; the display series has NaN). Samples stamped before that tick are dropped, never placed into
+   earlier seconds; the strap's first sample counts from the tick it lands in, as after a reconnect. `ride.hr_device_id`
+   is set at the join if the ride has started (the record row exists from Start; one store update, only from `null`),
+   and at Start otherwise, as for a strap linked at load.
+7. **After the join the strap is a session link like any other.** A drop is §6's HR strap dropout: the keeper's
+   strap driver is a `ReconnectingHr` behind the core's `RideGate` (`backend.rs` `Radio::heart`), so the backoff
+   loop runs while the ride is active, the ride does not pause, HR is `null`. A late strap is never handed back to
+   the keeper (§5.1.1), and the ride's end releases it with the trainer.
+8. **One source per device.** The one-source rule of §5.1.4 now reads: a device is read from the ride while the
+   ride holds it, from the keeper otherwise, and **a strap moves from the keeper to the ride at its join**. Before
+   #588 step 3: the strap's source is `StreamFrame.links` once the engine status lists `links[hr]`, and `LinkFrame`
+   until then; `RideLoaded.hr_linked` is only the load's answer and no longer chooses the source
+   (`app/src/ride/ReadySheet.tsx` reads the status). From step 3: the core's overlay gives the strap `phase:
+   riding` with the ride's link state from the join's frame on, `searching`/`connecting`/`not_found` before it.
+   The Ready sheet's HR row and the ride's HR chip offer Retry while the strap is the keeper's in a loaded ride.
+
+**The trainer link must not be disturbed by the search.** Nothing of the search writes to or reconnects the trainer:
+the keeper is inactive for it, and the strap's attempt is a connect of another peripheral. What is **not known** is
+whether a scan, or a GATT connect to the strap, beside a connected and notifying NEO under control changes that
+link's timing or drops it. Neither btleplug nor this repository states it: btleplug 0.13.5's `Central::start_scan` documents no interaction with
+existing connections, CoreBluetooth's documentation is silent on it, and check 10 (Part B,
+`docs/hil/part-b.md`), which scans for at least 60 s beside an idle connection with page-25 and link guards, has no
+committed capture and holds the trainer in the release state, not under control. crank already does both during a
+ride today, unmeasured: §6's reconnect of a dropped strap resolves through the shared scan (`central.rs` `resolve`,
+`RESOLVE_SCAN`) beside the controlled trainer. This amendment makes it routine (13 % duty after the first 30 s, for
+a whole ride without a strap). So:
+
+- **HIL check (Part B, numbered when filed): a scan and a strap connect beside an ERG ride.** The NEO held at 150 W
+  ERG by `hil_fec` with page-71 polls; a scan in the cap's pattern (30 s continuous, then 4 s every 30 s) for 5 min,
+  and three strap connects and disconnects. It reports page-25 arrival gaps and rate, page-71 reply loss and
+  latency, and link drops, each against the same minutes without the scan. Verdict `undisturbed` when the page-25
+  rate, the longest page-25 gap and the page-71 loss stay within the variation of the idle minutes and no link
+  drops.
+- **Until it runs the design holds, because a disturbance is detected and bounded:** a page-71 silence makes the
+  following machine `unknown` (§4.4.1), 8 ticks without page 25 or a disconnect make the trainer `Lost` and pause the
+  ride (§6), and reconnect follows. The cost of a disturbance is availability, never applied torque. FMEA row
+  FM-STEADY-31 tracks it.
+- **If the check finds a disturbance**, this section is amended before the implementation's search runs during
+  riding: the fallback is to search only while the ride is unstarted or paused (rejected alternative C below, as a
+  fallback), and the known limit then says so.
+
+**Pause, ERG release, a reconnecting trainer, the end.**
+
+- **Paused** (rider, trainer lost, stopped pedalling): the search continues and a join is accepted (5). A trainer
+  reconnect resolves through the same shared scan (`central.rs`: one adapter scan serves every requester), so a
+  strap window during a trainer reconnect adds no radio time.
+- **ERG released** (§7.4): no interaction.
+- **Ride end during the handover**: (4) "the ride's release during a join". **A forced end** raises the takeover
+  first, so a join after it is refused; a join before it has its relay on the same takeover receiver, which cuts it
+  off with the trainer's (#331, #344). **Quit**: after `Shutdown` nothing connects or hands over (§5.1.3 "After the
+  quit"); a `Join` emitted before it is refused by the core's shutdown check, and the link is dropped.
+
+**Observability (§5.1.6).** The keeper's phase and `scan` lines are unchanged and carry `ride=<id>` while
+strap-active. One new line, `join`, with `outcome=joined|refused`, `reason` for a refusal (`ride_gone`, `takeover`,
+`held`, `quitting`, `engine_refused`, `engine_unresponsive`), `since_load_ms` and `session_s`. The HIL check above
+reads the scan's radio time from the `scan` lines.
+
+**FMEA (`docs/safety/fmea.toml`).** Two rows, status `missing` with #450 until the implementation's tests exist:
+
+- FM-STEADY-31 (S2): the strap search or a late strap connect beside the controlled trainer link disturbs it.
+  Detection §4.4.1 and §6; wanted: no trainer write from the search, a disturbance shows as `unknown`/`Lost` exactly
+  as any other.
+- FM-FIN-06 (S4): a join racing the ride's end leaves the strap connected after the ride, or its span open. Guard
+  (4): the core's checks under the session lock; wanted: the strap released with the session or dropped on refusal,
+  `cold` either way, no span after the ride's.
+
+**Tests required (simulator, paused tokio time; the implementation's acceptance).**
+
+- **Joins after Start.** The strap does not advertise at load (`SimRig::set_latency`, "not advertising"); Start;
+  at 30 s of session time it advertises. The ride's record has `hr` `null` for every second before the join's tick
+  and the strap's values from it on; `status.hr_link` is `None` before and `Ready` from that tick; `hr_device_id`
+  is set; the stream lists `links[hr]` from the same frame.
+- **Joins while paused**, rider pause and trainer lost (`SimFault::Dropout`) each: the join is accepted, HR flows
+  from its tick, the pause and the trainer's reconnect are unchanged.
+- **Joins before Start.** It joins on the unstarted ride; `hr_device_id` is written at Start.
+- **Cap during a ride.** With the strap never advertising for 10 min of a started ride, the scan is continuous for
+  30 s after the load's attempt, then a 4 s window every 30 s; `Left`, `Background` and `Hidden` change nothing;
+  Retry restarts the continuous scan and attempts at once; `Release(Sleep)` on a started ride stops it.
+- **The trainer is never touched.** Through every search and join test, the trainer's control channel carries only
+  the engine's commands (recording transport) and the trainer's connect count stays 1.
+- **Refusals.** A `Join` racing `ride_end`, a forced end (takeover raised), the quit, and an engine that does not
+  answer `AttachHr`: each drops the strap's link (driver disconnect observed), the phase is `cold`, no span outlives
+  the ride's, and the ride's release still completes within `RELEASE_TIMEOUT`.
+- **Drop after a join**: `SimFault::HrLoss` after the join reconnects on the §6 backoff and the ride does not pause
+  (FM-STEADY-18's assertions, unchanged).
+- **Unchanged without a late strap.** A strap linked at load and dropped and returning, and a ride with no strap
+  paired: the existing tests pass unchanged, and with no strap paired the keeper starts no attempt and no scan during
+  the ride.
+- **Keeper state × input.** The enumeration test of #469 gains the strap-active sub-state and the inputs `Joined`
+  and `JoinRefused` in every ride state (`Free` and `Handed`: a stale report, ignored).
+
+**Implementation sequence (on #450).** (1) Engine: `EngineCmd::AttachHr` and its tests. (2) Keeper: strap-active
+`Loaded`, `Join`/`Joined`/`JoinRefused`, Retry in a loaded ride. (3) Core: the join under the session lock, span,
+relay, release accounting, `hr_device_id`, the `join` log line. (4) UI: the strap's source by the status
+(`ReadySheet.tsx`, `links/chips.tsx`), Retry on the HR row. (5) The HIL check, filed under #44 Part B; FM-STEADY-31
+moves to `guarded` only with it.
+
+**Alternatives.**
+
+| Alternative | Why rejected |
+|---|---|
+| (B) `ReconnectingHr` retries the first connect behind `RideGate` | Changes §6's "the first connect is not retried" in `crank-ble`, and makes a connect loop against an absent device (a backoff, not the advertisement-triggered cap of §5.1.2); a second, uncapped search beside the keeper's |
+| (C) A strap joins only before Start (the Ready sheet) | Breaks DESIGN §5.4's promise for the rider who pressed *Start without HR*, the case it was written for. Kept only as the fallback if the HIL check finds a disturbance |
+| Rebuild the session (or reload the ride) when the strap appears | Loses the running ride's state and record continuity; a reload is what the rider was told is not needed |
+| Stop the search after a fixed time (e.g. 10 min) | A strap put on late in a long ride would never join, against the promise; the cap's duty cycle (13 %) already bounds the radio time, and Retry is not needed for the normal case |
+| Let intent (`Likely`/`Left`) drive the search in a ride, as before a ride | The ride screen sends `Left`, so nothing would search while riding; and the loaded ride's links already ignore focus |
+| Hand a late strap to the engine through the keeper's channel without the session's checks | A join could land after a forced end's takeover or after the release, leaving a strap connected with no owner (FM-FIN-06) |
+
+**Consequences and limits.** A ride without a strap scans for the strap at the cap's duty cycle for its whole
+length (Mac radio time; the strap's battery is spent only once it connects). A rider who keeps a strap paired but
+never wears it pays that radio time on every ride; unpairing the strap stops it. The trainer-link effect is unknown
+until the HIL check runs (above).
 
 ## 6. Decision: reconnection and dropout in a running workout
 
