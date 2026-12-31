@@ -10,8 +10,18 @@
   outputs = { self, nixpkgs, crane, rust-overlay, advisory-db }: let
     systems = [ "aarch64-darwin" "x86_64-linux" ];
     eachSystem = nixpkgs.lib.genAttrs systems;
+    # nixpkgs-unstable still ships pnpm 12.9.0, vulnerable to GHSA-jg5c-8mvg-5wph (fixed in 12.10.0, #833). Build the
+    # same derivation nixpkgs uses (generic-rust.nix) at the patched release; drop this overlay once pnpm_12 >= 12.10.0.
+    # package.json `packageManager` must name the same version, or pnpm tries to switch to it at run time.
+    pnpmOverlay = final: prev: {
+      pnpm_12 = prev.callPackage "${nixpkgs}/pkgs/development/tools/pnpm/generic-rust.nix" {
+        version = "12.10.0";
+        srcHash = "sha256-BVPhfF/piFt6o/okhaiopTpsOLEvuFQTBhzGMVnM/Dw=";
+        cargoHash = "sha256-W1nuK1HwZZ+YbNZkVl8oTWhkszgKp6t7dSwfL++nEVw=";
+      };
+    };
     project = system: let
-      pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default ]; };
+      pkgs = import nixpkgs { inherit system; overlays = [ rust-overlay.overlays.default pnpmOverlay ]; };
       inherit (pkgs) lib;
       toolchain = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
       craneLib = (crane.mkLib pkgs).overrideToolchain toolchain;
