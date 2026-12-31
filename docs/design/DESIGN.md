@@ -464,7 +464,8 @@ opens the editor on an empty workout (`workout_new`: "New workout", the referenc
 is Duplicate & edit. The list is the built-ins in their order, then the rider's workouts in the order first saved.
 A stored workout that does not compile (#793; only a tree written by another build can be one, since saving refuses
 it) is a row of its own, never a failure of the list: its name with "⚠ Doesn’t open" under it, Duration and TSS "—";
-picked, the panel holds its name, the core's reason as a notice and, as it is the rider's own, **Delete**.
+picked, the panel holds its name, a notice that it does not open in this version and what to do (§5.10; the core's
+reason goes to the log) and, as it is the rider's own, **Delete**.
 **Delete** asks in a dialog ("Delete <name>?", "It leaves the library for good. Your rides of it stay in History.",
 **Delete** · **Cancel**, Cancel focused): a ride keeps its own copy of its workout, so history never blocks it. Ride this leads to the Ready check (§5.4) as before. Desk screens bind no keys (§5.9), the
 editor's undo and redo excepted.
@@ -739,6 +740,53 @@ and read by the page through `app_build`. Only the flake's desktop packages take
 (`build-stamped` takes the same stamping path with a fixed rev), so a docs-only commit leaves them cached, and a source
 without git metadata builds packages that say `dev`. Every desktop build is checked for the exact string it will show. The release
 workflow builds the rc zip from the same flake and checks that its binary carries exactly `<version> · <rev>`.
+
+### 5.10 Errors in rider language (#829, #797; P6)
+
+A refused command reaches the page as `ApiError` (ADR-0001 §4.4): a typed `code` and the core's `message`. The rider
+reads words chosen by the **code** and by what the rider was doing, never the message: "database is locked", "disk I/O
+error", "cannot open the record" or a compile chain are the log's (ADR-0001 §7, amendment #829). The one exception is
+`invalid_input`: its message is the core's reason about the rider's own input ("Give the workout a name to save it.",
+an athlete value out of bounds) and is shown as it is. Every message says what happened (and, where it matters, what
+it means for the ride and what was saved) and then what to do.
+
+**Where the copy lives.** One table in the app, `app/src/errors.ts` (`riderError`, `deviceNotice`), the pattern
+Settings → Devices already followed: the typed codes cross the boundary as data and the copy is the page's, so a new
+wording needs no contract change and the core keeps one diagnostic message for the log and the bug report. Views
+render the table's sentences and add nothing to them but a Retry or Dismiss button and their own heading.
+
+**What the rider was doing** picks the sentence: *read* (a saved list or item: rides, workouts, a workout, a ride, the
+athlete model), *save* (a change to saved data), *load* (`ride_load`), *ride* (Start, Pause, Resume, Skip, End) and
+*live* (opening the live data, `ui_open`, which the watchdog retries every 2 s). A cell left empty uses the code's
+default row.
+
+| code | default | read | save | load | ride | live |
+|---|---|---|---|---|---|---|
+| `storage` | crank could not read or save its data. Try again, or restart crank. | crank could not read its saved data. Try again, or restart crank. | crank could not save the change. Try again, or restart crank. | crank could not read its ride settings, so the ride did not load. Try again, or restart crank. | crank could not save the ride, so it did not start. Try again, or restart crank. | crank could not read your paired devices. It tries again every 2 s; restart crank if this lasts. |
+| `engine_unresponsive` | The ride is not responding. End still ends it. | | | The ride did not load in time. Try again. | | |
+| `internal` | Something went wrong inside crank. Try again, or restart crank. | | | | | |
+| `upstream` | An online service did not answer. Try again later. | | | | | |
+| `device_unavailable` | The trainer is not connected. Check it is on and paired in Settings → Devices, then try again. | | | | The trainer is not connected yet. Wait until it connects, then try again. | |
+| `permission_denied` | crank may not use Bluetooth. Open System Settings → Privacy & Security → Bluetooth → crank, allow it, then try again. | | | | | |
+| `conflict` | Not possible right now. | | | The ride could not be loaded right now. If another ride is running, end it first, then try again. | Not possible at this point of the ride. | Too many crank windows are open. Close one; it tries again every 2 s. |
+| `not_found` | It is no longer there. | It is no longer in the library. | | This workout is no longer in the library. Pick another. | | |
+| `invalid_input` | the core's message | | | | | |
+
+**The ride screen** (§5.2, §18.2: band lines of at most 26 characters, `LINE_MAX`): an engine that does not answer
+(#351) is the band's first banner, "Ride not responding" with the action "End still ends the ride" and the status line
+"the numbers are not live"; folded into one line it reads "Not responding: End works". A refused ride command is the
+refusal row (the Ready sheet's row before Start, under the ride after it): the *ride* sentence in bold, then what to
+do; the Ready sheet's band keeps its title by command ("Could not start", §5.4). At 1024 × 768 the row holds two T3
+lines, so a *ride* sentence and its action stay within about 76 characters together.
+
+**A workout that does not open** (#793, #797, §5.7): its row keeps "⚠ Doesn’t open"; picked, the panel says "This
+workout does not open in this version of crank." and "Delete it; your rides of it stay in History." The reason it does
+not compile is logged when the library is read, never shown: only a tree written by another build can be one, and the
+only thing the rider can do with it is delete it.
+
+**Settings → Devices** keeps its notices (title, what to do, Try again where a retry is the fix), now in the same file;
+a pairing-store failure says "It connected, but crank could not save the pairing. Check the list below for what is
+paired." and a failed scan, load or forget of the store "Try again, or restart crank.", with no store message.
 
 ---
 

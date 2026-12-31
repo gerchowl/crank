@@ -643,6 +643,17 @@ on top).
   the IPC contract (commands return `has_key: bool`). Debug builds only accept `CRANK_ANTHROPIC_API_KEY` /
   `CRANK_INTERVALS_API_KEY` from the environment; release builds compile that path out.
 
+### 7.0 Amendment 2026-12-31: refused commands are logged (#829)
+
+The page shows rider copy chosen by `ApiError.code` and what the rider was doing (DESIGN §5.10), never the
+`message` (`invalid_input` excepted: it is the core's reason about the rider's input). So the message is kept in
+the log: every desktop command passes its answer through `commands::logged`, which records a refusal as the
+literal event `command refused` with `api_command` (the command's name), `code` (`ErrorCode::as_str`) and
+`error` (the message); INFO for `invalid_input`, `not_found` and `conflict`, which the rider or a race causes,
+WARN for every other code. A bug report keeps the event, `api_command` and `code` (ADR-0003 §2.3); the message
+is free text and stays in the local log only. The library also logs a stored workout that does not compile
+when it is read (`library.rs`), since its list row carries the reason as data, not as a refusal.
+
 ### 7.1 Amendment 2026-11-02: logs via vigil (#414)
 
 *Amends the **Logging** bullet of §7 (#414 and its owner comment call it "§9"; logging is decided here).

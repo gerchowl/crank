@@ -131,6 +131,8 @@ keeps fewer records than it was given; the caller sends none either when `Core::
   | `kind` | the variant names of `ProtocolErrorKind` and vigil's `FlushErrorKind` |
   | `characteristic` | the GATT UUIDs crank uses (FE-C, FTMS, Cycling Power, Heart Rate, DIS): a protocol, not a device |
   | `ride_id` | `ride-` and lowercase hex (the ride's start time) |
+  | `api_command` | the desktop's command names (`commands.rs`), on a `command refused` record (#829) |
+  | `code` | the wire names of `ErrorCode` (`storage`, `engine_unresponsive`, …), on the same record |
 
 - **Identifier fields, redacted by key** (`IDENTIFIERS`). Whatever the value, the field is kept only as a
   placeholder: `name`, `local_name`, `device_name` → `<device-name>`; `serial`, `serial_number`, `sn` →
