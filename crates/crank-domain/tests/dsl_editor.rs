@@ -307,6 +307,8 @@ fn each_typed_entry_parses_to_its_meaning_and_prints_as_its_word() {
             "{word}"
         );
     }
+    // The seconds unit is the table's one-second entry.
+    assert!(vocab::DURATION_UNITS.contains(&(vocab::SECONDS, 1)));
     for (i, (word, _)) in vocab::RECOVERY_FLAGS.iter().enumerate() {
         let text = format!("hr<140 2m..4m 50% {word}");
         let doc = parse_dsl(&text, FTP, &mut ids()).unwrap();

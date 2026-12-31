@@ -181,9 +181,11 @@ pub(crate) fn report(text: &str, ftp: f64, ids: &mut impl FnMut() -> String) -> 
 /// FTP has since made implausible (the editor's own parse at that FTP still reports it).
 ///
 /// # Errors
-/// The first error of a text that is not a workout at any FTP. A printed tree reads back when
-/// it is DSL-representable (docs/DSL.md, "Canonical printing"); one that is not (a 0.4 s step
-/// prints `0s`) gets its error, which `workout_get` answers as no spans.
+/// The first error of a text that is not a workout at any FTP. A printed tree does not always
+/// read back: one that is DSL-representable does (docs/DSL.md, "Canonical printing"), but a
+/// tree that is not (a 0.4 s step prints `0s`, which does not parse) gets its error here.
+/// `workout_get` answers that tree with no spans and a WARN log rather than failing the load
+/// (crank-core's library.rs `Library::detail`).
 pub fn node_spans(text: &str) -> Result<Vec<NodeSpan>, DslError> {
     parse_with_spans(text, None, &mut String::new).map(|p| p.spans)
 }

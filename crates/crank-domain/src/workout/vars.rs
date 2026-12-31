@@ -6,7 +6,7 @@
 //! checks are exact comparisons. A value is rounded only where a block uses it, to the
 //! printer's precision for that position, and converted to `f64` by reading the rounded decimal
 //! with the DSL's own number parser.
-use super::dsl::vocab::{DURATION_UNITS, PCT, WATTS};
+use super::dsl::vocab::{DURATION_UNITS, PCT, SECONDS, WATTS};
 use super::dsl::{format_duration, number, parse_duration_word};
 use super::{
     MAX_NESTING_DEPTH, PowerTarget, Progression, RepeatNode, StepEnd, StepNode, Trigger, Until,
@@ -1091,7 +1091,7 @@ fn print_expr_into(e: &Expr, out: &mut String) {
                     out.push_str(&format_duration(s));
                 } else {
                     out.push_str(value);
-                    out.push('s');
+                    out.push_str(SECONDS);
                 }
             }
         },

@@ -34,6 +34,9 @@ pub mod vocab {
     /// (`1h30m`, `1m30s`): the parser, the exact seconds of a declaration and the printer read
     /// this table.
     pub const DURATION_UNITS: [(&str, u32); 3] = [("h", 3600), ("m", 60), ("s", 1)];
+    /// The seconds unit, [`DURATION_UNITS`]' last entry (length 1 s), which a duration
+    /// literal that is not whole seconds prints after its decimal.
+    pub const SECONDS: &str = DURATION_UNITS[DURATION_UNITS.len() - 1].0;
     /// Units after a number at a step's end: the durations' (from [`DURATION_UNITS`]) and kJ.
     pub const END_UNITS: [&str; 4] = [
         DURATION_UNITS[0].0,
