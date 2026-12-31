@@ -196,6 +196,29 @@ async fn the_workout_axis_leaves_the_pause_out() {
     assert_eq!(buckets(&window.series[0]), &riding[100..110]);
 }
 
+/// §2.4.2, DESIGN §18.7 rule 17 on workout time: a 3 s power dropout inside a 4 s bucket keeps
+/// its positions but adds nothing to `n`, so the bucket is short of its width: a gap.
+#[tokio::test]
+async fn a_dropout_inside_a_workout_bucket_is_short_of_its_width() {
+    let (_dir, core) = core();
+    let mut rows = steady(40, Some(140.));
+    for r in &mut rows[21..24] {
+        r.power = None;
+    }
+    record(&core, "r", &rows);
+    let s = core
+        .ride_series("r".into(), vec![Power], SeriesAxis::Workout, 0., None, 10)
+        .await
+        .unwrap();
+    assert_eq!((s.bucket_s, s.last_bucket_s), (4., 4.));
+    let n: Vec<u32> = buckets(&s.series[0]).iter().map(|b| b.unwrap().n).collect();
+    assert_eq!(
+        n,
+        [4, 4, 4, 4, 4, 1, 4, 4, 4, 4],
+        "(20, 24] holds one second with data"
+    );
+}
+
 /// §2.4.2's bound: a 5 h ride is 2 000 buckets of 9 s, a 6 h ride 1 964 of 11 s (the last 7 s); every second is
 /// counted once and the reply stays small.
 #[tokio::test]

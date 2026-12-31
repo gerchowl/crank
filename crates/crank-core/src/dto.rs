@@ -1106,9 +1106,11 @@ pub enum SeriesAxis {
     Session,
     /// Workout time (`workout_s`, the riding time so far): paused seconds have no position and
     /// are left out, so a pause does not shift the blocks. A skip does not move it (it keeps
-    /// counting), so the blocks after a skip sit earlier than planned. A second cut by a pause
-    /// ends on a fractional position, so a bucket's `n` can exceed its width: on this axis only a
-    /// `null` bucket marks a gap.
+    /// counting), so the blocks after a skip sit earlier than planned. Every riding second, with or
+    /// without data, keeps its position and advances it by at most 1 s, so `n` below a bucket's
+    /// width marks a gap here too. A second cut by a pause ends on a fractional position, so a
+    /// bucket's `n` can exceed its width: on this axis `n` at or above the width does not prove
+    /// there is no gap.
     Workout,
 }
 
@@ -1154,10 +1156,10 @@ pub struct SeriesBucket {
     pub max: f32,
     /// Mean value, within `min..=max`.
     pub mean: f32,
-    /// Seconds with data; the mean is over these. On session time, below the bucket's width
+    /// Seconds with data; the mean is over these. On both axes, below the bucket's width
     /// (`RideSeries::bucket_s`, or `last_bucket_s` for the last bucket) the bucket holds a gap: a
-    /// trace breaks its line there. On workout time `n` can exceed the width (see
-    /// `SeriesAxis::Workout`) and only a `null` bucket is a gap.
+    /// trace breaks its line there. On workout time `n` can exceed the width, so there `n` at or
+    /// above the width does not prove there is no gap (see `SeriesAxis::Workout`).
     pub n: u32,
 }
 

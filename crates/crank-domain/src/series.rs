@@ -7,13 +7,18 @@
 //! width); a bucket with none is `None`. Nothing is interpolated: a second without data adds
 //! nothing.
 //!
-//! **What marks a gap depends on the axis.** On session time every second ends on a whole
-//! second, so a bucket holds at most its width of samples, and a bucket whose `n` is below its
-//! width ([`Downsampled::width`]) holds a gap: a consumer breaks its line there, so a gap stays a
-//! gap at any zoom. On workout time (riding ticks / 4) a second that a pause or a resume cuts
-//! ends on a fractional position, so two seconds can end in one 1 s bucket and `n` can exceed
-//! the width: `n` counts samples, and the gap test is a `None` bucket only. Flooring or ceiling
-//! the positions would not help: two cut seconds still land on one whole second.
+//! **A gap is `n` below the bucket's width ([`Downsampled::width`]), on both axes.** `n` counts
+//! the seconds with data; a second without data still has its position (on session time its
+//! index, on workout time its recorded `workout_s`), so it lands in its bucket and adds nothing to
+//! `n`. On session time every second ends on a whole second and a bucket holds exactly its width
+//! of seconds. On workout time (riding ticks / 4) every riding second, with or without data,
+//! advances the position by at most 1 s, so a bucket within the ride holds at least its width of
+//! seconds: `n` below the width still proves a gap. A consumer breaks its line there, so a gap
+//! stays a gap at any zoom (DESIGN §18.7 rule 17). The converse holds only on session time: on
+//! workout time a second that a pause or a resume cuts ends on a fractional position, so two
+//! seconds can end in one 1 s bucket and `n` can exceed the width, and `n` at or above the width
+//! does not prove there is no gap (a doubled-up second can hide a dropped one). Flooring or
+//! ceiling the positions would not help: two cut seconds still land on one whole second.
 //!
 //! [`downsample`] is the one rule for stored traces (`ride_series`, #721) and the live trace's
 //! backfill (#599), so a stored ride and the live ride draw the same vertices.
@@ -30,8 +35,9 @@ pub struct Bucket {
     pub max: f64,
     /// Mean value; always within `min..=max`.
     pub mean: f64,
-    /// Samples with data in the bucket (at least 1); on session time at most the bucket's
-    /// width, on workout time possibly more (see the module docs).
+    /// Seconds with data in the bucket (at least 1); below the bucket's width it holds a gap
+    /// on either axis. On session time at most the width; on workout time possibly more, so
+    /// there `n` at or above the width does not prove the bucket has no gap (module docs).
     pub n: u32,
 }
 
@@ -285,8 +291,8 @@ mod tests {
     #[test]
     fn on_workout_time_a_second_cut_by_a_pause_can_share_a_bucket() {
         // A pause after 2 ticks of second 10 and a resume: that second ends at 10.5, the next
-        // riding second at 10.75. Both end in (10, 11]: one 1 s bucket with n = 2 > its width,
-        // and no gap; the gap test on this axis is a `None` bucket.
+        // riding second at 10.75. Both end in (10, 11]: one 1 s bucket with n = 2 > its width.
+        // On this axis `n` at or above the width does not prove there is no gap.
         let d = downsample([(10.5, Some(1.)), (10.75, Some(3.))], 0, 12, 2_000).unwrap();
         assert_eq!(d.bucket_s, 1);
         assert_eq!(
@@ -305,6 +311,23 @@ mod tests {
                 .chain(&d.buckets[11..])
                 .all(Option::is_none)
         );
+    }
+
+    #[test]
+    fn on_workout_time_a_dropout_inside_a_bucket_is_still_short_of_its_width() {
+        // 12 riding seconds at workout positions 1..=12, 4 s buckets. Power drops out for the 3
+        // seconds ending at 6, 7 and 8: they keep their positions but have no data, so the bucket
+        // (4, 8] holds one second with data, n = 1 < 4: a gap, not a continuous line.
+        let samples = (1..=12_u32).map(|e| {
+            let v = (!(6..=8).contains(&e)).then_some(f64::from(e));
+            (f64::from(e), v)
+        });
+        let d = downsample(samples, 0, 12, 3).unwrap();
+        assert_eq!(d.bucket_s, 4);
+        let n: Vec<u32> = d.buckets.iter().map(|b| b.unwrap().n).collect();
+        assert_eq!(n, vec![4, 1, 4]);
+        assert!(d.buckets[1].unwrap().n < d.width(1), "the dropout is a gap");
+        assert!(d.buckets[0].unwrap().n >= d.width(0) && d.buckets[2].unwrap().n >= d.width(2));
     }
 
     #[test]
@@ -384,6 +407,41 @@ mod tests {
                 .count();
             let valid = u32::try_from(valid).unwrap();
             prop_assert_eq!(total, valid);
+        }
+
+        #[test]
+        fn on_workout_time_a_short_bucket_always_holds_a_dataless_second(
+            steps in prop::collection::vec(
+                (prop_oneof![Just(0.25), Just(0.5), Just(0.75), Just(1.0)], prop::bool::weighted(0.9)),
+                1..3_000,
+            ),
+            max in 1_u32..=MAX_BUCKETS,
+        ) {
+            // Every riding second advances the position by at most 1 s (less when a pause cuts
+            // it); some have no data. The span ends at the last position ceiled, as `ride_series`
+            // does.
+            let mut pos = 0.0_f64;
+            let samples: Vec<(f64, Option<f64>)> = steps
+                .iter()
+                .map(|&(step, data)| {
+                    pos += step;
+                    (pos, data.then_some(1.0))
+                })
+                .collect();
+            #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "test positions")]
+            let to = pos.ceil() as u32;
+            let d = downsample(samples.iter().copied(), 0, to, max).unwrap();
+            let w = f64::from(d.bucket_s);
+            for k in 0..d.buckets.len() {
+                let lo = w * f64::from(u32::try_from(k).unwrap());
+                let inside = |e: f64| e > lo && e <= (lo + w).min(f64::from(to));
+                let all = samples.iter().filter(|(e, _)| inside(*e)).count();
+                let dataless = samples.iter().any(|(e, v)| inside(*e) && v.is_none());
+                prop_assert!(u32::try_from(all).unwrap() >= d.width(k), "bucket {} holds {} positions", k, all);
+                if d.buckets[k].map_or(0, |b| b.n) < d.width(k) {
+                    prop_assert!(dataless, "bucket {} is short without a gap", k);
+                }
+            }
         }
 
         #[test]
