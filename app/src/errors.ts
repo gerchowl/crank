@@ -1,8 +1,8 @@
 // Errors in rider language (DESIGN §5.10, #829, #797; P6): the one table from a refused command's typed code, and what
 // the rider was doing, to the words the rider reads. Views branch on `ApiError.code`, never on `message` (ADR-0001
-// §4.4), and never show the message: it is the log's (`commands.rs` `logged`, ADR-0001 §7 amendment #829). The one
-// exception is `invalid_input`, whose message is the core's reason about the rider's own input. Every entry says what
-// happened, then what to do; a view adds only its heading and a Retry or Dismiss button.
+// §4.4), and never show the message: per ADR-0001's amendment for #829 it is the log's, written by
+// commands.rs `logged`. The one exception is `invalid_input`, whose message is the core's reason about the rider's own
+// input. Every entry says what happened, then what to do; a view adds only its heading and a Retry or Dismiss button.
 import type { ApiError, ErrorCode } from "./bindings";
 
 /** What the rider was doing when the command was refused: it picks the sentence (DESIGN §5.10). */
