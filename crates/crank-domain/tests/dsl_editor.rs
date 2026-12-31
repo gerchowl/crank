@@ -57,13 +57,13 @@ fn vocabulary() -> BTreeSet<&'static str> {
     all.extend(vocab::END_KEYWORDS);
     all.extend(vocab::END_UNITS);
     all.extend(vocab::TARGET_KEYWORDS);
-    all.extend(vocab::TARGET_UNITS);
+    all.extend(vocab::TARGET_UNITS.map(|(w, _)| w));
     all.extend(vocab::CADENCE_UNITS);
     all.extend(vocab::RECOVERY_FLAGS.map(|(w, _)| w));
     all.extend(vocab::RAMP_ENDS);
     all.extend(vocab::REPEAT_FLAGS);
     all.extend(vocab::REPEAT_TRIGGERS);
-    all.extend(vocab::PROGRESSION_UNITS);
+    all.extend(vocab::PROGRESSION_UNITS.map(|(w, _)| w));
     all.extend([vocab::REPEAT_MARK, vocab::RANGE_MARK]);
     all
 }
@@ -193,7 +193,10 @@ fn every_table_entry_parses_in_its_position_in_any_case() {
         ("END_KEYWORDS", vocab::END_KEYWORDS.to_vec()),
         ("END_UNITS", vocab::END_UNITS.to_vec()),
         ("TARGET_KEYWORDS", vocab::TARGET_KEYWORDS.to_vec()),
-        ("TARGET_UNITS", vocab::TARGET_UNITS.to_vec()),
+        (
+            "TARGET_UNITS",
+            vocab::TARGET_UNITS.iter().map(|(w, _)| *w).collect(),
+        ),
         ("CADENCE_UNITS", vocab::CADENCE_UNITS.to_vec()),
         (
             "RECOVERY_FLAGS",
@@ -202,7 +205,10 @@ fn every_table_entry_parses_in_its_position_in_any_case() {
         ("RAMP_ENDS", vocab::RAMP_ENDS.to_vec()),
         ("REPEAT_FLAGS", vocab::REPEAT_FLAGS.to_vec()),
         ("REPEAT_TRIGGERS", vocab::REPEAT_TRIGGERS.to_vec()),
-        ("PROGRESSION_UNITS", vocab::PROGRESSION_UNITS.to_vec()),
+        (
+            "PROGRESSION_UNITS",
+            vocab::PROGRESSION_UNITS.iter().map(|(w, _)| *w).collect(),
+        ),
         ("REPEAT_MARK", vec![vocab::REPEAT_MARK]),
         ("RANGE_MARK", vec![vocab::RANGE_MARK]),
         (
@@ -240,6 +246,78 @@ fn every_table_entry_parses_in_its_position_in_any_case() {
             matches!(&s.end, crank_domain::workout::StepEnd::HrRecovery { on_unreachable, .. } if *on_unreachable == policy),
             "{word}"
         );
+    }
+}
+
+/// The tables that carry a meaning are what the parser reads and what the printer writes:
+/// each entry parses to its meaning and prints back as its own word.
+#[test]
+fn each_typed_entry_parses_to_its_meaning_and_prints_as_its_word() {
+    use crank_domain::workout::{Num, PowerTarget, StepEnd, Unit, print_dsl};
+    use vocab::TargetUnit;
+    let round_trip = |text: &str| {
+        let doc = parse_dsl(text, FTP, &mut ids()).unwrap();
+        assert_eq!(print_dsl(&doc.vars, &doc.nodes), text, "prints back");
+        doc
+    };
+    let mut units = Vec::new();
+    for (word, unit) in vocab::TARGET_UNITS {
+        assert_eq!(unit.word(), word, "{unit:?}'s word is its table entry");
+        units.push(unit);
+        let doc = round_trip(&format!("5m 100{word}"));
+        let WorkoutNode::Step(s) = &doc.nodes[0] else {
+            panic!("a step")
+        };
+        let read = match s.target {
+            PowerTarget::PctFtp { value: Num::Lit(_) } => TargetUnit::Pct,
+            PowerTarget::Watts { value: Num::Lit(_) } => TargetUnit::Watts,
+            PowerTarget::Hr { .. } => TargetUnit::Bpm,
+            ref other => panic!("{word}: {other:?}"),
+        };
+        assert_eq!(read, unit, "{word}");
+    }
+    assert_eq!(
+        units,
+        [TargetUnit::Pct, TargetUnit::Watts, TargetUnit::Bpm],
+        "every target unit has an entry"
+    );
+    for (word, unit) in vocab::PROGRESSION_UNITS {
+        let doc = round_trip(&format!("3x[+5{word}](5m 50%)"));
+        let WorkoutNode::Repeat(r) = &doc.nodes[0] else {
+            panic!("a repeat")
+        };
+        let p = r.progression.as_ref().expect("a progression");
+        let read = match (&p.watts_per_rep, &p.pct_per_rep) {
+            (Some(_), None) => Unit::Watts,
+            (None, Some(_)) => Unit::Pct,
+            other => panic!("{word}: {other:?}"),
+        };
+        assert_eq!(read, unit, "{word}");
+    }
+    // Both progressions print in the table's order.
+    let (w, p) = (vocab::PROGRESSION_UNITS[0].0, vocab::PROGRESSION_UNITS[1].0);
+    round_trip(&format!("3x[+5{w}, -2{p}](5m 50%)"));
+    for (word, scale) in vocab::DURATION_UNITS {
+        let doc = round_trip(&format!("2{word} 50%"));
+        let WorkoutNode::Step(s) = &doc.nodes[0] else {
+            panic!("a step")
+        };
+        assert!(
+            matches!(s.end, StepEnd::Time { s: Num::Lit(v) } if v.to_bits() == f64::from(2 * scale).to_bits()),
+            "{word}"
+        );
+    }
+    for (i, (word, _)) in vocab::RECOVERY_FLAGS.iter().enumerate() {
+        let text = format!("hr<140 2m..4m 50% {word}");
+        let doc = parse_dsl(&text, FTP, &mut ids()).unwrap();
+        let printed = print_dsl(&doc.vars, &doc.nodes);
+        // The default, the first flag, is not written.
+        let expected = if i == 0 {
+            "hr<140 2m..4m 50%"
+        } else {
+            text.as_str()
+        };
+        assert_eq!(printed, expected, "{word}");
     }
 }
 

@@ -571,3 +571,31 @@ async fn workout_get_answers_each_nodes_span_in_its_text() {
         DslParse::Invalid { .. }
     ));
 }
+
+/// A tree that compiles can print to a text that does not read back (printing rounds to what
+/// the DSL writes: a 0.4 s step prints `0s`, which the parser refuses). `workout_get` still
+/// answers it, with no spans, so the editor and a ride (Ride.tsx reads `workout_get`) open it.
+#[tokio::test(start_paused = true)]
+async fn workout_get_answers_a_tree_whose_text_does_not_read_back_without_spans() {
+    use crank_domain::workout::{Num, StepEnd};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    let mut d = draft(&core, "Blip", "1s 120%, 10m 50%").await;
+    let WorkoutNode::Step(s) = &mut d.nodes[0] else {
+        panic!("a step")
+    };
+    s.end = StepEnd::Time { s: Num::Lit(0.4) };
+    let id = core.workout_save(None, d).await.expect("it compiles");
+    let got = core.workout_get(id).await.expect("it loads");
+    assert!(got.dsl.starts_with("0s 120%"), "{}", got.dsl);
+    assert!(matches!(
+        core.parse_dsl(got.dsl.clone(), 250.).await.unwrap(),
+        DslParse::Invalid { .. }
+    ));
+    assert!(got.spans.is_empty());
+    assert_eq!(
+        got.compiled.blocks.len(),
+        2,
+        "its compiled view is answered"
+    );
+}

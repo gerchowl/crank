@@ -12,10 +12,11 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 - Editor diagnostics in the core, first part (ADR-0011 §2.3, §2.5; 1 of 2 for #757): the workout language's keywords
   and units are one table per position (`crank_domain::workout::vocab`), which the parser matches against and the
-  coming suggestions and completion will read. `parse_dsl_report` answers the parse with the UTF-16 span of each
+  coming suggestions and completion will read; canonical printing writes from the same tables. `parse_dsl_report` answers the parse with the UTF-16 span of each
   node's head (a step's end to its last attribute, a repeat's count and options), and `parse_dsl` is it without the
   spans. Contract: `DslParse.parsed` gains `spans` and `WorkoutDetail` gains `spans` (the spans of its text), as
-  `NodeSpan { offset, length }`; the app ignores them until #760. "Did you mean" fixes and the unused-variable hint
+  `NodeSpan { offset, length }`; the app ignores them until #760. A stored tree whose printed text does not read back
+  (a 0.4 s step prints `0s`) still loads, without spans and with a WARN log. "Did you mean" fixes and the unused-variable hint
   follow ([#757](https://github.com/gerchowl/crank/issues/757))
 - Ranged repeats in the workout language, domain part (ADR-0010, 1 of 5): `3..10x[hr>=170, !last](…)` rides 3 to 10
   reps ending on a heart-rate condition. The parser and printer read and write it (`$lo..$hi x[hr>=$hrv]` with

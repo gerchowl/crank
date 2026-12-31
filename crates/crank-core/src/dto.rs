@@ -427,7 +427,9 @@ pub struct WorkoutDetail {
     /// One of crank's own workouts: read-only (`workout_save` and `workout_delete` refuse its id).
     pub builtin: bool,
     /// The head span of each node of `workout` in `dsl`, in pre-order (ADR-0011 §2.3): the
-    /// editor opens with them, to place compile issues on their block. Empty for no nodes.
+    /// editor opens with them, to place compile issues on their block. Empty for no nodes, and
+    /// empty for a tree that compiles but whose printed `dsl` does not read back (a 0.4 s step
+    /// prints `0s`): the core logs a WARN for it and the workout still loads.
     pub spans: Vec<NodeSpan>,
 }
 

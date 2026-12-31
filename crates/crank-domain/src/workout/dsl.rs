@@ -13,8 +13,15 @@ pub const MAX_NESTING_DEPTH: usize = 32;
 /// keywords and units against these tables, case-insensitively, and the editor's suggestions
 /// and completion read the same ones, so a keyword cannot exist in one and not the others.
 /// Every entry is written in lower case, as canonical printing writes it.
+///
+/// Canonical printing writes the same entries, so each word is spelled in this module alone.
+/// A table of one kind of word that the parser and the printer dispatch over carries what each
+/// entry means (`DURATION_UNITS`' seconds, `TARGET_UNITS`' target, `PROGRESSION_UNITS`' unit,
+/// `RECOVERY_FLAGS`' policy) and both read it by that meaning; a table derived from another is
+/// built from it (`END_UNITS` from `DURATION_UNITS`); the other tables are made of the named
+/// words that the parser and the printer read.
 pub mod vocab {
-    use super::OnUnreachable;
+    use super::{OnUnreachable, Unit};
     /// The step end that waits for the rider's lap button: `lap 50%`.
     pub const LAP: &str = "lap";
     /// The prefix of a heart-rate recovery end, `hr<140 2m..4m`.
@@ -24,10 +31,16 @@ pub mod vocab {
     /// The unit of a step that ends after an amount of work: `10kj`.
     pub const KJ: &str = "kj";
     /// The duration units, with their length in seconds, in the order a duration writes them
-    /// (`1h30m`, `1m30s`).
-    pub const DURATION_UNITS: [(&str, f64); 3] = [("h", 3600.0), ("m", 60.0), ("s", 1.0)];
-    /// Units after a number at a step's end: the durations' and kJ.
-    pub const END_UNITS: [&str; 4] = ["s", "m", "h", KJ];
+    /// (`1h30m`, `1m30s`): the parser, the exact seconds of a declaration and the printer read
+    /// this table.
+    pub const DURATION_UNITS: [(&str, u32); 3] = [("h", 3600), ("m", 60), ("s", 1)];
+    /// Units after a number at a step's end: the durations' (from [`DURATION_UNITS`]) and kJ.
+    pub const END_UNITS: [&str; 4] = [
+        DURATION_UNITS[0].0,
+        DURATION_UNITS[1].0,
+        DURATION_UNITS[2].0,
+        KJ,
+    ];
     /// A ramp between two powers: `ramp 50-75%`.
     pub const RAMP: &str = "ramp";
     /// A step without a power target (the trainer does not hold one): `5m free`.
@@ -40,14 +53,45 @@ pub mod vocab {
     pub const WATTS: &str = "w";
     /// A heart-rate target: `140bpm`.
     pub const BPM: &str = "bpm";
-    /// Units after a number at a step's target.
-    pub const TARGET_UNITS: [&str; 3] = [PCT, WATTS, BPM];
+    /// What a number with a [`TARGET_UNITS`] unit targets.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TargetUnit {
+        /// Percent of FTP, a decimal: `92.5%`.
+        Pct,
+        /// Watts, a whole number: `250w`.
+        Watts,
+        /// Beats per minute, a whole number: `140bpm`.
+        Bpm,
+    }
+    impl TargetUnit {
+        /// Whether the number before this unit may have a fraction (`92.5%`; not `250.5w`).
+        #[must_use]
+        pub const fn decimal(self) -> bool {
+            matches!(self, Self::Pct)
+        }
+        /// This unit's word in [`TARGET_UNITS`].
+        #[must_use]
+        pub fn word(self) -> &'static str {
+            TARGET_UNITS
+                .iter()
+                .find(|(_, u)| *u == self)
+                .map_or("", |(w, _)| w)
+        }
+    }
+    /// Units after a number at a step's target, with what each targets; the parser matches a
+    /// target number against this table and the printer writes its unit from it.
+    pub const TARGET_UNITS: [(&str, TargetUnit); 3] = [
+        (PCT, TargetUnit::Pct),
+        (WATTS, TargetUnit::Watts),
+        (BPM, TargetUnit::Bpm),
+    ];
     /// Cadence: `90rpm`, `85-95rpm`.
     pub const RPM: &str = "rpm";
     /// Units of a step's cadence.
     pub const CADENCE_UNITS: [&str; 1] = [RPM];
     /// The flags of an `hr<` recovery step, with what each does when the heart rate is not
-    /// reached (the default `!lower` first).
+    /// reached (the default `!lower` first, which canonical printing leaves out); the parser
+    /// matches a flag against this table and the printer writes it from it.
     pub const RECOVERY_FLAGS: [(&str, OnUnreachable); 3] = [
         ("!lower", OnUnreachable::LowerPower),
         ("!cap", OnUnreachable::Cap),
@@ -65,8 +109,10 @@ pub mod vocab {
     pub const HR_AT_LEAST: &str = "hr>=";
     /// End conditions of a ranged repeat's options.
     pub const REPEAT_TRIGGERS: [&str; 1] = [HR_AT_LEAST];
-    /// Units of a repeat's progression after a sign and a number: `+5w`, `-2%`.
-    pub const PROGRESSION_UNITS: [&str; 2] = [WATTS, PCT];
+    /// Units of a repeat's progression after a sign and a number (`+5w`, `-2%`), with the
+    /// unit each adds per repetition, in the order canonical printing writes them; the parser
+    /// matches an option against this table and the printer writes it from it.
+    pub const PROGRESSION_UNITS: [(&str, Unit); 2] = [(WATTS, Unit::Watts), (PCT, Unit::Pct)];
     /// The mark of a repeat after its count: `3x(…)`, `$n x(…)`.
     pub const REPEAT_MARK: &str = "x";
     /// The separator of a rep range's two ends: `3..10x[hr>=170](…)` (ADR-0010 §2.3), and of
@@ -74,8 +120,9 @@ pub mod vocab {
     pub const RANGE_MARK: &str = "..";
 }
 use vocab::{
-    AUTO, BPM, DURATION_UNITS, FREE, HR_AT_LEAST, HR_BELOW, KJ, LAP, PCT, RAMP, RANGE_MARK,
-    RECOVERY_FLAGS, REPEAT_MARK, RPM, SKIP_LAST, WATTS,
+    AUTO, CADENCE_UNITS, DURATION_UNITS, FREE, HR_AT_LEAST, HR_BELOW, KJ, LAP, PCT,
+    PROGRESSION_UNITS, RAMP, RANGE_MARK, RECOVERY_FLAGS, REPEAT_MARK, RPM, SKIP_LAST, TARGET_UNITS,
+    TargetUnit, WATTS,
 };
 /// `s` without its case-insensitive suffix `mark`, if it ends with it.
 fn strip_mark<'a>(s: &'a str, mark: &str) -> Option<&'a str> {
@@ -238,22 +285,26 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token>, DslError> {
 fn is_numeric_token(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if let Some(body) = lower.strip_prefix(['+', '-']) {
-        let digits = [WATTS, PCT]
+        let digits = PROGRESSION_UNITS
             .iter()
-            .find_map(|unit| body.strip_suffix(unit))
+            .find_map(|(unit, _)| body.strip_suffix(unit))
             .unwrap_or("");
         return digits.starts_with(|c: char| c.is_ascii_digit())
             && digits.chars().all(|c| c.is_ascii_digit() || c == '.');
     }
     let body = lower.strip_prefix(HR_BELOW).unwrap_or(&lower);
-    let body = [KJ, BPM, RPM, REPEAT_MARK, WATTS, PCT]
-        .iter()
+    let body = [KJ, REPEAT_MARK]
+        .into_iter()
+        .chain(TARGET_UNITS.map(|(unit, _)| unit))
+        .chain(CADENCE_UNITS)
         .find_map(|unit| body.strip_suffix(unit))
         .unwrap_or(body);
     body.starts_with(|c: char| c.is_ascii_digit())
-        && body
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'h' | 'm' | 's'))
+        && body.chars().all(|c| {
+            c.is_ascii_digit()
+                || matches!(c, '.' | '-')
+                || DURATION_UNITS.iter().any(|(unit, _)| unit.contains(c))
+        })
 }
 pub(crate) fn number(s: &str, decimal: bool) -> Option<f64> {
     let mut parts = s.split('.');
@@ -283,7 +334,7 @@ pub fn parse_duration_word(word: &str) -> Option<f64> {
     let mut total = 0.0;
     for (unit, scale) in DURATION_UNITS {
         if let Some((n, tail)) = rest.split_once(unit) {
-            total += number(n, false)? * scale;
+            total += number(n, false)? * f64::from(scale);
             rest = tail;
         }
     }
@@ -421,6 +472,22 @@ fn unknown_word(a: &Token) -> DslError {
         format!("Unknown token '{}'", a.text),
     )
 }
+/// The field of `p` that a progression in `unit` (a [`PROGRESSION_UNITS`] entry) sets.
+fn per_rep(p: &Progression, unit: Unit) -> Option<&Option<Num>> {
+    match unit {
+        Unit::Watts => Some(&p.watts_per_rep),
+        Unit::Pct => Some(&p.pct_per_rep),
+        Unit::Seconds | Unit::Number => None,
+    }
+}
+/// [`per_rep`], to set.
+fn per_rep_mut(p: &mut Progression, unit: Unit) -> Option<&mut Option<Num>> {
+    match unit {
+        Unit::Watts => Some(&mut p.watts_per_rep),
+        Unit::Pct => Some(&mut p.pct_per_rep),
+        Unit::Seconds | Unit::Number => None,
+    }
+}
 /// `NUMBER "%"` on its own (`60%`), as a % FTP value.
 fn pct_literal(text: &str) -> Option<f64> {
     suffix(&text.to_ascii_lowercase(), PCT, true)
@@ -436,7 +503,6 @@ impl Parser<'_> {
         }
         t
     }
-    /// Whether the next word starts a declaration: `$name =`, or a `$` word holding `=`.
     /// The span from `start` (a UTF-16 offset) to the end of the last word read.
     fn span_from(&self, start: usize) -> NodeSpan {
         let last = &self.tokens[self.i.saturating_sub(1)];
@@ -445,6 +511,7 @@ impl Parser<'_> {
             length: (last.offset + last.length).saturating_sub(start),
         }
     }
+    /// Whether the next word starts a declaration: `$name =`, or a `$` word holding `=`.
     fn at_declaration(&self) -> bool {
         let t = self.peek();
         t.kind == 'w'
@@ -813,10 +880,13 @@ impl Parser<'_> {
                 };
                 Some(factor * suffix(tail, unit, true)?)
             };
-            if let Some(w) = signed(WATTS) {
-                prog.watts_per_rep = Some(Num::Lit(w));
-            } else if let Some(p) = signed(PCT) {
-                prog.pct_per_rep = Some(Num::Lit(p));
+            let step = PROGRESSION_UNITS
+                .iter()
+                .find_map(|&(word, unit)| Some((unit, signed(word)?)));
+            if let Some((field, v)) =
+                step.and_then(|(unit, v)| Some((per_rep_mut(&mut prog, unit)?, v)))
+            {
+                *field = Some(Num::Lit(v));
             } else if x == SKIP_LAST {
                 node.skip_last_rest = Some(true);
             } else {
@@ -1437,16 +1507,19 @@ impl Parser<'_> {
                     lo: Num::Lit(lo),
                     hi: Num::Lit(hi),
                 }
-            } else if let Some(value) = suffix(&x, PCT, true) {
-                PowerTarget::PctFtp {
-                    value: Num::Lit(value),
+            } else if let Some((unit, value)) = TARGET_UNITS
+                .iter()
+                .find_map(|&(word, unit)| Some((unit, suffix(&x, word, unit.decimal())?)))
+            {
+                match unit {
+                    TargetUnit::Pct => PowerTarget::PctFtp {
+                        value: Num::Lit(value),
+                    },
+                    TargetUnit::Watts => PowerTarget::Watts {
+                        value: Num::Lit(value),
+                    },
+                    TargetUnit::Bpm => PowerTarget::Hr { bpm: value },
                 }
-            } else if let Some(value) = suffix(&x, WATTS, false) {
-                PowerTarget::Watts {
-                    value: Num::Lit(value),
-                }
-            } else if let Some(bpm) = suffix(&x, BPM, false) {
-                PowerTarget::Hr { bpm }
             } else if x == FREE {
                 PowerTarget::Free
             } else if let Some((lo, hi)) =
@@ -1578,17 +1651,15 @@ pub fn format_duration(s: f64) -> String {
         return "0s".into();
     }
     let mut text = String::new();
-    for (n, unit) in [
-        (s / 3600.0).floor(),
-        ((s % 3600.0) / 60.0).floor(),
-        s % 60.0,
-    ]
-    .into_iter()
-    .zip(['h', 'm', 's'])
-    .filter(|(n, _)| *n > 0.0)
-    {
-        text.push_str(&n.to_string());
-        text.push(unit);
+    let mut rest = s;
+    for (unit, scale) in DURATION_UNITS {
+        let scale = f64::from(scale);
+        let n = (rest / scale).floor();
+        rest %= scale;
+        if n > 0.0 {
+            text.push_str(&n.to_string());
+            text.push_str(unit);
+        }
     }
     text
 }
@@ -1617,30 +1688,34 @@ fn num_text(n: &Num, lit: impl Fn(f64) -> String) -> String {
 /// Two % FTP ends: today's `lo-hi%` for two numbers, else each number with its own `%`.
 fn pct_pair(a: &Num, b: &Num) -> String {
     if let (Num::Lit(a), Num::Lit(b)) = (a, b) {
-        format!("{}-{}%", fmt_num(*a), fmt_num(*b))
+        format!("{}-{}{PCT}", fmt_num(*a), fmt_num(*b))
     } else {
-        let end = |n: &Num| num_text(n, |v| format!("{}%", fmt_num(v)));
+        let end = |n: &Num| num_text(n, |v| format!("{}{PCT}", fmt_num(v)));
         format!("{}-{}", end(a), end(b))
     }
 }
 /// A step's target as the DSL writes it (`120%`, `ramp auto-40%`).
 pub(crate) fn print_target(t: &PowerTarget) -> String {
     match t {
-        PowerTarget::PctFtp { value } => num_text(value, |v| format!("{}%", fmt_num(v))),
-        PowerTarget::Watts { value } => num_text(value, |v| format!("{}w", fmt_whole(v))),
+        PowerTarget::PctFtp { value } => num_text(value, |v| {
+            format!("{}{}", fmt_num(v), TargetUnit::Pct.word())
+        }),
+        PowerTarget::Watts { value } => num_text(value, |v| {
+            format!("{}{}", fmt_whole(v), TargetUnit::Watts.word())
+        }),
         PowerTarget::Range { lo, hi } => pct_pair(lo, hi),
-        PowerTarget::Ramp { from, to } => format!("ramp {}", pct_pair(from, to)),
+        PowerTarget::Ramp { from, to } => format!("{RAMP} {}", pct_pair(from, to)),
         PowerTarget::AutoRamp { from, to } => {
             let end = |n: &Option<Num>| {
                 n.as_ref().map_or_else(
                     || AUTO.to_owned(),
-                    |n| num_text(n, |v| format!("{}%", fmt_num(v))),
+                    |n| num_text(n, |v| format!("{}{PCT}", fmt_num(v))),
                 )
             };
-            format!("ramp {}-{}", end(from), end(to))
+            format!("{RAMP} {}-{}", end(from), end(to))
         }
-        PowerTarget::Hr { bpm } => format!("{}bpm", fmt_whole(*bpm)),
-        PowerTarget::Free => "free".into(),
+        PowerTarget::Hr { bpm } => format!("{}{}", fmt_whole(*bpm), TargetUnit::Bpm.word()),
+        PowerTarget::Free => FREE.into(),
     }
 }
 pub(crate) fn print_node(node: &WorkoutNode) -> String {
@@ -1655,7 +1730,10 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
         WorkoutNode::Repeat(n) => {
             let mut opts = Vec::new();
             if let Some(p) = &n.progression {
-                for (value, unit) in [(&p.watts_per_rep, 'w'), (&p.pct_per_rep, '%')] {
+                for (unit, value) in PROGRESSION_UNITS
+                    .iter()
+                    .filter_map(|&(unit, kind)| Some((unit, per_rep(p, kind)?)))
+                {
                     match value {
                         Some(Num::Lit(v)) => opts.push(format!(
                             "{}{}{unit}",
@@ -1668,11 +1746,11 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
                 }
             }
             if n.skip_last_rest == Some(true) {
-                opts.push("!last".into());
+                opts.push(SKIP_LAST.into());
             }
             if let Some(u) = &n.until {
                 let Trigger::HrAtLeast { bpm } = &u.trigger;
-                opts.insert(0, format!("hr>={}", num_text(bpm, fmt_whole)));
+                opts.insert(0, format!("{HR_AT_LEAST}{}", num_text(bpm, fmt_whole)));
             }
             let options = if opts.is_empty() {
                 String::new()
@@ -1680,11 +1758,11 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
                 format!("[{}]", opts.join(", "))
             };
             let min = n.until.as_ref().map_or_else(String::new, |u| {
-                format!("{}..", num_text(&u.min, |c| c.to_string()))
+                format!("{}{RANGE_MARK}", num_text(&u.min, |c| c.to_string()))
             });
             let count = match &n.count {
-                Num::Lit(c) => format!("{min}{c}x"),
-                Num::Var { var } => format!("{min}${var} x"),
+                Num::Lit(c) => format!("{min}{c}{REPEAT_MARK}"),
+                Num::Var { var } => format!("{min}${var} {REPEAT_MARK}"),
             };
             format!(
                 "{label}{count}{options}({})",
@@ -1696,24 +1774,27 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
             )
         }
         WorkoutNode::Step(n) => {
-            let mut flag = "";
+            let mut flag = String::new();
             let end = match &n.end {
                 StepEnd::Time { s } => num_text(s, format_duration),
-                StepEnd::Kj { kj } => format!("{}kj", fmt_num(*kj)),
-                StepEnd::Lap => "lap".into(),
+                StepEnd::Kj { kj } => format!("{}{KJ}", fmt_num(*kj)),
+                StepEnd::Lap => LAP.into(),
                 StepEnd::HrRecovery {
                     target_bpm,
                     min_s,
                     max_s,
                     on_unreachable,
                 } => {
-                    flag = match on_unreachable {
-                        OnUnreachable::Cap => " !cap",
-                        OnUnreachable::AskCoach => " !coach",
-                        OnUnreachable::LowerPower => "",
-                    };
+                    // The default policy, the table's first flag, is not written.
+                    if let Some((word, _)) = RECOVERY_FLAGS
+                        .iter()
+                        .skip(1)
+                        .find(|(_, policy)| policy == on_unreachable)
+                    {
+                        flag = format!(" {word}");
+                    }
                     format!(
-                        "hr<{} {}..{}",
+                        "{HR_BELOW}{} {}{RANGE_MARK}{}",
                         fmt_whole(*target_bpm),
                         num_text(min_s, format_duration),
                         num_text(max_s, format_duration)
@@ -1723,9 +1804,9 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
             let target = print_target(&n.target);
             let cad = n.cadence.as_ref().map_or_else(String::new, |c| {
                 if c.lo.partial_cmp(&c.hi) == Some(std::cmp::Ordering::Equal) {
-                    format!(" {}rpm", c.lo + 0.0)
+                    format!(" {}{RPM}", c.lo + 0.0)
                 } else {
-                    format!(" {}-{}rpm", c.lo + 0.0, c.hi + 0.0)
+                    format!(" {}-{}{RPM}", c.lo + 0.0, c.hi + 0.0)
                 }
             });
             format!("{label}{end} {target}{cad}{flag}")

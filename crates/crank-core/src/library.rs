@@ -240,9 +240,14 @@ impl Library {
     /// One workout with its canonical text, the head span of each node in that text (ADR-0011
     /// §2.3) and its compiled view, at `at`.
     ///
+    /// The spans never fail the load: a tree that compiles can print to a text that does not
+    /// read back, because printing rounds to what the DSL writes (docs/DSL.md, "round trips
+    /// require DSL-representable trees"; a 0.4 s step prints `0s`, which the parser refuses).
+    /// Such a workout is answered with no spans and a WARN log naming it, the parser's error
+    /// kind and its offset: the editor then places no issue on a block, and the ride still loads.
+    ///
     /// # Errors
-    /// As [`Library::get`]; `Internal` if a block index or a span exceeds `u32`, or if the
-    /// printed text does not read back, which a printed tree always does (docs/DSL.md).
+    /// As [`Library::get`]; `Internal` if a block index or a span exceeds `u32`.
     pub(crate) fn detail(
         &self,
         store: &Store,
@@ -251,14 +256,20 @@ impl Library {
     ) -> Result<WorkoutDetail, ApiError> {
         let e = self.get(store, id, at)?;
         let dsl = print_dsl(&e.workout.vars, &e.workout.nodes);
-        let spans = node_spans(&dsl).map_err(|err| {
-            ApiError::new(
-                ErrorCode::Internal,
-                format!("workout {id:?}: its printed text does not read back: {err}"),
-            )
-        })?;
+        let spans = match node_spans(&dsl) {
+            Ok(spans) => NodeSpan::all(&spans)?,
+            Err(err) => {
+                tracing::warn!(
+                    workout = %id,
+                    kind = ?err.kind,
+                    offset = err.offset,
+                    "the workout's printed text does not read back: answered without spans"
+                );
+                Vec::new()
+            }
+        };
         Ok(WorkoutDetail {
-            spans: NodeSpan::all(&spans)?,
+            spans,
             dsl,
             compiled: CompiledView::new(&e.compiled, at.ftp, &e.workout.vars)?,
             workout: e.workout,
