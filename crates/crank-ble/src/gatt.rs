@@ -238,17 +238,21 @@ impl BtleplugAdvertisements {
 }
 impl Handles for BtleplugAdvertisements {
     type Handle = Peripheral;
+    type Id = PeripheralId;
     fn listed(
         &self,
         dev: &DeviceRef,
     ) -> BoxFuture<'static, Result<Option<Peripheral>, DeviceError>> {
         self.adapter.listed(dev)
     }
+    fn id(handle: &Peripheral) -> PeripheralId {
+        handle.id()
+    }
     fn retrieve(
         &self,
-        listed: &Peripheral,
+        id: &PeripheralId,
     ) -> BoxFuture<'static, Result<Option<Peripheral>, DeviceError>> {
-        self.adapter.retrieve(listed)
+        self.adapter.retrieve(id)
     }
 }
 impl Advertisements for BtleplugAdvertisements {
@@ -290,7 +294,9 @@ impl Advertisements for BtleplugAdvertisements {
                     }
                     continue;
                 };
-                let Ok(p) = adapter.peripheral(&id).await else {
+                // Not `adapter.peripheral`: an id the adapter unlisted while it holds a live
+                // handle for it is retrieved again (#832, `crate::handles::sighted`).
+                let Ok(Some(p)) = crate::handles::sighted(&adapter, &id).await else {
                     continue;
                 };
                 let Ok(Some(props)) = p.properties().await else {

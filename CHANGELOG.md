@@ -329,12 +329,19 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   tuning frozen at its load, not the default 45 rpm: `RidePlan` (the `ride_plan` answer) carries `tuning`, the
   defaults then the stored setting `"tuning"` that the engine runs with (ADR-0001 §7.2). Until the plan has arrived
   the line says "spin up" with no number ([#611](https://github.com/gerchowl/crank/issues/611))
-- The trainer and the heart-rate strap reconnect after a Bluetooth drop on macOS: each connect now retrieves the
-  peripheral by its identifier and goes through the handle btleplug builds for it, never the handle held from before
-  the drop. That handle connects and takes writes, but its notifications died with the link (btleplug#413), so every
-  reconnect timed out on page 54. Nothing is cleared, so the other device's link stays up. A scan that rediscovers the
-  device before its reconnect retrieves it is still open (#832). The HIL tool uses the same retrieve
-  (ADR-0002 §6) ([#817](https://github.com/gerchowl/crank/issues/817))
+- Each connect of the trainer and the heart-rate strap, reconnect attempts included, looks the peripheral up again and
+  retrieves it by its identifier, so no connect goes through a btleplug handle held from before a drop: on macOS such
+  a handle connects and takes writes, but its notifications died with the link (btleplug#413). Nothing is cleared, so
+  the other device's link stays up. The HIL tool uses the same retrieve (ADR-0002 §6)
+  ([#817](https://github.com/gerchowl/crank/issues/817))
+- A scan that sees the trainer or the strap during a reconnect gap no longer strands the reconnect. After a drop
+  the driver disconnects its old handle; btleplug answers that at once and then, from the app's task, unlists the
+  device, also when a scan has rediscovered it in between. btleplug keeps that new handle and its sightings, so
+  every later connect failed `NotFound` until a power cycle. A scan's sighting of a device btleplug does not list
+  now retrieves it by its id, which lists it again. Model tests of btleplug 0.13.5's three peripheral records
+  drive this interleaving for the trainer and the strap, and the rediscovery, the keeper's scan after a ride end, a
+  radio power-off and an empty retrieve, through the production connect path
+  ([#832](https://github.com/gerchowl/crank/issues/832))
 - A successful trainer or strap reconnect is logged at INFO (`trainer reconnected` / `heart-rate strap reconnected`,
   with `attempt` and `gap_ms`), so a link loss and its recovery can be read from the logs (ADR-0002 §6.1.5)
   ([#799](https://github.com/gerchowl/crank/issues/799))

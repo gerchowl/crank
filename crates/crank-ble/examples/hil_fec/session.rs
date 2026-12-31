@@ -158,15 +158,13 @@ pub trait Handles {
     ) -> impl std::future::Future<Output = Result<Self::Handle>>;
 }
 
-/// The handle a reconnect after a drop goes through: never the one held before it. btleplug 0.13
-/// on `CoreBluetooth` keeps a disconnected peripheral's handle in the adapter, but the
-/// notification channel behind it died with the link, and the peripheral's next discovery sends
-/// its new channel nowhere (deviceplug/btleplug#413). A reconnect through that handle connects,
-/// subscribes and writes, and receives nothing (#816): so the central forgets it first and builds
-/// a new one. The product retrieves without forgetting ([`crank_ble::Handles`]), because forgetting
-/// cancels every link the central holds (a connected strap); this tool holds one peripheral, and
-/// its parallel scan rediscovers the trainer during a gap, after which btleplug gives a handle
-/// for it only once the central has forgotten the old one.
+/// The handle a reconnect after a drop goes through: never the one held before it. On
+/// `CoreBluetooth`, a btleplug 0.13 `Peripheral` held across a drop reads a notification channel
+/// that died with the link (deviceplug/btleplug#413). A reconnect through that handle connects,
+/// subscribes and writes, and receives nothing (#816): so the session gets a new one from the
+/// central. The product looks every connect up again and retrieves without forgetting
+/// ([`crank_ble::Handles`]), because forgetting cancels every link the central holds (a connected
+/// strap); this tool holds one peripheral, so it forgets first and retrieves.
 ///
 /// # Errors
 ///
@@ -185,7 +183,7 @@ impl Handles for Adapter {
     async fn retrieve(&self, stale: &Peripheral) -> Result<Peripheral> {
         bounded(
             "retrieve the trainer",
-            crank_ble::Handles::retrieve(self, stale),
+            crank_ble::Handles::retrieve(self, &stale.id()),
         )
         .await?
         .ok_or_else(|| "the host no longer knows the trainer (retrieve by its id)".into())

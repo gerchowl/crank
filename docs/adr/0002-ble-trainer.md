@@ -1397,11 +1397,19 @@ warm.
   disconnected are discarded, never replayed. A unit that merely shares the advertised name is rejected
   by `Pairing::verify` after connecting (serial and model, §5). A `device` row is one (peripheral, role)
   pairing, unique per `(platform_id, kind)`: one peripheral may be both trainer and strap.
-  *Note (#817):* every connect, reconnect attempts included, retrieves the peripheral by its identifier
-  (`crank_ble::Handles`), never the handle the adapter lists. On macOS, btleplug 0.13 keeps a dropped
-  peripheral's handle, but the handle's notifications died with the link (btleplug#413). The central is not
-  cleared, because that would cancel the other device's link. A scan that rediscovers the device before the
-  retrieve leaves btleplug with no handle for it (#832); the loop then retries on its backoff.
+  *Note (#817, #832):* every connect, reconnect attempts included, looks the peripheral up again and
+  retrieves it by its identifier (`crank_ble::Handles`), never through a handle held from before. On macOS, a
+  btleplug 0.13 `Peripheral` held across a drop reads a channel that died with the link: it connects and takes
+  writes but delivers no notification (btleplug#413, the HIL tool before #816). btleplug unlists a dropped
+  peripheral, and a rediscovery or a retrieve builds a handle with a live channel. One interleaving unlists a
+  live handle (#832): the driver disconnects its dropped handle, the `CoreBluetooth` thread answers `Ok` at once
+  for want of an entry, and the app's own `DeviceDisconnected`, emitted after that answer, unlists the handle a
+  scan's rediscovery built in between; btleplug's other records keep it, and its sightings still arrive. So a
+  scan's sighting of an id the adapter does not list retrieves it by that id (`sighted` in `crank-ble`'s `handles.rs`),
+  which lists that handle again; nothing retrieves an id no scan has just reported, because `CoreBluetooth`
+  gives a known peripheral by identifier even out of range and a connect to it does not end. The driver still
+  disconnects every handle whose link ended (half-open links, §5.1). The central is not cleared, because that
+  would cancel the other device's link.
 - **HR strap dropout:** same reconnect loop; the ride does not pause; HR metrics are `null`; HR-dependent
   blocks and judge features behave as in ADR-0001 §5.
 - **Packet loss without disconnect:** handled by accumulated power (§5); single missing pages are not a
