@@ -824,9 +824,9 @@ export function WorkoutEditor({
         )}
       </div>
       {refusal && refusal.workoutId === stored.id && (
-        <ErrorLine error={refusal.error} />
+        <ErrorLine error={refusal.error} doing="load" />
       )}
-      {failure && <ErrorLine error={failure} />}
+      {failure && <ErrorLine error={failure} doing="save" />}
       <div className="editor-profile">
         {compiled && (
           <Profile

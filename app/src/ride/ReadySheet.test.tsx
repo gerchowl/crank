@@ -457,12 +457,16 @@ describe("the ride screen before Start is the Ready sheet", () => {
     await waitFor(() => expect(rig.world.phase).toBe("active"));
   });
 
-  test("error: a refused Start shows the core's reason in the sheet, and the next try clears it", async () => {
+  test("error: a refused Start says what happened and what to do in the sheet, and the next try clears it", async () => {
     const { rig } = await open({ recordFails: true });
     await userEvent.click(start());
     const alert = await within(sheet()).findByRole("alert");
+    // DESIGN §5.10: the rider's words by code; "cannot open the record" is the log's.
     expect(alert.textContent).toBe(
-      "The ride could not be recorded: cannot open the record",
+      "crank could not save the ride, so it did not start. Try again, or restart crank.",
+    );
+    expect(alert.querySelector("strong")?.textContent).toBe(
+      "crank could not save the ride, so it did not start.",
     );
     expect(sheet().dataset.ready).toBe("error");
     expect(band()).toContain("Could not start");
@@ -482,7 +486,7 @@ describe("the ride screen before Start is the Ready sheet", () => {
     await userEvent.click(screen.getByRole("button", { name: "End" }));
     await userEvent.click(screen.getByRole("button", { name: "End ride" }));
     const alert = await within(sheet()).findByRole("alert");
-    expect(alert.textContent).toContain("no ride loaded");
+    expect(alert.textContent).toBe("Not possible at this point of the ride.");
     expect(sheet().dataset.ready).toBe("error");
     expect(band()).toContain("Could not unload the ride");
     expect(band()).not.toContain("Could not start");

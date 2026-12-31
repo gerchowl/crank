@@ -161,7 +161,7 @@ describe("Ride", () => {
       }),
     ).toBeTruthy();
     expect(screen.getByRole("alert").textContent).toBe(
-      "database is locked. Trying again every 2 s.",
+      "crank could not read your paired devices. It tries again every 2 s; restart crank if this lasts.",
     );
     expect(
       screen.queryByRole("heading", { name: "Loading the ride…" }),
@@ -246,17 +246,35 @@ describe("Ride", () => {
 
   // The trainer-is-not-ready and "no ride loaded" rows the old matrix carried now live in the Ready sheet (its Start
   // is disabled, ReadySheet.test.tsx) and in the "no ride loaded" Screen; they cannot be reached from a tap on Start.
+  // The words are the rider's (DESIGN §5.10), by code; the core's text is the log's. A health-cap refusal has no code
+  // of its own yet, so it reads as any conflict (#850).
   test.each([
-    [{ cap: "requires_erg" }, "conflict", "cap_requires_erg"],
-    [{ cap: "exceeds" }, "conflict", "cap_exceeded_target"],
-    [{ recordFails: true }, "storage", "cannot open the record"],
-  ] as [Partial<RideWorld>, string, string][])(
-    "a refused start (%o) shows the core's reason",
-    async (over, code, message) => {
+    [
+      { cap: "requires_erg" },
+      "conflict",
+      "cap_requires_erg",
+      "Not possible at this point of the ride.",
+    ],
+    [
+      { cap: "exceeds" },
+      "conflict",
+      "cap_exceeded_target",
+      "Not possible at this point of the ride.",
+    ],
+    [
+      { recordFails: true },
+      "storage",
+      "cannot open the record",
+      "crank could not save the ride, so it did not start. Try again, or restart crank.",
+    ],
+  ] as [Partial<RideWorld>, string, string, string][])(
+    "a refused start (%o) says what happened and what to do, not the core's text",
+    async (over, code, message, words) => {
       const { rig } = await open({ ...over, phase: over.phase ?? "loaded" });
       await userEvent.click(screen.getByRole("button", { name: "Start" }));
       const alert = await screen.findByRole("alert");
-      expect(alert.textContent).toContain(message);
+      expect(alert.textContent).toBe(words);
+      expect(alert.textContent).not.toContain(message);
       expect(alert.getAttribute("data-code")).toBe(code);
       expect(rig.world.phase).not.toBe("active");
     },
@@ -281,7 +299,7 @@ describe("Ride", () => {
     rig.world.phase = "loaded";
     await userEvent.click(screen.getByRole("button", { name: "Pause" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("not valid in this state");
+    expect(alert.textContent).toBe("Not possible at this point of the ride.");
     rig.world.phase = "active";
     await userEvent.click(screen.getByRole("button", { name: "Skip block" }));
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
@@ -521,15 +539,17 @@ describe("Ride", () => {
     ["Pause", { phase: "active" }, "riding"],
     ["Skip block", { phase: "active" }, "riding"],
   ] as [string, Partial<RideWorld>, string][])(
-    "%s with the engine stopped shows the core's internal error",
+    "%s with the engine stopped shows an internal error in the rider's words, not the core's",
     async (name, over, kind) => {
       const { rig } = await open({ ...over, engineStopped: true });
       await push(rig, { state: { kind } as StreamStatus["state"] });
       await userEvent.click(screen.getByRole("button", { name }));
       const alert = await screen.findByRole("alert");
       expect(alert.getAttribute("data-code")).toBe("internal");
-      expect(alert.textContent).toContain("engine stopped");
-      expect(alert.textContent).toContain("The ride engine stopped:");
+      expect(alert.textContent).toBe(
+        "Something went wrong inside crank. Try again, or restart crank.",
+      );
+      expect(alert.textContent).not.toContain("engine stopped");
       expect(routeText()).toBe("ride:");
     },
   );
@@ -544,7 +564,9 @@ describe("Ride", () => {
       expect(el).not.toBeNull();
       return el as HTMLElement;
     });
-    expect(refusal.textContent).toContain("The ride engine is not answering:");
+    expect(refusal.textContent).toBe(
+      "The ride is not responding. End still ends it.",
+    );
     // ride.engineUnresponsive drives the band (ADR-0001 §4.3.2) as soon as the frame carries it.
     const banner = await screen.findByTestId("engine-unresponsive");
     expect(banner.getAttribute("role")).toBe("alert");
@@ -593,7 +615,7 @@ describe("Ride", () => {
     await waitFor(() => expect(client.snapshot.ride?.ended).toBe("finished"));
   });
 
-  test("Resume with the engine stopped shows the core's internal error", async () => {
+  test("Resume with the engine stopped shows an internal error in the rider's words", async () => {
     const { rig } = await open({
       phase: "active",
       userPause: true,
@@ -604,9 +626,9 @@ describe("Ride", () => {
       userPaused: true,
     });
     await userEvent.click(screen.getByRole("button", { name: "Resume" }));
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "engine stopped",
-    );
+    const alert = (await screen.findByRole("alert")).textContent;
+    expect(alert).toContain("Something went wrong inside crank.");
+    expect(alert).not.toContain("engine stopped");
   });
 
   test("the TARGET tile shows what the engine commanded, the plan is the smaller line under it (#324)", async () => {
@@ -879,14 +901,15 @@ describe("Ride", () => {
     expect(rig.world.phase).toBe("none");
   });
 
-  test("a refused end shows the core's reason and stays", async () => {
+  test("a refused end says it in the rider's words and stays", async () => {
     const { rig } = await open({ phase: "active" });
     await push(rig, { state: { kind: "riding" } });
     rig.world.phase = "none";
     await userEvent.click(screen.getByRole("button", { name: "End" }));
     await userEvent.click(screen.getByRole("button", { name: "End ride" }));
     const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("no ride loaded");
+    expect(alert.textContent).toBe("Not possible at this point of the ride.");
+    expect(alert.textContent).not.toContain("no ride loaded");
     expect(routeText()).toBe("ride:");
   });
 

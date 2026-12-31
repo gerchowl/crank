@@ -20,7 +20,7 @@
 //!   has no reliable template. **Triage cost**: until call sites log typed fields and an `event`
 //!   (#509), such records show `event=log`, and no interpolated value reaches the report.
 use super::flatten::{Otlp, Scalar};
-use crank_core::{DeviceRole, KnownDevice};
+use crank_core::{DeviceRole, ErrorCode, KnownDevice};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::LazyLock;
 
@@ -68,7 +68,7 @@ pub const GATT_UUIDS: &[&str] = &[
 ];
 
 /// The scalar fields a report keeps, with their types.
-pub const ALLOWED: [(&str, Kind); 17] = [
+pub const ALLOWED: [(&str, Kind); 19] = [
     ("page", Kind::Number),
     ("attempt", Kind::Number),
     ("ms", Kind::Number),
@@ -98,7 +98,70 @@ pub const ALLOWED: [(&str, Kind); 17] = [
     ),
     ("characteristic", Kind::OneOf(GATT_UUIDS)),
     ("ride_id", Kind::RideId),
+    // A refused command (`commands::logged`, ADR-0001 §7 amendment #829): its name and code.
+    ("api_command", Kind::OneOf(&COMMANDS)),
+    ("code", Kind::OneOf(&CODES)),
 ];
+
+/// The names of the desktop's commands (`commands.rs`), the `api_command` of a `command refused`
+/// record; `refused_commands_are_named_here` checks the list against the source.
+const COMMANDS: [&str; 44] = [
+    "analysis_rerun",
+    "athlete_clear",
+    "athlete_history",
+    "athlete_model",
+    "athlete_revert",
+    "athlete_set",
+    "compile_workout",
+    "core_ready",
+    "device_forget",
+    "device_links",
+    "device_pair",
+    "devices_scan",
+    "inline_var",
+    "links_ack",
+    "links_intent",
+    "links_open",
+    "open_stream",
+    "parse_dsl",
+    "print_dsl",
+    "ride_analysis",
+    "ride_end",
+    "ride_intensity",
+    "ride_load",
+    "ride_pause",
+    "ride_plan",
+    "ride_resume",
+    "ride_skip",
+    "ride_start",
+    "ride_status",
+    "ride_summary",
+    "rides_list",
+    "sim_fault",
+    "sim_latency",
+    "stream_ack",
+    "stream_snapshot",
+    "stream_subscribe",
+    "stream_unsubscribe",
+    "ui_ack",
+    "ui_open",
+    "workout_delete",
+    "workout_get",
+    "workout_new",
+    "workout_save",
+    "workouts_list",
+];
+
+/// The wire names of `ErrorCode`, the `code` of a `command refused` record.
+const CODES: [&str; ErrorCode::ALL.len()] = {
+    let mut out = [""; ErrorCode::ALL.len()];
+    let mut i = 0;
+    while i < out.len() {
+        out[i] = ErrorCode::ALL[i].as_str();
+        i += 1;
+    }
+    out
+};
 
 /// What an [`IDENTIFIERS`] field holds, which names its placeholder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -153,9 +216,10 @@ pub const IDENTIFIERS: [(&str, Identifier); 17] = [
 /// `crates/` and `app/src-tauri/`, 2026-11-04; the `event_names_are_crank_messages` test keeps
 /// each one in the source). A message with interpolated values is not one. #509's `event` names
 /// are added here.
-pub const EVENTS: [&str; 46] = [
+pub const EVENTS: [&str; 48] = [
     "a device did not confirm release",
     "a release timed out",
+    "a stored workout does not compile",
     "a driver did not close its stream after the engine",
     "an unstarted ride was discarded",
     "BLE scan failed to start",
@@ -164,6 +228,7 @@ pub const EVENTS: [&str; 46] = [
     "capturing trainer frames",
     "closing the ride's record failed",
     "command discarded while disconnected",
+    "command refused",
     "cool",
     "disconnect after a failed setup failed",
     "empty trainer capture not removed",
@@ -476,6 +541,50 @@ mod tests {
             Some("crank_core::core")
         );
         assert_eq!(with("Tacx Neo 55624"), None, "dropped, not scrubbed");
+    }
+
+    #[test]
+    fn refused_commands_are_named_here() {
+        // Every `logged("<name>", …)` of commands.rs, and nothing else, is in COMMANDS, so a new
+        // command's refusals keep their name in a report.
+        let source = include_str!("../commands.rs");
+        let mut logged: Vec<&str> = source
+            .split("logged(")
+            .skip(1)
+            .filter_map(|rest| rest.trim_start().strip_prefix('"')?.split('"').next())
+            .collect();
+        logged.sort_unstable();
+        let mut named = COMMANDS.to_vec();
+        named.sort_unstable();
+        assert_eq!(logged, named);
+    }
+
+    #[test]
+    fn a_refused_command_keeps_its_name_and_code_not_its_message() {
+        let r = record(
+            otlp(
+                Some("command refused"),
+                vec![
+                    ("api_command", s("ride_start")),
+                    ("code", s("storage")),
+                    ("error", s("cannot open the record /var/data/x/crank.db")),
+                ],
+            ),
+            &[],
+        );
+        assert_eq!(r["event"], "command refused");
+        assert_eq!(r["api_command"], "ride_start");
+        assert_eq!(r["code"], "storage");
+        assert!(!r.contains_key("error"));
+        let unknown = record(
+            otlp(
+                Some("command refused"),
+                vec![("api_command", s("Start")), ("code", s("disk I/O error"))],
+            ),
+            &[],
+        );
+        assert!(!unknown.contains_key("api_command"));
+        assert!(!unknown.contains_key("code"));
     }
 
     #[test]

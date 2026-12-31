@@ -269,7 +269,9 @@ test("a channel that cannot open is a notice; Retry opens it again at once", asy
   open();
   const devices = panel("Devices");
   const alert = await devices.findByRole("alert");
-  expect(alert.querySelector("p")?.textContent).toBe("⚠ database is locked");
+  expect(alert.querySelector("p")?.textContent).toBe(
+    "⚠ crank could not read your paired devices. It tries again every 2 s; restart crank if this lasts.",
+  );
   ui.truth.keeperStorage = false;
   await userEvent.click(within(alert).getByRole("button", { name: "Retry" }));
   expect(
@@ -311,7 +313,9 @@ test("a failed ride read is one notice with Retry, and the week says it could no
   });
   open();
   const alert = await panel("Last ride").findByRole("alert");
-  expect(alert.querySelector("p")?.textContent).toBe("⚠ disk I/O error");
+  expect(alert.querySelector("p")?.textContent).toBe(
+    "⚠ crank could not read its saved data. Try again, or restart crank.",
+  );
   expect(
     panel("Last 7 days").getByText("Your rides could not be read."),
   ).toBeTruthy();

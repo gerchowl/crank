@@ -123,9 +123,9 @@ describe("Settings → Athlete model: what each row says", () => {
       store: { code: "storage", message: "database is locked" },
     });
     render(<Settings sub="athlete" />);
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "database is locked",
-    );
+    const alert = (await screen.findByRole("alert")).textContent;
+    expect(alert).toContain("crank could not read its saved data.");
+    expect(alert).not.toContain("database is locked");
     b.state.store = null;
     await userEvent.click(screen.getByRole("button", { name: "Try again" }));
     await screen.findByRole("list", { name: "Parameters" });

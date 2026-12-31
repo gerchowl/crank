@@ -109,7 +109,7 @@ test("a refused ui_open is shown on Workouts, History and Settings with Retry, n
     act(() => navigate(view, sub));
     await flush();
     expect(screen.getByTestId("channel-refused").textContent).toBe(
-      "⚠ Live data is not available: database is locked. Trying again every 2 s.",
+      "⚠ Live data is not available: crank could not read your paired devices. It tries again every 2 s; restart crank if this lasts.",
     );
   }
   // Today and Settings → Devices show it beside the devices it hides.

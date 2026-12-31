@@ -518,7 +518,8 @@ describe("Devices", () => {
     await scan(user);
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("the pairing store failed");
-    expect(alert.textContent).toContain("disk is full");
+    expect(alert.textContent).toContain("Try again, or restart crank.");
+    expect(alert.textContent).not.toContain("disk is full");
     st.store = null;
     await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Tacx Neo 55624")).toBeTruthy();
@@ -551,7 +552,7 @@ describe("Devices", () => {
     await forgetIt(user, "Forget trainer");
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toContain("Could not forget trainer");
-    expect(alert.textContent).toContain("disk is full");
+    expect(alert.textContent).not.toContain("disk is full");
     expect(st.paired.trainer).toBeDefined();
     expect(screen.getByText("Tacx Neo 55624")).toBeTruthy();
   });
@@ -569,9 +570,12 @@ describe("Devices", () => {
         name: "Pair as trainer: Tacx Neo 55624",
       }),
     );
-    expect((await screen.findByRole("alert")).textContent).toContain(
-      "Could not save the pairing",
+    const alert = (await screen.findByRole("alert")).textContent;
+    expect(alert).toContain("Could not save the pairing");
+    expect(alert).toContain(
+      "It connected, but crank could not save the pairing. Check the list below for what is paired.",
     );
+    expect(alert).not.toContain("disk is full");
     expect(await screen.findByText(/S\/N 55624/)).toBeTruthy();
     expect(screen.getByRole("button", { name: "Forget trainer" })).toBeTruthy();
   });

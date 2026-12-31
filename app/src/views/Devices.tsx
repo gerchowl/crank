@@ -19,6 +19,7 @@ import type {
   PairedDevice,
   ScannedDevice,
 } from "../bindings";
+import { deviceNotice, type DeviceNotice } from "../errors";
 import { useCommand } from "../stream";
 import { LinkChip } from "../links/chips";
 import { useUi } from "../stream/uiHooks";
@@ -29,84 +30,20 @@ const ROLE_LABEL: Record<DeviceRole, string> = {
 };
 const ROLES: readonly DeviceRole[] = ["trainer", "heart_rate"];
 
-/** What the view tells the rider about a failed command. */
-interface Notice {
+/** What the view tells the rider about a failed command (errors.ts `deviceNotice`, DESIGN §5.10). */
+interface Notice extends DeviceNotice {
   /** Stable across renders, for the list key: two notices may share a title. */
   id: number;
-  title: string;
-  body: string;
-  /** The notice offers "Try again" (it re-runs the scan). */
-  retry?: boolean;
 }
-
-/** The macOS path to the Bluetooth grant (ADR-0002 §8): the one manual step. */
-const PERMISSION_STEPS =
-  "Open System Settings → Privacy & Security → Bluetooth → crank, allow it, then try again.";
 
 let noticeSeq = 0;
 
-/** `not_found` has no case: the only command that can answer it is forget, and the view treats that as success. */
 function describe(
   error: ApiError,
   during: "load" | "scan" | "pair" | "forget",
   what: string,
 ): Notice {
-  return { id: ++noticeSeq, ...describeError(error, during, what) };
-}
-
-function describeError(
-  error: ApiError,
-  during: "load" | "scan" | "pair" | "forget",
-  what: string,
-): Omit<Notice, "id"> {
-  switch (error.code) {
-    case "permission_denied":
-      return {
-        title: "Bluetooth access is denied",
-        body: PERMISSION_STEPS,
-        retry: true,
-      };
-    case "device_unavailable":
-      // A scan only fails this way when the adapter is missing or off. A failed connect says nothing more than
-      // that: the core has no distinct signal for a trainer held by another app (#314), so the hint is hedged.
-      return during === "scan"
-        ? {
-            title: "Bluetooth off",
-            body: "Turn Bluetooth on in Control Center or System Settings → Bluetooth, then try again.",
-            retry: true,
-          }
-        : {
-            title: `Could not connect to ${what}`,
-            body: "It may be out of range or asleep, or another app may be connected to it: a trainer takes one connection at a time. Close other apps that use it, then try again.",
-          };
-    case "conflict":
-      return {
-        title: "A ride is loaded",
-        body: "End the ride before changing devices: it holds the Bluetooth connection.",
-      };
-    case "storage":
-      // The pairings live in the local database; the core reads it first on scan and forget, and writes it last on pair.
-      // A pair can fail after the row was written (core.rs `device_pair` (~1170)), so the wording does not say what was stored:
-      // the list shows the truth, the snapshot channel's pairings.
-      return during === "pair"
-        ? {
-            title: `Could not save the pairing of ${what}`,
-            body: `It connected, but crank had a problem with the pairing store. Check the list below for what is paired. ${error.message}`,
-          }
-        : {
-            title:
-              during === "load"
-                ? `Could not load ${what}`
-                : `Could not ${during} ${what}: the pairing store failed`,
-            body: error.message,
-            retry: during === "scan",
-          };
-    default:
-      return {
-        title: `Could not ${during} ${what}`,
-        body: error.message,
-      };
-  }
+  return { id: ++noticeSeq, ...deviceNotice(error, during, what) };
 }
 
 function Banner({ notice, onRetry }: { notice: Notice; onRetry: () => void }) {
@@ -311,7 +248,7 @@ export function Devices() {
         <Banner
           notice={{
             id: 0,
-            ...describeError(channelError, "load", "the paired devices"),
+            ...deviceNotice(channelError, "load", "the paired devices"),
           }}
           onRetry={() => void runScan()}
         />

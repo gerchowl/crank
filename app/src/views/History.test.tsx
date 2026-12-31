@@ -219,6 +219,9 @@ test("a store failure is an error with Retry, which asks again", async () => {
   });
   open();
   expect((await screen.findByRole("alert")).textContent).toContain(
+    "crank could not read its saved data. Try again, or restart crank.",
+  );
+  expect((await screen.findByRole("alert")).textContent).not.toContain(
     "database is locked",
   );
   delete b.fail.ride_summary;
@@ -267,6 +270,9 @@ test("the list says when there are no rides, and shows a store failure", async (
   install({ fail: { rides_list: apiError("storage", "disk I/O error") } });
   open();
   expect((await screen.findByRole("alert")).textContent).toContain(
+    "crank could not read its saved data. Try again, or restart crank.",
+  );
+  expect((await screen.findByRole("alert")).textContent).not.toContain(
     "disk I/O error",
   );
 });
@@ -356,21 +362,25 @@ test("the list hides its old error while Retry is in flight, then shows the new 
     if (cmd !== "rides_list") throw `command ${cmd} not found`;
     calls += 1;
     if (calls === 1) throw apiError("storage", "disk I/O error");
+    // A different code, so the new outcome reads differently from the old one (DESIGN §5.10).
     return gate.then(() => {
-      throw apiError("storage", "disk is full");
+      throw apiError("internal", "analysis pool gone");
     });
   });
   navigate("history");
   open();
   expect((await screen.findByRole("alert")).textContent).toContain(
+    "crank could not read its saved data. Try again, or restart crank.",
+  );
+  expect((await screen.findByRole("alert")).textContent).not.toContain(
     "disk I/O error",
   );
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(screen.queryByRole("alert")).toBeNull();
-  expect(screen.queryByText(/disk I\/O error/)).toBeNull();
+  expect(screen.queryByText(/could not read its saved data/)).toBeNull();
   act(() => release());
   expect((await screen.findByRole("alert")).textContent).toContain(
-    "disk is full",
+    "Something went wrong inside crank.",
   );
 });
 
@@ -490,6 +500,9 @@ test("a store failure of the list fails the summary too, as the core's ride_summ
   navigate("history", "ride-1");
   open();
   expect((await screen.findByRole("alert")).textContent).toContain(
+    "crank could not read its saved data. Try again, or restart crank.",
+  );
+  expect((await screen.findByRole("alert")).textContent).not.toContain(
     "disk I/O error",
   );
 });

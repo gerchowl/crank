@@ -1,17 +1,36 @@
 //! The Tauri commands: one thin wrapper per `crank-core` facade method (ADR-0001 §4).
 //! They hold no logic; the window label of the caller is the only thing added, and
-//! [`ApiError`] is the only error that crosses.
+//! [`ApiError`] is the only error that crosses. Each answer passes `logged`: the page shows
+//! rider copy chosen by the code (DESIGN §5.10), so a refusal's message is kept here, in the log.
 use crate::logging::Logging;
 use crank_core::{
     ApiError, AthleteModel, CompiledView, Core, CoreInfo, DeviceLinkInfo, DeviceRole, DslParse,
-    DslTree, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId, RideAnalysisView,
-    RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink,
-    VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
+    DslTree, ErrorCode, FrameSink, HistoryEntry, LinkFrame, LinkIntent, LinkSink, LinksId,
+    RideAnalysisView, RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId,
+    UiFrame, UiSink, VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
 };
 use crank_engine::{
     IntensityStep, MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts,
 };
 use tauri::{State, ipc::Channel};
+
+/// A refused command, logged with its name, code and message (ADR-0001 §7, amendment #829),
+/// then answered unchanged. The page never shows the message (DESIGN §5.10, `invalid_input`
+/// excepted), so this record is where it is kept; a bug report keeps the event, `api_command`
+/// and `code`, never the message (ADR-0003 §2.3). Refusals the rider or a race causes (`invalid_input`,
+/// `not_found`, `conflict`) are INFO, every other code WARN.
+fn logged<T>(command: &'static str, answer: Result<T, ApiError>) -> Result<T, ApiError> {
+    if let Err(e) = &answer {
+        let code = e.code.as_str();
+        match e.code {
+            ErrorCode::InvalidInput | ErrorCode::NotFound | ErrorCode::Conflict => {
+                tracing::info!(api_command = command, code, error = %e.message, "command refused");
+            }
+            _ => tracing::warn!(api_command = command, code, error = %e.message, "command refused"),
+        }
+    }
+    answer
+}
 
 /// Frames go to the window's IPC channel; a failed send ends the stream.
 struct ChannelSink(Channel<StreamFrame>);
@@ -44,7 +63,7 @@ impl UiSink for UiChannelSink {
 #[tauri::command]
 #[specta::specta]
 pub async fn core_ready(core: State<'_, Core>) -> Result<CoreInfo, ApiError> {
-    core.core_ready().await
+    logged("core_ready", core.core_ready().await)
 }
 
 /// Scan for trainers and straps.
@@ -57,7 +76,7 @@ pub async fn devices_scan(
     core: State<'_, Core>,
     for_ms: Option<u32>,
 ) -> Result<Vec<ScannedDevice>, ApiError> {
-    core.devices_scan(for_ms).await
+    logged("devices_scan", core.devices_scan(for_ms).await)
 }
 
 /// Pair a device in a role; answers nothing: the pairing shows in the snapshot channel's
@@ -72,7 +91,7 @@ pub async fn device_pair(
     id: String,
     role: DeviceRole,
 ) -> Result<(), ApiError> {
-    core.device_pair(id, role).await.map(drop)
+    logged("device_pair", core.device_pair(id, role).await.map(drop))
 }
 
 /// Forget the pairing of a role.
@@ -82,7 +101,7 @@ pub async fn device_pair(
 #[tauri::command]
 #[specta::specta]
 pub async fn device_forget(core: State<'_, Core>, role: DeviceRole) -> Result<(), ApiError> {
-    core.device_forget(role).await
+    logged("device_forget", core.device_forget(role).await)
 }
 
 /// Pairings and live links.
@@ -92,7 +111,7 @@ pub async fn device_forget(core: State<'_, Core>, role: DeviceRole) -> Result<()
 #[tauri::command]
 #[specta::specta]
 pub async fn device_links(core: State<'_, Core>) -> Result<Vec<DeviceLinkInfo>, ApiError> {
-    core.device_links().await
+    logged("device_links", core.device_links().await)
 }
 
 /// The rider's likely next step, for the link keeper; answers nothing: the effect shows in
@@ -103,7 +122,7 @@ pub async fn device_links(core: State<'_, Core>) -> Result<Vec<DeviceLinkInfo>, 
 #[tauri::command]
 #[specta::specta]
 pub async fn links_intent(core: State<'_, Core>, intent: LinkIntent) -> Result<(), ApiError> {
-    core.links_intent(intent).await
+    logged("links_intent", core.links_intent(intent).await)
 }
 
 /// Open the calling window's link channel.
@@ -117,8 +136,11 @@ pub async fn links_open<R: tauri::Runtime>(
     window: tauri::Window<R>,
     channel: Channel<LinkFrame>,
 ) -> Result<LinksId, ApiError> {
-    core.links_open(Some(window.label().to_owned()), LinkChannelSink(channel))
-        .await
+    logged(
+        "links_open",
+        core.links_open(Some(window.label().to_owned()), LinkChannelSink(channel))
+            .await,
+    )
 }
 
 /// The window applied frame `seq` of its link channel.
@@ -133,7 +155,10 @@ pub async fn links_ack<R: tauri::Runtime>(
     id: LinksId,
     seq: u32,
 ) -> Result<(), ApiError> {
-    core.links_ack(Some(window.label()), id, seq).await
+    logged(
+        "links_ack",
+        core.links_ack(Some(window.label()), id, seq).await,
+    )
 }
 
 /// Open the calling window's snapshot channel (ADR-0001 §4.3), closing its older ones.
@@ -147,8 +172,11 @@ pub async fn ui_open<R: tauri::Runtime>(
     window: tauri::Window<R>,
     channel: Channel<UiFrame>,
 ) -> Result<UiChannelId, ApiError> {
-    core.ui_open(Some(window.label().to_owned()), UiChannelSink(channel))
-        .await
+    logged(
+        "ui_open",
+        core.ui_open(Some(window.label().to_owned()), UiChannelSink(channel))
+            .await,
+    )
 }
 
 /// The window applied frame `seq` of its snapshot channel.
@@ -163,7 +191,10 @@ pub async fn ui_ack<R: tauri::Runtime>(
     channel: UiChannelId,
     seq: u32,
 ) -> Result<(), ApiError> {
-    core.ui_ack(Some(window.label()), channel, seq).await
+    logged(
+        "ui_ack",
+        core.ui_ack(Some(window.label()), channel, seq).await,
+    )
 }
 
 /// The workout library.
@@ -173,7 +204,7 @@ pub async fn ui_ack<R: tauri::Runtime>(
 #[tauri::command]
 #[specta::specta]
 pub async fn workouts_list(core: State<'_, Core>) -> Result<Vec<WorkoutSummary>, ApiError> {
-    core.workouts_list().await
+    logged("workouts_list", core.workouts_list().await)
 }
 
 /// One workout with its compiled view.
@@ -183,7 +214,7 @@ pub async fn workouts_list(core: State<'_, Core>) -> Result<Vec<WorkoutSummary>,
 #[tauri::command]
 #[specta::specta]
 pub async fn workout_get(core: State<'_, Core>, id: String) -> Result<WorkoutDetail, ApiError> {
-    core.workout_get(id).await
+    logged("workout_get", core.workout_get(id).await)
 }
 
 /// The draft a new workout starts from.
@@ -193,7 +224,7 @@ pub async fn workout_get(core: State<'_, Core>, id: String) -> Result<WorkoutDet
 #[tauri::command]
 #[specta::specta]
 pub async fn workout_new(core: State<'_, Core>) -> Result<WorkoutDraft, ApiError> {
-    core.workout_new().await
+    logged("workout_new", core.workout_new().await)
 }
 
 /// Save a workout to the library: update `id`, or store a new one for `None`; answers its id.
@@ -207,7 +238,7 @@ pub async fn workout_save(
     id: Option<String>,
     draft: WorkoutDraft,
 ) -> Result<String, ApiError> {
-    core.workout_save(id, draft).await
+    logged("workout_save", core.workout_save(id, draft).await)
 }
 
 /// Delete one of the rider's workouts.
@@ -217,7 +248,7 @@ pub async fn workout_save(
 #[tauri::command]
 #[specta::specta]
 pub async fn workout_delete(core: State<'_, Core>, id: String) -> Result<(), ApiError> {
-    core.workout_delete(id).await
+    logged("workout_delete", core.workout_delete(id).await)
 }
 
 /// Parse workout DSL text for the editor.
@@ -231,7 +262,7 @@ pub async fn parse_dsl(
     text: String,
     ftp: f64,
 ) -> Result<DslParse, ApiError> {
-    core.parse_dsl(text, ftp).await
+    logged("parse_dsl", core.parse_dsl(text, ftp).await)
 }
 
 /// The canonical DSL text of a workout tree and its declarations.
@@ -245,7 +276,7 @@ pub async fn print_dsl(
     vars: Vec<VarDecl>,
     nodes: Vec<WorkoutNode>,
 ) -> Result<String, ApiError> {
-    core.print_dsl(vars, nodes).await
+    logged("print_dsl", core.print_dsl(vars, nodes).await)
 }
 
 /// The editor's Inline: the tree and declarations with one variable inlined.
@@ -261,7 +292,7 @@ pub async fn inline_var(
     name: String,
     ftp: f64,
 ) -> Result<DslTree, ApiError> {
-    core.inline_var(vars, nodes, name, ftp).await
+    logged("inline_var", core.inline_var(vars, nodes, name, ftp).await)
 }
 
 /// Compile a workout draft to its timeline and summary.
@@ -274,7 +305,7 @@ pub async fn compile_workout(
     core: State<'_, Core>,
     workout: Workout,
 ) -> Result<CompiledView, ApiError> {
-    core.compile_workout(workout).await
+    logged("compile_workout", core.compile_workout(workout).await)
 }
 
 /// The athlete model: each parameter's current value and the open proposals.
@@ -284,7 +315,7 @@ pub async fn compile_workout(
 #[tauri::command]
 #[specta::specta]
 pub async fn athlete_model(core: State<'_, Core>) -> Result<AthleteModel, ApiError> {
-    core.athlete_model().await
+    logged("athlete_model", core.athlete_model().await)
 }
 
 /// Set a parameter to a typed-in value (`sd` by default 20 % of it); answers nothing: the
@@ -300,7 +331,7 @@ pub async fn athlete_set(
     value: f64,
     sd: Option<f64>,
 ) -> Result<(), ApiError> {
-    core.athlete_set(param, value, sd).await
+    logged("athlete_set", core.athlete_set(param, value, sd).await)
 }
 
 /// A parameter's history, newest first.
@@ -313,7 +344,7 @@ pub async fn athlete_history(
     core: State<'_, Core>,
     param: String,
 ) -> Result<Vec<HistoryEntry>, ApiError> {
-    core.athlete_history(param).await
+    logged("athlete_history", core.athlete_history(param).await)
 }
 
 /// "Use this value": append a copy of an earlier value row.
@@ -323,7 +354,7 @@ pub async fn athlete_history(
 #[tauri::command]
 #[specta::specta]
 pub async fn athlete_revert(core: State<'_, Core>, estimate_id: u32) -> Result<(), ApiError> {
-    core.athlete_revert(estimate_id).await
+    logged("athlete_revert", core.athlete_revert(estimate_id).await)
 }
 
 /// Clear a parameter back to its prior, or to unset when it has none.
@@ -333,7 +364,7 @@ pub async fn athlete_revert(core: State<'_, Core>, estimate_id: u32) -> Result<(
 #[tauri::command]
 #[specta::specta]
 pub async fn athlete_clear(core: State<'_, Core>, param: String) -> Result<(), ApiError> {
-    core.athlete_clear(param).await
+    logged("athlete_clear", core.athlete_clear(param).await)
 }
 
 /// Load a workout, or a free ride for `None`; answers the ride's id, for logs and tests.
@@ -348,9 +379,12 @@ pub async fn ride_load(
     core: State<'_, Core>,
     workout_id: Option<String>,
 ) -> Result<String, ApiError> {
-    core.ride_load(workout_id)
-        .await
-        .map(|loaded| loaded.ride_id)
+    logged(
+        "ride_load",
+        core.ride_load(workout_id)
+            .await
+            .map(|loaded| loaded.ride_id),
+    )
 }
 
 /// Start the loaded ride.
@@ -360,7 +394,7 @@ pub async fn ride_load(
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_start(core: State<'_, Core>) -> Result<(), ApiError> {
-    core.ride_start().await
+    logged("ride_start", core.ride_start().await)
 }
 
 /// Pause the ride.
@@ -370,7 +404,7 @@ pub async fn ride_start(core: State<'_, Core>) -> Result<(), ApiError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_pause(core: State<'_, Core>) -> Result<(), ApiError> {
-    core.ride_pause().await
+    logged("ride_pause", core.ride_pause().await)
 }
 
 /// Resume a paused ride.
@@ -380,7 +414,7 @@ pub async fn ride_pause(core: State<'_, Core>) -> Result<(), ApiError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_resume(core: State<'_, Core>) -> Result<(), ApiError> {
-    core.ride_resume().await
+    logged("ride_resume", core.ride_resume().await)
 }
 
 /// Skip to the next block.
@@ -390,7 +424,7 @@ pub async fn ride_resume(core: State<'_, Core>) -> Result<(), ApiError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_skip(core: State<'_, Core>) -> Result<(), ApiError> {
-    core.ride_skip().await
+    logged("ride_skip", core.ride_skip().await)
 }
 
 /// One press of the rider's ERG intensity − / + (DESIGN §5.2).
@@ -400,7 +434,7 @@ pub async fn ride_skip(core: State<'_, Core>) -> Result<(), ApiError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_intensity(core: State<'_, Core>, step: IntensityStep) -> Result<(), ApiError> {
-    core.ride_intensity(step).await
+    logged("ride_intensity", core.ride_intensity(step).await)
 }
 
 /// Test hook of the `e2e` build only (#668): the simulated trainer or strap loses its link
@@ -418,8 +452,11 @@ pub async fn sim_fault(
     role: DeviceRole,
     down_ms: u32,
 ) -> Result<(), ApiError> {
-    core.sim_fault(role, std::time::Duration::from_millis(u64::from(down_ms)))
-        .await
+    logged(
+        "sim_fault",
+        core.sim_fault(role, std::time::Duration::from_millis(u64::from(down_ms)))
+            .await,
+    )
 }
 
 /// Test hook (#681): from the simulated trainer's or strap's next connect on, finding it takes
@@ -448,7 +485,7 @@ pub async fn sim_latency(
         never_answers: false,
         not_advertising: !advertising,
     };
-    core.sim_latency(role, latency).await
+    logged("sim_latency", core.sim_latency(role, latency).await)
 }
 
 /// End the ride, or unload an unstarted one; answers nothing: the end shows in the snapshot
@@ -460,7 +497,7 @@ pub async fn sim_latency(
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_end(core: State<'_, Core>, logging: State<'_, Logging>) -> Result<(), ApiError> {
-    let ended = core.ride_end().await.map(drop);
+    let ended = logged("ride_end", core.ride_end().await.map(drop));
     // The ride's records reach the disk now, not only at quit (ADR-0001 §7.1). Not awaited:
     // a stalled disk must not hold up the ride's end (vigil waits up to 5 s).
     drop(logging.flush_in_background());
@@ -474,7 +511,7 @@ pub async fn ride_end(core: State<'_, Core>, logging: State<'_, Logging>) -> Res
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_status(core: State<'_, Core>) -> Result<RideStatusView, ApiError> {
-    core.ride_status().await
+    logged("ride_status", core.ride_status().await)
 }
 
 /// The workout a loaded ride runs, as loaded: what the ride screen draws.
@@ -484,7 +521,7 @@ pub async fn ride_status(core: State<'_, Core>) -> Result<RideStatusView, ApiErr
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_plan(core: State<'_, Core>, ride_id: String) -> Result<RidePlan, ApiError> {
-    core.ride_plan(ride_id).await
+    logged("ride_plan", core.ride_plan(ride_id).await)
 }
 
 /// Open the calling window's multiplexed stream on the loaded ride.
@@ -498,8 +535,11 @@ pub async fn open_stream<R: tauri::Runtime>(
     window: tauri::Window<R>,
     channel: Channel<StreamFrame>,
 ) -> Result<StreamId, ApiError> {
-    core.open_stream(Some(window.label().to_owned()), ChannelSink(channel))
-        .await
+    logged(
+        "open_stream",
+        core.open_stream(Some(window.label().to_owned()), ChannelSink(channel))
+            .await,
+    )
 }
 
 /// Subscribe to a metric on a stream of the calling window.
@@ -515,8 +555,11 @@ pub async fn stream_subscribe<R: tauri::Runtime>(
     metric: MetricId,
     opts: SubscribeOpts,
 ) -> Result<SubId, ApiError> {
-    core.subscribe(Some(window.label()), stream, metric, opts)
-        .await
+    logged(
+        "stream_subscribe",
+        core.subscribe(Some(window.label()), stream, metric, opts)
+            .await,
+    )
 }
 
 /// End a subscription of a stream of the calling window.
@@ -531,7 +574,10 @@ pub async fn stream_unsubscribe<R: tauri::Runtime>(
     stream: StreamId,
     sub: SubId,
 ) -> Result<(), ApiError> {
-    core.unsubscribe(Some(window.label()), stream, sub).await
+    logged(
+        "stream_unsubscribe",
+        core.unsubscribe(Some(window.label()), stream, sub).await,
+    )
 }
 
 /// The window applied every frame up to `seq`.
@@ -546,7 +592,10 @@ pub async fn stream_ack<R: tauri::Runtime>(
     stream: StreamId,
     seq: u32,
 ) -> Result<(), ApiError> {
-    core.stream_ack(Some(window.label()), stream, seq).await
+    logged(
+        "stream_ack",
+        core.stream_ack(Some(window.label()), stream, seq).await,
+    )
 }
 
 /// Latest sample of every subscription, the status and the links.
@@ -560,7 +609,10 @@ pub async fn stream_snapshot<R: tauri::Runtime>(
     window: tauri::Window<R>,
     stream: StreamId,
 ) -> Result<StreamSnapshot, ApiError> {
-    core.stream_snapshot(Some(window.label()), stream).await
+    logged(
+        "stream_snapshot",
+        core.stream_snapshot(Some(window.label()), stream).await,
+    )
 }
 
 /// Stored rides, newest first.
@@ -570,7 +622,7 @@ pub async fn stream_snapshot<R: tauri::Runtime>(
 #[tauri::command]
 #[specta::specta]
 pub async fn rides_list(core: State<'_, Core>) -> Result<Vec<RideRecord>, ApiError> {
-    core.rides_list().await
+    logged("rides_list", core.rides_list().await)
 }
 
 /// One stored ride with its summary.
@@ -580,7 +632,7 @@ pub async fn rides_list(core: State<'_, Core>) -> Result<Vec<RideRecord>, ApiErr
 #[tauri::command]
 #[specta::specta]
 pub async fn ride_summary(core: State<'_, Core>, id: String) -> Result<RideRecord, ApiError> {
-    core.ride_summary(id).await
+    logged("ride_summary", core.ride_summary(id).await)
 }
 
 /// The stored analysis of a ride; `pending` while it is queued.
@@ -593,7 +645,7 @@ pub async fn ride_analysis(
     core: State<'_, Core>,
     ride_id: String,
 ) -> Result<RideAnalysisView, ApiError> {
-    core.ride_analysis(ride_id).await
+    logged("ride_analysis", core.ride_analysis(ride_id).await)
 }
 
 /// Analyse a closed ride again, before the backfill.
@@ -603,5 +655,5 @@ pub async fn ride_analysis(
 #[tauri::command]
 #[specta::specta]
 pub async fn analysis_rerun(core: State<'_, Core>, ride_id: String) -> Result<(), ApiError> {
-    core.analysis_rerun(ride_id).await
+    logged("analysis_rerun", core.analysis_rerun(ride_id).await)
 }

@@ -30,6 +30,10 @@ import {
   type Backend,
 } from "./workoutsBackend";
 
+/** The rider's words for `device_unavailable` outside a ride (errors.ts, DESIGN §5.10). */
+const NOT_CONNECTED =
+  "The trainer is not connected. Check it is on and paired in Settings → Devices, then try again.";
+
 /**
  * Install the window's snapshot channel first, then the workouts backend: the mock's `ride_load` pushes the load into
  * the channel (`loading` on at `loadStarted`, the installed ride and `loading` off at the end), so the view's lock
@@ -173,7 +177,11 @@ test("a failing library list shows the error and can be retried", async () => {
     fail: { workouts_list: apiError("storage", "disk gone") },
   });
   open();
-  expect((await screen.findByRole("alert")).textContent).toMatch(/disk gone/);
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toBe(
+    "⚠ crank could not read its saved data. Try again, or restart crank.Retry",
+  );
+  expect(alert).not.toMatch(/disk gone/);
   delete b.fail.workouts_list;
   await userEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(
@@ -189,14 +197,14 @@ test("a workout the core cannot give shows the error instead of a summary", asyn
   const row = await screen.findByRole("option", { name: /Sweet spot 3x12/ });
   b.summaries = b.summaries.filter((w) => w.id !== "w-ss");
   await userEvent.click(row);
-  expect((await screen.findByRole("alert")).textContent).toMatch(
-    /no workout "w-ss"/,
-  );
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toBe("⚠ It is no longer in the library.");
+  expect(alert).not.toMatch(/no workout "w-ss"/);
   expect(screen.queryByRole("region", { name: "Compiled summary" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Ride this" })).toBeNull();
 });
 
-test("a stored workout that does not compile is a row of its own; picked, it gives the reason and can be deleted (#793)", async () => {
+test("a stored workout that does not compile is a row of its own; picked, it says it does not open and what to do, and can be deleted (#793, #797)", async () => {
   const b = install({ summaries: [...SUMMARIES, BROKEN] });
   open();
   // The rest of the library still lists.
@@ -210,9 +218,13 @@ test("a stored workout that does not compile is a row of its own; picked, it giv
   expect(
     await screen.findByRole("heading", { name: "Old intervals" }),
   ).toBeTruthy();
-  expect((await screen.findByRole("alert")).textContent).toContain(
-    BROKEN.error,
+  // DESIGN §5.10: the compile chain is logged by the core, never shown (#797).
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toBe(
+    "⚠ This workout does not open in this version of crank. Delete it; your rides of it stay in History.",
   );
+  expect(alert).not.toContain("does not compile");
+  expect(screen.getAllByRole("alert")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Ride this" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -238,7 +250,7 @@ test("the mock refuses a broken workout's get and load with the listed reason, a
   );
 });
 
-test("a refused ride-load shows the core's reason and stays on the page", async () => {
+test("a refused ride-load says what to do and stays on the page", async () => {
   install({ rideActive: true });
   open();
   await userEvent.click(
@@ -248,8 +260,9 @@ test("a refused ride-load shows the core's reason and stays on the page", async 
   await userEvent.click(
     await screen.findByRole("button", { name: "Ride this" }),
   );
-  expect((await screen.findByRole("alert")).textContent).toMatch(
-    /ride is in progress/,
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toBe(
+    "⚠ The ride could not be loaded right now. If another ride is running, end it first, then try again.",
   );
   expect(screen.getByTestId("route").textContent).toBe("workouts");
 });
@@ -283,12 +296,12 @@ test("with no trainer paired the load says so, points to Settings → Devices an
     await screen.findByRole("button", { name: "Ride this" }),
   );
   const alert = (await screen.findByRole("alert")).textContent!;
-  expect(alert).toMatch(/no trainer paired/);
-  expect(alert).toMatch(/Settings → Devices/);
+  expect(alert).toContain(NOT_CONNECTED);
+  expect(alert).not.toMatch(/no trainer paired/);
   expect(screen.getByTestId("route").textContent).toBe("workouts");
 });
 
-test("a trainer that does not answer is refused with the core's message and stays", async () => {
+test("a trainer that does not answer is refused in the rider's words and stays", async () => {
   install({ connectTimesOut: true });
   open();
   await userEvent.click(
@@ -298,9 +311,9 @@ test("a trainer that does not answer is refused with the core's message and stay
   await userEvent.click(
     await screen.findByRole("button", { name: "Ride this" }),
   );
-  expect((await screen.findByRole("alert")).textContent).toMatch(
-    /trainer connect timed out/,
-  );
+  const alert = (await screen.findByRole("alert")).textContent;
+  expect(alert).toContain(NOT_CONNECTED);
+  expect(alert).not.toMatch(/timed out/);
   expect(screen.getByTestId("route").textContent).toBe("workouts");
 });
 
@@ -436,7 +449,8 @@ test("a refusal that arrives after a pick attempt appears under the workout it w
 
   release();
   const alert = await screen.findByRole("alert");
-  expect(alert.textContent).toMatch(/connect failed: out of range/);
+  expect(alert.textContent).toContain(NOT_CONNECTED);
+  expect(alert.textContent).not.toMatch(/connect failed/);
   // still the first workout's page: its name is the heading the refusal sits under
   expect(screen.getByRole("heading", { name: "Easy spin" })).toBeTruthy();
   expect(pressed(/Easy spin/)).toBe("true");
@@ -447,11 +461,13 @@ test("a refusal that arrives after a pick attempt appears under the workout it w
   expect(screen.getByTestId("route").textContent).toBe("workouts");
 });
 
-const REFUSALS: [string, Partial<Backend["stage"]>, RegExp][] = [
+// Each refusal reads in the rider's words by code (DESIGN §5.10); the core's message is the log's, never shown.
+const REFUSALS: [string, Partial<Backend["stage"]>, RegExp, string][] = [
   [
     "storage",
     { storage: apiError("storage", "database is locked") },
     /database is locked/,
+    "crank could not read its ride settings, so the ride did not load. Try again, or restart crank.",
   ],
   [
     "the trainer driver",
@@ -462,16 +478,19 @@ const REFUSALS: [string, Partial<Backend["stage"]>, RegExp][] = [
       ),
     },
     /Bluetooth access is denied/,
+    "crank may not use Bluetooth. Open System Settings → Privacy & Security → Bluetooth → crank, allow it, then try again.",
   ],
   [
     "the inner connect",
     { connect: apiError("device_unavailable", "connect failed: out of range") },
     /connect failed: out of range/,
+    NOT_CONNECTED,
   ],
   [
     "build_session",
     { build: apiError("internal", "engine stopped") },
     /engine stopped/,
+    "Something went wrong inside crank. Try again, or restart crank.",
   ],
   [
     "an engine that does not take the ride",
@@ -482,25 +501,29 @@ const REFUSALS: [string, Partial<Backend["stage"]>, RegExp][] = [
       ),
     },
     /did not take the ride in time/,
+    "The ride did not load in time. Try again.",
   ],
   [
     "the session install",
     { installed: apiError("internal", "built session missing") },
     /built session missing/,
+    "Something went wrong inside crank. Try again, or restart crank.",
   ],
   [
     "a quit during the load",
     { build: apiError("conflict", "the application is quitting") },
     /the application is quitting/,
+    "The ride could not be loaded right now. If another ride is running, end it first, then try again.",
   ],
   [
     "the link keeper",
     { connect: apiError("internal", "the link keeper is gone") },
     /the link keeper is gone/,
+    "Something went wrong inside crank. Try again, or restart crank.",
   ],
 ];
-for (const [where, stage, message] of REFUSALS)
-  test(`a refusal from ${where} shows the core's message and stays on the page`, async () => {
+for (const [where, stage, message, words] of REFUSALS)
+  test(`a refusal from ${where} says what happened and what to do, not the core's message, and stays`, async () => {
     install({ stage });
     open();
     await userEvent.click(
@@ -510,7 +533,9 @@ for (const [where, stage, message] of REFUSALS)
     await userEvent.click(
       await screen.findByRole("button", { name: "Ride this" }),
     );
-    expect((await screen.findByRole("alert")).textContent).toMatch(message);
+    const alert = (await screen.findByRole("alert")).textContent;
+    expect(alert).toBe(`⚠ ${words}`);
+    expect(alert).not.toMatch(message);
     expect(screen.getByTestId("route").textContent).toBe("workouts");
   });
 
@@ -602,7 +627,8 @@ test("a refusal that arrives while the rider is elsewhere is shown in the notice
   release();
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toMatch(/Could not load Easy spin/);
-  expect(alert.textContent).toMatch(/connect failed: out of range/);
+  expect(alert.textContent).toContain(NOT_CONNECTED);
+  expect(alert.textContent).not.toMatch(/connect failed/);
   expect(screen.getByTestId("route").textContent).toBe("settings");
   await userEvent.click(within(alert).getByRole("button", { name: "Dismiss" }));
   expect(screen.queryByRole("alert")).toBeNull();
@@ -631,7 +657,8 @@ test("a refusal after leave-and-return is shown on Workouts naming the workout, 
   release();
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toMatch(/Could not load Easy spin/);
-  expect(alert.textContent).toMatch(/connect failed: out of range/);
+  expect(alert.textContent).toContain(NOT_CONNECTED);
+  expect(alert.textContent).not.toMatch(/connect failed/);
   await waitFor(() => expect(screen.queryByText("Loading ride…")).toBeNull());
   await leave();
   expect(screen.queryByRole("alert")).toBeNull();
@@ -649,7 +676,8 @@ test("a refusal that arrives elsewhere is shown there, once on return, then clea
   await comeBack(); // not dismissed
   const onWorkouts = await screen.findByRole("alert");
   expect(onWorkouts.textContent).toMatch(/Could not load Easy spin/);
-  expect(onWorkouts.textContent).toMatch(/connect failed: out of range/);
+  expect(onWorkouts.textContent).toContain(NOT_CONNECTED);
+  expect(onWorkouts.textContent).not.toMatch(/connect failed/);
   await leave();
   expect(screen.queryByRole("alert")).toBeNull();
   await comeBack();
@@ -700,7 +728,8 @@ test("a refusal that arrives on the ride screen is hidden there and shown on the
   await act(() => navigate("today"));
   const alert = await screen.findByRole("alert");
   expect(alert.textContent).toMatch(/Could not load Easy spin/);
-  expect(alert.textContent).toMatch(/connect failed: out of range/);
+  expect(alert.textContent).toContain(NOT_CONNECTED);
+  expect(alert.textContent).not.toMatch(/connect failed/);
 });
 
 test("starting a load while one is in flight is a no-op at the controller", async () => {

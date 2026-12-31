@@ -89,7 +89,7 @@ export const SCENARIOS = [
   },
   {
     name: "workouts-load-error",
-    ready: "text=no trainer paired",
+    ready: "role=alert >> text=The trainer is not connected",
     picks: ["Sweet spot 3x12"],
     clicks: ["Ride this"],
   },
@@ -194,8 +194,8 @@ export const SCENARIOS = [
     rows: ["$on = 4:00"],
     after: ["Delete $on"],
   },
-  // A stored workout that does not compile (#793) is a row of its own, "Doesn't open"; picked, the panel gives the
-  // core's reason and still offers Delete.
+  // A stored workout that does not compile (#793) is a row of its own, "Doesn't open"; picked, the panel says it does
+  // not open in this version and to delete it (DESIGN §5.10, #797), and offers Delete.
   {
     name: "workouts-broken",
     ready: "role=button[name='Delete']",

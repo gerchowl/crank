@@ -116,10 +116,11 @@ export function banners(i: BannerInput): Banner[] {
     out.push({
       id: "engine-unresponsive",
       alert: true,
-      title: text("Engine not answering"),
+      // DESIGN §5.10: what happened in the rider's words, what to do, what it means; never "engine".
+      title: text("Ride not responding"),
       actions: [text("End still ends the ride")],
-      status: [text("the values are not live")],
-      compact: "Engine silent: End works",
+      status: [text("the numbers are not live")],
+      compact: "Not responding: End works",
     });
   if (loss.trainer) {
     const what = loss.reconnecting
