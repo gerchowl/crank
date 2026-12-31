@@ -1,6 +1,6 @@
 //! The Tauri commands: one thin wrapper per `crank-core` facade method (ADR-0001 §4).
 //! They hold no logic; the window label of the caller is the only thing added, and
-//! [`ApiError`] is the only error that crosses. Each answer passes [`logged`]: the page shows
+//! [`ApiError`] is the only error that crosses. Each answer passes `logged`: the page shows
 //! rider copy chosen by the code (DESIGN §5.10), so a refusal's message is kept here, in the log.
 use crate::logging::Logging;
 use crank_core::{
