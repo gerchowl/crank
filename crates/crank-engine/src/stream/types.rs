@@ -362,6 +362,11 @@ pub struct StreamStatus {
     /// tick (the engine sends at most one mode per tick), and in practice once per second at
     /// most: a ramp block and the soft start move in 1 Hz steps.
     pub commanded: Option<StreamCommanded>,
+    /// The rider's cumulative ERG intensity offset, percent of the planned target (DESIGN §5.2,
+    /// the status bar's `you [−] ±0% [+]`): a multiple of 5 from −50 to +25, 0 until the rider
+    /// presses ±. Kept across blocks, pauses, releases and reconnects, and after the ride ended.
+    /// Changes only on a press.
+    pub rider_pct: i8,
 }
 impl From<&RideStatus> for StreamStatus {
     fn from(s: &RideStatus) -> Self {
@@ -414,6 +419,7 @@ impl From<&RideStatus> for StreamStatus {
             last_gap_s: s.last_gap.map(|t| ticks_to_seconds(t.0)),
             reconnected_at_s: s.reconnected_at.map(|t| ticks_to_seconds(t.0)),
             commanded: s.commanded.map(StreamCommanded::from),
+            rider_pct: s.rider_pct,
         }
     }
 }

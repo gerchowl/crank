@@ -213,6 +213,13 @@ export const commands = {
 	 */
 	rideSkip: () => typedError<null, ApiError>(__TAURI_INVOKE("ride_skip")),
 	/**
+	 *  One press of the rider's ERG intensity − / + (DESIGN §5.2).
+	 * 
+	 *  # Errors
+	 *  As [`Core::ride_intensity`].
+	 */
+	rideIntensity: (step: IntensityStep) => typedError<null, ApiError>(__TAURI_INVOKE("ride_intensity", { step })),
+	/**
 	 *  End the ride, or unload an unstarted one; answers nothing: the end shows in the snapshot
 	 *  channel's next frame, as `ride.ended` (`forced` when the core had to end it because the
 	 *  engine could not), and an unload as `ride: null` (ADR-0001 §4.3.8).
@@ -820,6 +827,13 @@ export type HrZoneTime = {
 	/**  Seconds per zone, zones with seconds only, in table order. */
 	zones: ZoneSeconds[],
 };
+
+/**  One press of Intensity − / + (DESIGN §7.2). On the wire `"up"` / `"down"`. */
+export type IntensityStep = 
+/**  Intensity +: harder by one step. */
+"up" | 
+/**  Intensity −: easier by one step. */
+"down";
 
 /**  The statistics of one compiled block (ADR-0009 §2.3.2 "per-interval stats"). */
 export type Interval = {
@@ -1804,6 +1818,13 @@ export type StreamStatus = {
 	 *  most: a ramp block and the soft start move in 1 Hz steps.
 	 */
 	commanded: StreamCommanded | null,
+	/**
+	 *  The rider's cumulative ERG intensity offset, percent of the planned target (DESIGN §5.2,
+	 *  the status bar's `you [−] ±0% [+]`): a multiple of 5 from −50 to +25, 0 until the rider
+	 *  presses ±. Kept across blocks, pauses, releases and reconnects, and after the ride ended.
+	 *  Changes only on a press.
+	 */
+	riderPct: number,
 };
 
 /**

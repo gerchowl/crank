@@ -77,6 +77,7 @@ export const status = (over: Partial<StreamStatus> = {}): StreamStatus => ({
   lastGapS: null,
   reconnectedAtS: null,
   commanded: null,
+  riderPct: 0,
   ...over,
 });
 

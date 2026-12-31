@@ -14,15 +14,21 @@
 //!    to the block target. A running ramp holds its last step while samples are missing and
 //!    restarts from the then-current 3 s power. The debt survives a Free block: a loss during
 //!    `Free` is repaid when the next ERG block starts (§7.5 item 5, #218).
-//! 4. **Target**: the block line (ramps move once per second, §7.3), rounded to 1 W.
+//! 4. **Target**: the block line (ramps move once per second, §7.3) times (1 + the rider's
+//!    intensity offset), rounded to 1 W ([`crate::intensity`], §7 item 1, #761). A change of
+//!    the offset is a §7.8 (b) discontinuity: 5 s of settle from the tick it applies, the
+//!    first ERG tick after the press (not a paused, released, free or skipped one). A soft
+//!    start running when it changes continues at its progress towards the new target, as a
+//!    block change does (DESIGN §17.3).
 //! 5. **Health cap** (DESIGN §15.2): every ERG command is clamped to `capW`, the ramp from an
 //!    above-cap origin included: the cap is on actual power, so the soft start may not
 //!    command what the rider happens to be producing.
 use crate::control::{PolicyContext, PolicyStatus, SOFT_START_TICKS, TargetPolicy};
 use crate::erg::TrainerFollowing;
 use crate::erg::compliance::{
-    Accumulator, BLOCK_SETTLE_TICKS, ENGAGE_SETTLE_TICKS, TickCause, TickFacts,
+    ADJUST_SETTLE_TICKS, Accumulator, BLOCK_SETTLE_TICKS, ENGAGE_SETTLE_TICKS, TickCause, TickFacts,
 };
+use crate::intensity::controlled_line;
 use crate::ticks::TICKS_PER_SECOND;
 use crate::tuning::{ErgTuning, ticks};
 use crank_devices::ControlMode;
@@ -77,6 +83,8 @@ pub struct ErgPolicy {
     previous: Previous,
     /// The controlled target of the last ERG tick accounted.
     last_target: Option<f64>,
+    /// The rider's intensity offset of the last tick seen, percent.
+    rider_pct: i8,
     /// Settle seconds are excluded from compliance: ticks `settle.0 .. settle.1`.
     settle: (u64, u64),
     compliance: Accumulator,
@@ -131,6 +139,7 @@ impl ErgPolicy {
             high: 0,
             previous: Previous::Nothing,
             last_target: None,
+            rider_pct: 0,
             settle: (0, 0),
             compliance: Accumulator::default(),
         }
@@ -150,6 +159,17 @@ impl ErgPolicy {
         } else {
             (from, until)
         };
+    }
+    /// The rider's ± changed the target (§7.8 b): 5 s of settle from this tick, the first
+    /// that applies the new offset (ADR-0002 §7 item 1: "from the tick it applies"). Called
+    /// only on ticks that apply an ERG target: a press while paused, released, in a free
+    /// block or with no control sendable is taken by the engine but applies, and starts its
+    /// settle, on the first ERG tick after it.
+    fn track_offset(&mut self, ctx: &PolicyContext<'_>) {
+        if ctx.rider_pct != self.rider_pct {
+            self.rider_pct = ctx.rider_pct;
+            self.settle(ctx.tick, ctx.tick, ctx.tick + ADJUST_SETTLE_TICKS);
+        }
     }
     /// Release / re-engage on held cadence (§7.4). The release criterion is judged against
     /// what is *applied on the trainer*, not against the policy's own target, owed or flow
@@ -243,8 +263,8 @@ impl ErgPolicy {
     }
 }
 
-/// The block line at the context's tick, rounded to 1 W and clamped to the cap and the
-/// driver's range (§7.3, DESIGN §15.2), and that bound.
+/// The block line at the context's tick with the rider's offset (§7 item 1), rounded to 1 W
+/// and clamped to the cap and the driver's range (§7.3, DESIGN §15.2), and that bound.
 fn line_target(ctx: &PolicyContext<'_>, block: &FlatBlock) -> (f64, u16) {
     let frac = if block.dur_s > 0.0 {
         (seconds(ctx.block_elapsed_ticks) / block.dur_s).clamp(0.0, 1.0)
@@ -252,10 +272,18 @@ fn line_target(ctx: &PolicyContext<'_>, block: &FlatBlock) -> (f64, u16) {
         0.0
     };
     let line = block.power_from + (block.power_to - block.power_from) * frac;
-    let max = ctx
-        .cap_w
-        .map_or(ctx.max_target_w, |c| c.min(ctx.max_target_w));
-    (f64::from(watts(line, max)), max)
+    let max = bound(ctx);
+    (adjusted(ctx, line, max), max)
+}
+/// The cap in force, or the driver's range without one.
+fn bound(ctx: &PolicyContext<'_>) -> u16 {
+    ctx.cap_w
+        .map_or(ctx.max_target_w, |c| c.min(ctx.max_target_w))
+}
+/// A planned target with the rider's offset, rounded and clamped to `max`. The coach's change
+/// is 0 until #248 applies one.
+fn adjusted(ctx: &PolicyContext<'_>, planned_w: f64, max: u16) -> f64 {
+    f64::from(watts(controlled_line(planned_w, ctx.rider_pct, 0.0), max))
 }
 
 impl TargetPolicy for ErgPolicy {
@@ -321,13 +349,16 @@ impl TargetPolicy for ErgPolicy {
             end_w: block.power_to,
         };
         let (target, max) = line_target(ctx, block);
-        let shown = previous_end.map_or(target, |e| e.min(f64::from(max)));
+        // The rider's offset scales both ends alike, so the planned targets decide the boundary.
+        let shown = previous_end.map_or(target, |e| adjusted(ctx, e, max));
 
         self.update_release(ctx, true);
         if self.released {
             self.account(ctx, (!from_free).then_some(shown));
             return Some(ControlMode::Resistance { pct: 0.0 });
         }
+        // From here the tick applies an ERG target: a changed offset applies, and settles, now.
+        self.track_offset(ctx);
 
         let mut command = target;
         if self.owed {
@@ -374,6 +405,7 @@ impl TargetPolicy for ErgPolicy {
         // No control this tick (the link is not ready, or the previous ride's end mode is still
         // owed): the second still lands in a bucket. In an ERG block it keeps the block's
         // target, so it is never read as a free second (ADR-0009 §2.3.2 self-paced rule).
+        // Nothing is applied on the trainer, so a changed offset does not settle yet.
         let target = ctx
             .block
             .filter(|b| b.phase != Phase::Free && !ctx.user_paused)

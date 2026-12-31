@@ -144,6 +144,7 @@ async fn launch_tuned(blocks: Vec<FlatBlock>, faults: Vec<SimFault>, erg: ErgTun
                 ..Tuning::default()
             },
             athlete: Box::default(),
+            assessment: false,
         }))
         .await
         .expect("sim setup");
@@ -386,4 +387,45 @@ async fn a_free_ride_with_track_page_silent_is_not_following_naming_track() {
     assert_eq!(st.trainer_following, TrainerFollowing::NotFollowing);
     assert_eq!(st.not_following_component, Some(Component::Track));
     assert!(r.count(|m| matches!(m, ControlMode::Free)) >= 1);
+}
+
+/// #761 (DESIGN §5.2, ADR-0002 §7 item 1): the rider's ± on the simulated trainer. Each press
+/// moves the target 5 % of the plan, the trainer's page-71 echo follows it (the following
+/// machine stays `following`), and each press costs only its 5 s of §7.8 (b) settle.
+#[tokio::test(start_paused = true)]
+async fn the_trainer_follows_the_riders_intensity_presses() {
+    use crank_engine::IntensityStep::{Down, Up};
+    let r = launch(vec![block(300.0, 200.0, 200.0, Phase::Work)], vec![]).await;
+    sleep(secs(30)).await;
+    assert_eq!(r.erg_targets().last(), Some(&200));
+    r.handle
+        .send(EngineCmd::Intensity(Down))
+        .await
+        .expect("−5 %");
+    r.handle
+        .send(EngineCmd::Intensity(Down))
+        .await
+        .expect("−10 %");
+    sleep(secs(20)).await;
+    let st = r.handle.status();
+    assert_eq!(st.rider_pct, -10);
+    assert_eq!(r.erg_targets().last(), Some(&180));
+    assert_eq!(st.trainer_following, TrainerFollowing::Following);
+    for _ in 0..3 {
+        r.handle.send(EngineCmd::Intensity(Up)).await.expect("up");
+    }
+    sleep(secs(20)).await;
+    let st = r.handle.status();
+    assert_eq!(st.rider_pct, 5);
+    assert_eq!(r.erg_targets().last(), Some(&210));
+    assert_eq!(st.trainer_following, TrainerFollowing::Following);
+    // the start's 10 s of settle and 5 s per press (the two presses of each burst landed
+    // between the same two ticks, one discontinuity each)
+    assert_eq!(st.compliance.excluded_s, 20, "{:?}", st.compliance);
+    assert!(st.compliance.counted_s >= 45, "{:?}", st.compliance);
+    let targets = r.erg_targets();
+    assert!(
+        targets.ends_with(&[200, 180, 210]),
+        "after the start's soft start, one write per press burst: {targets:?}"
+    );
 }

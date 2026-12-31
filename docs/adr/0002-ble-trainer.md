@@ -1677,6 +1677,17 @@ policy below lives in `crank-engine::erg`, so it applies to every driver and is 
    status flag in the ride. The controlled target is never smoothed and never derived from measured power.
    (Amended 2026-11-11, #585: what is *sent* is the **commanded** target, the controlled target eased by §7.10;
    the controlled target itself stays as stated here and is what compliance compares against.)
+   **Owner ruling 2026-12-30 (#761): the manual offset.** It is the rider's ERG intensity ± (DESIGN §5.2): a cumulative
+   percentage of the block target, moved in **5 %** steps within **−50 % … +25 %**, and added to the coach change as
+   written above (not multiplied by it). The clamp to `[0, caps.max_target_w]` and to the health cap applies to the
+   sum. The engine takes a press (`EngineCmd::Intensity(Up | Down)`, `crank-engine::intensity`) at any time from Start
+   to End, paused, released, in a free or SIM block and during a reconnect included. It applies from the next tick that
+   sends ERG and carries across blocks. Before Start it is refused (`WrongState`), on an ADR-0004 assessment too
+   (`IntensityNotAllowed`), and so is a press past a bound (`IntensityAtBound`, which changes nothing). A press is a
+   step, not a value, so the engine owns the step and the bounds. A change of the offset is a §7.8 (b)
+   discontinuity (5 s of settle from the tick it applies: the first tick that sends ERG after the press, so a press while
+   paused, released, in a free block or with no control sendable starts its settle when ERG returns). A soft start running at the change continues at its
+   progress towards the new target, as at a block change. The coach change is 0 until #248 applies one.
 2. **Steps:** the new target is sent on the block-boundary tick (coalescing in the `control` slot,
    §4.4, means the newest mode always wins). ~~Smoothing a step is the trainer's job~~ superseded by §7.10 (#585):
    the controlled target changes on that tick and the commanded target eases towards it from that tick. The trainer's

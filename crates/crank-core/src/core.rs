@@ -37,8 +37,9 @@ use crank_domain::workout::{
     CompiledWorkout, VarDecl, Workout, WorkoutNode, inline_var, parse_dsl, print_dsl,
 };
 use crank_engine::{
-    CommandError, Engine, EngineCmd, EngineHandle, MetricId, MonotonicClock, RideSetup, RideState,
-    SeriesStore, StreamFrame, StreamId, StreamSnapshot, StreamStatus, SubId, SubscribeOpts, Tuning,
+    CommandError, Engine, EngineCmd, EngineHandle, IntensityStep, MetricId, MonotonicClock,
+    RideSetup, RideState, SeriesStore, StreamFrame, StreamId, StreamSnapshot, StreamStatus, SubId,
+    SubscribeOpts, Tuning,
 };
 use crank_store::{Device, EstimateOrigin, JsonColumn, RideListing, SettingJson, Store};
 use futures_util::{FutureExt, StreamExt, future::BoxFuture, stream::BoxStream};
@@ -2400,6 +2401,10 @@ impl Core {
     /// `DeviceUnavailable` without a paired or reachable trainer; `Storage` if the stored
     /// setting `"tuning"` does not resolve (ADR-0001 §7.2); `EngineUnresponsive` if the
     /// new engine does not take the ride within 1 s (its devices are then released).
+    ///
+    /// No ride loaded here is an assessment (`RideSetup.assessment` is `false`), so the
+    /// rider's intensity ± is taken on every one, until #705 (ADR-0004 part 4) loads assessment
+    /// rides and sets it.
     pub async fn ride_load(&self, workout_id: Option<String>) -> Result<RideLoaded, ApiError> {
         // Nothing is touched until the request is known to be good: a failed load leaves
         // the previous status as it was.
@@ -2706,6 +2711,9 @@ impl Core {
             cap_w: None,
             tuning,
             athlete: Box::new(*athlete),
+            // Always `false` until #705 (ADR-0004 part 4) loads assessment rides: until then
+            // the intensity ± is taken on every ride (see `ride_load`).
+            assessment: false,
         })))
         .await;
         if let Err(e) = loaded {
@@ -2818,6 +2826,18 @@ impl Core {
     /// within 1 s (`REQUEST_TIMEOUT`).
     pub async fn ride_skip(&self) -> Result<(), ApiError> {
         self.ride_cmd(EngineCmd::SkipBlock).await
+    }
+    /// One press of the rider's ERG intensity − / + (DESIGN §5.2): moves the cumulative offset
+    /// one 5 % step within −50 % … +25 % of the planned target; the status's `riderPct` carries
+    /// it. Taken from Start to End in any state (paused, released, free block, reconnecting).
+    ///
+    /// # Errors
+    /// `Conflict` without a ride, before Start or after End (`not valid in this state`), at
+    /// the bound in that direction (`intensity_at_bound`) and on an assessment
+    /// (`intensity_not_allowed`); `EngineUnresponsive` if the engine does not answer within 1 s
+    /// (`REQUEST_TIMEOUT`).
+    pub async fn ride_intensity(&self, step: IntensityStep) -> Result<(), ApiError> {
+        self.ride_cmd(EngineCmd::Intensity(step)).await
     }
     /// Finish the ride (or unload one that never started) and wait until its devices are
     /// released: the session is reaped and the trainer's and the strap's drivers have closed
@@ -3983,6 +4003,39 @@ mod tests {
                 .await
                 .is_ok()
         );
+    }
+
+    /// #761: the rider's intensity ± through the facade: refused without a ride and before
+    /// Start, taken while riding, streamed as `riderPct`, refused at its bound with the stable
+    /// `intensity_at_bound` token.
+    #[tokio::test(start_paused = true)]
+    async fn the_intensity_command_reaches_the_engine_and_its_refusals_are_conflicts() {
+        let dir = tempfile::tempdir().unwrap();
+        let radio = fake(vec![], false);
+        let core = open(dir.path(), &radio);
+        let refused = core.ride_intensity(IntensityStep::Down).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict, "no ride");
+        core.device_pair("neo".into(), DeviceRole::Trainer)
+            .await
+            .unwrap();
+        core.ride_load(Some("builtin-sensor-check".into()))
+            .await
+            .unwrap();
+        let refused = core.ride_intensity(IntensityStep::Up).await.unwrap_err();
+        assert_eq!(refused.code, ErrorCode::Conflict, "before Start");
+        core.ride_start().await.unwrap();
+        for _ in 0..5 {
+            core.ride_intensity(IntensityStep::Up).await.unwrap();
+        }
+        assert_eq!(core.ride_status().await.unwrap().status.rider_pct, 25);
+        let refused = core.ride_intensity(IntensityStep::Up).await.unwrap_err();
+        assert_eq!(
+            (refused.code, refused.message.as_str()),
+            (ErrorCode::Conflict, "intensity_at_bound")
+        );
+        core.ride_intensity(IntensityStep::Down).await.unwrap();
+        assert_eq!(core.ride_status().await.unwrap().status.rider_pct, 20);
+        core.ride_end().await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]

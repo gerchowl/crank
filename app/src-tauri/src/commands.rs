@@ -8,7 +8,9 @@ use crank_core::{
     RidePlan, RideRecord, RideStatusView, ScannedDevice, SinkClosed, UiChannelId, UiFrame, UiSink,
     VarDecl, Workout, WorkoutDetail, WorkoutDraft, WorkoutNode, WorkoutSummary,
 };
-use crank_engine::{MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts};
+use crank_engine::{
+    IntensityStep, MetricId, StreamFrame, StreamId, StreamSnapshot, SubId, SubscribeOpts,
+};
 use tauri::{State, ipc::Channel};
 
 /// Frames go to the window's IPC channel; a failed send ends the stream.
@@ -389,6 +391,16 @@ pub async fn ride_resume(core: State<'_, Core>) -> Result<(), ApiError> {
 #[specta::specta]
 pub async fn ride_skip(core: State<'_, Core>) -> Result<(), ApiError> {
     core.ride_skip().await
+}
+
+/// One press of the rider's ERG intensity − / + (DESIGN §5.2).
+///
+/// # Errors
+/// As [`Core::ride_intensity`].
+#[tauri::command]
+#[specta::specta]
+pub async fn ride_intensity(core: State<'_, Core>, step: IntensityStep) -> Result<(), ApiError> {
+    core.ride_intensity(step).await
 }
 
 /// Test hook of the `e2e` build only (#668): the simulated trainer or strap loses its link

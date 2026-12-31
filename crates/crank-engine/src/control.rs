@@ -49,6 +49,10 @@ pub struct PolicyContext<'a> {
     pub max_target_w: u16,
     /// The ride's health cap, if one is active (DESIGN §15.2).
     pub cap_w: Option<u16>,
+    /// The rider's cumulative ERG intensity offset, percent of the planned target (DESIGN
+    /// §5.2, [`crate::intensity`]): it scales every ERG target, and a change is a §7.8 (b)
+    /// settle discontinuity.
+    pub rider_pct: i8,
 }
 
 /// What the policy reports to the engine's status.

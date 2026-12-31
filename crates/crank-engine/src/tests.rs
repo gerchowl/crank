@@ -164,6 +164,7 @@ impl Rig {
                     ..crate::Tuning::default()
                 },
                 athlete: Box::default(),
+                assessment: false,
             }))
             .unwrap();
     }
@@ -774,6 +775,7 @@ fn commands_are_checked_against_the_state() {
             cap_w: None,
             tuning: crate::Tuning::default(),
             athlete: Box::default(),
+            assessment: false,
         })),
         Err(CommandError::WrongState)
     );
@@ -812,6 +814,7 @@ fn ramp_target_moves_once_per_second_and_clamps_to_the_trainer_maximum() {
         following: TrainerFollowing::Unknown,
         max_target_w: max,
         cap_w: None,
+        rider_pct: 0,
     };
     let b = block(100.0, 100.0, 200.0, Phase::Work);
     let at = |elapsed, max| {
@@ -973,6 +976,7 @@ fn start_needs_a_ready_trainer() {
         cap_w: None,
         tuning: crate::Tuning::default(),
         athlete: Box::default(),
+        assessment: false,
     };
     engine.command(EngineCmd::Load(setup())).unwrap();
     assert_eq!(
@@ -2012,6 +2016,7 @@ mod soft_start_property {
                         ..crate::Tuning::default()
                     },
                     athlete: Box::default(),
+                    assessment: false,
                 }))
                 .expect("load");
             let expected = match cap {

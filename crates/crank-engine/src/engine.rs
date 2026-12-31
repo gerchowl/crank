@@ -1,6 +1,7 @@
 //! The ride actor: state machine, tick assignment, loss rules, record (ADR-0001 §5).
 use crate::control::{PolicyContext, PolicyStatus, RideActivity, TargetPolicy};
 use crate::erg::{Compliance, Component, ErgPolicy, Machine, TrainerFollowing};
+use crate::intensity::{IntensityStep, RiderOffset};
 use crate::lap::{Lap, LapEnd, Laps};
 use crate::record::{
     METRICS, Mean, RecordError, RideFinish, RideRecorder, SecondControl, SecondRow,
@@ -134,6 +135,10 @@ pub struct RideStatus {
     /// command queued to the driver, not an echo: whether the trainer follows is
     /// `trainer_following`.
     pub commanded: Option<ControlMode>,
+    /// The rider's cumulative ERG intensity offset, percent of the planned target (DESIGN §5.2,
+    /// [`crate::intensity`]): 0 until the rider presses ±; it carries across blocks, pauses,
+    /// releases and reconnects and stays after the ride finished, for its summary.
+    pub rider_pct: i8,
 }
 /// The ride's health cap as reported in the status (DESIGN §15.4): under a cap only ERG
 /// rides, and every ERG command is clamped to `cap_w`.
@@ -163,6 +168,11 @@ pub struct RideSetup {
     /// the thresholds that consume it are #243 part 2, the coach's judge #248. Boxed: it is
     /// larger than every other command.
     pub athlete: Box<AthleteSnapshot>,
+    /// The ride is an ADR-0004 assessment: the rider's intensity ± is refused
+    /// ([`CommandError::IntensityNotAllowed`]; ADR-0004 "no ± offset during an assessment").
+    /// The rest of an assessment's engine behaviour is #705, which may fold this into its ride
+    /// kind.
+    pub assessment: bool,
 }
 /// The mode a ride ends in: 0 % resistance, one control page, the same mode as the user
 /// pause (DESIGN §5.2) and the §7.4 release (ADR-0002 §7.9 as amended: "an FE-C trainer
@@ -190,6 +200,12 @@ pub enum EngineCmd {
     SkipBlock,
     /// Finish the ride, or unload it if it never started.
     Stop,
+    /// One press of the rider's ERG intensity − / + (DESIGN §5.2, §7.2; owner ruling
+    /// 2026-12-30): moves the cumulative offset one step within its bounds
+    /// ([`crate::intensity`]). Accepted from Start to End in any state, paused, released, in a
+    /// free block or during a reconnect included; it scales the ERG target from the next tick
+    /// that sends ERG, and every one after it.
+    Intensity(IntensityStep),
 }
 /// A command that cannot apply.
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -216,6 +232,13 @@ pub enum CommandError {
     /// (`cap_exceeded_target`, DESIGN §15.2).
     #[error("cap_exceeded_target")]
     CapExceededTarget,
+    /// The rider's intensity offset is already at its bound in the pressed direction
+    /// (−50 % or +25 %, [`crate::intensity`]); nothing changed.
+    #[error("intensity_at_bound")]
+    IntensityAtBound,
+    /// The ride is an assessment, which takes no intensity ± (ADR-0004).
+    #[error("intensity_not_allowed")]
+    IntensityNotAllowed,
     /// The record could not be opened.
     #[error(transparent)]
     Record(#[from] RecordError),
@@ -511,6 +534,10 @@ struct Session {
     /// Counts every applied link transition and silence.
     link_epoch: u64,
     cap_w: Option<u16>,
+    /// The ride is an assessment (no intensity ±, ADR-0004).
+    assessment: bool,
+    /// The rider's cumulative intensity offset ([`EngineCmd::Intensity`]).
+    rider: RiderOffset,
     policy: Box<dyn TargetPolicy>,
     following: Machine,
     observations: BTreeMap<(u64, u64), TrainerObservation>,
@@ -626,7 +653,9 @@ impl Session {
         row.control = Some(SecondControl {
             target_w,
             compliance: classified.map_or(ComplianceClass::NoTarget, |c| c.class),
-            adj_rider_pct: 0.0,
+            // The offset the policy used on the tick that closed the second: commands apply
+            // between ticks, so it is the one in force at the second's last tick, like `target_w`.
+            adj_rider_pct: f32::from(self.rider.pct()),
             adj_coach_pct: 0.0,
             block_end: None,
         });
@@ -837,6 +866,7 @@ impl Engine {
                 last_gap: None,
                 reconnected_at: None,
                 commanded: None,
+                rider_pct: 0,
             })
             .0,
             series: None,
@@ -1377,6 +1407,7 @@ impl Engine {
             following: s.following.verdict(),
             max_target_w: self.max_target_w,
             cap_w: s.cap_w,
+            rider_pct: s.rider.pct(),
         };
         if !send {
             let _ = s.policy.desired(&ctx);
@@ -1526,6 +1557,8 @@ impl Engine {
                     flow_start: None,
                     link_epoch: 0,
                     cap_w: setup.cap_w,
+                    assessment: setup.assessment,
+                    rider: RiderOffset::ZERO,
                     policy: (self.policy_factory)(&setup.tuning),
                     following: Machine::new(),
                     observations: BTreeMap::new(),
@@ -1580,6 +1613,7 @@ impl Engine {
                 s.ok_or(CommandError::WrongState)?.pauses.user = false;
             }
             EngineCmd::SkipBlock => self.skip_block()?,
+            EngineCmd::Intensity(step) => self.intensity(step)?,
             EngineCmd::Stop => match self.session.as_ref().map(|s| &s.phase) {
                 Some(Phase::Active) => self.finish(LapEnd::Stopped),
                 Some(Phase::Loaded) => self.unload(),
@@ -1590,6 +1624,19 @@ impl Engine {
         Ok(())
     }
 
+    /// One press of the rider's intensity ± (DESIGN §5.2): only in a started ride, never in an
+    /// assessment, and never past a bound; a refused press changes nothing.
+    fn intensity(&mut self, step: IntensityStep) -> Result<(), CommandError> {
+        let s = self.session.as_mut().ok_or(CommandError::NotLoaded)?;
+        if s.phase != Phase::Active {
+            return Err(CommandError::WrongState);
+        }
+        if s.assessment {
+            return Err(CommandError::IntensityNotAllowed);
+        }
+        s.rider = s.rider.step(step).ok_or(CommandError::IntensityAtBound)?;
+        Ok(())
+    }
     /// Jump to the next block now. The skip ends the lap at this tick (#243 Q1); in a free ride
     /// the lap/skip action opens the next lap and the ride goes on.
     fn skip_block(&mut self) -> Result<(), CommandError> {
@@ -1695,6 +1742,7 @@ impl Engine {
             last_gap: live.and_then(|s| s.last_gap).map(SessionTicks),
             reconnected_at: live.and_then(|s| s.reconnected_at).map(SessionTicks),
             commanded: live.and_then(|s| s.last_sent),
+            rider_pct: s.map_or(0, |s| s.rider.pct()),
         };
         let now = self.clock.pacing_now().0;
         self.hub.on_status(StreamStatus::from(&status), now);

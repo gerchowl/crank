@@ -7,6 +7,8 @@
 
 /// Settle after a block boundary that is a discontinuity, in ticks (5 s).
 pub const BLOCK_SETTLE_TICKS: u64 = 20;
+/// Settle after the rider's intensity ± changes the target (§7.8 b), in ticks (5 s).
+pub const ADJUST_SETTLE_TICKS: u64 = 20;
 /// Settle after an ERG (re-)engagement: the 5 s soft start plus 5 s, in ticks.
 pub const ENGAGE_SETTLE_TICKS: u64 = 40;
 use crate::ticks::TICKS_PER_SECOND;

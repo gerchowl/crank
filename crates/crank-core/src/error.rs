@@ -68,7 +68,9 @@ impl From<CommandError> for ApiError {
             CommandError::NotLoaded
             | CommandError::WrongState
             | CommandError::CapRequiresErg
-            | CommandError::CapExceededTarget => ErrorCode::Conflict,
+            | CommandError::CapExceededTarget
+            | CommandError::IntensityAtBound
+            | CommandError::IntensityNotAllowed => ErrorCode::Conflict,
             CommandError::NoTrainer | CommandError::TrainerNotReady => ErrorCode::DeviceUnavailable,
             CommandError::Record(_) => ErrorCode::Storage,
             CommandError::Tuning(_) => ErrorCode::InvalidInput,
@@ -212,6 +214,17 @@ mod tests {
             ErrorCode::DeviceUnavailable
         );
         assert_eq!(code(CommandError::WrongState.into()), ErrorCode::Conflict);
+        // #761: the rider's ± refusals are conflicts the UI tells apart by their stable token
+        for (e, token) in [
+            (CommandError::IntensityAtBound, "intensity_at_bound"),
+            (CommandError::IntensityNotAllowed, "intensity_not_allowed"),
+        ] {
+            let api = ApiError::from(e);
+            assert_eq!(
+                (api.code, api.message.as_str()),
+                (ErrorCode::Conflict, token)
+            );
+        }
         assert_eq!(code(StreamError::UnknownStream.into()), ErrorCode::NotFound);
         assert_eq!(
             code(StreamError::TooManyStreams.into()),

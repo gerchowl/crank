@@ -459,6 +459,7 @@ fn worst_state() -> UiState {
         last_gap_s: Some(f64::MIN),
         reconnected_at_s: Some(f64::MIN),
         commanded: Some(StreamCommanded::Resistance { pct: f32::MIN }),
+        rider_pct: i8::MIN,
     };
     UiState {
         ride: Some(RideView {
