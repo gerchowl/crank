@@ -2,10 +2,11 @@
 //! inlining, every parse error with its span, the bounds, and `resolve_vars`.
 use crank_domain::route::parse_grade_profile;
 use crank_domain::workout::{
-    CompileError, CompileOptions, DslDoc, DslError, DslErrorKind as K, Expr, MAX_EXPRESSION_DEPTH,
-    MAX_VARIABLE_NAME, MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode,
-    ResolveError, StepEnd, StepNode, Trigger, Unit, Until, VarDecl, VarValue, Workout, WorkoutNode,
-    compile_workout, inline_var, parse_dsl, print_dsl, resolve_vars, var_values,
+    CompileError, CompileOptions, DslDoc, DslError, DslErrorKind as K, DslReport, Expr,
+    MAX_EXPRESSION_DEPTH, MAX_VARIABLE_NAME, MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget,
+    Progression, RepeatNode, ResolveError, StepEnd, StepNode, Trigger, Unit, Until, VarDecl,
+    VarValue, Workout, WorkoutNode, compile_workout, inline_var, parse_dsl, parse_dsl_report,
+    print_dsl, resolve_vars, var_values,
 };
 use proptest::prelude::*;
 use serde_json::Value;
@@ -1619,8 +1620,65 @@ fn depth(e: &Expr) -> usize {
     }
 }
 
+/// The nodes of `nodes` in pre-order.
+fn preorder(nodes: &[WorkoutNode]) -> Vec<&WorkoutNode> {
+    nodes
+        .iter()
+        .flat_map(|n| {
+            let below = match n {
+                WorkoutNode::Repeat(r) => preorder(&r.children),
+                WorkoutNode::Step(_) => Vec::new(),
+            };
+            std::iter::once(n).chain(below)
+        })
+        .collect()
+}
+/// A node's head as canonical printing writes it (ADR-0011 §2.3): a step without its label, a
+/// repeat's count and options without its label and body.
+fn printed_head(node: &WorkoutNode) -> String {
+    let mut bare = node.clone();
+    match &mut bare {
+        WorkoutNode::Step(s) => s.label = None,
+        WorkoutNode::Repeat(r) => r.label = None,
+    }
+    let text = print_dsl(&[], &[bare]);
+    match node {
+        WorkoutNode::Step(_) => text,
+        WorkoutNode::Repeat(_) => text[..text.find('(').expect("a body")].to_owned(),
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(256))]
+    /// ADR-0011 §5 "Spans": one span per node, in pre-order; each lies inside the text and is the
+    /// node's head, from its end token or count; the report's tree is `parse_dsl`'s.
+    #[test]
+    fn report_spans_are_each_nodes_head(doc in document()) {
+        let text = print(&doc);
+        let report = parse_dsl_report(&text, FTP, &mut {
+            let mut next = 0;
+            move || {
+                next += 1;
+                format!("n:{next}")
+            }
+        });
+        let DslReport::Parsed { nodes, vars, spans } = report else {
+            return Err(TestCaseError::fail(format!("does not parse\n{text}")));
+        };
+        let back = parse(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
+        prop_assert_eq!(&nodes, &back.nodes);
+        prop_assert_eq!(&vars, &back.vars);
+        let order = preorder(&nodes);
+        prop_assert_eq!(spans.len(), order.len(), "{}", text);
+        let units: Vec<u16> = text.encode_utf16().collect();
+        for (node, span) in order.into_iter().zip(&spans) {
+            prop_assert!(span.offset + span.length <= units.len(), "{:?}\n{}", span, text);
+            let head = String::from_utf16(&units[span.offset..span.offset + span.length])
+                .map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;
+            prop_assert_eq!(head, printed_head(node), "{}", text);
+        }
+    }
+
     #[test]
     fn documents_with_variables_round_trip(doc in document()) {
         let text = print(&doc);

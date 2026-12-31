@@ -26,7 +26,7 @@ async fn parsed(core: &Core, dsl: &str) -> (Vec<VarDecl>, Vec<WorkoutNode>) {
         .await
         .expect("parse_dsl answers")
     {
-        DslParse::Parsed { vars, nodes } => (vars, nodes),
+        DslParse::Parsed { vars, nodes, .. } => (vars, nodes),
         DslParse::Invalid { problem } => panic!("{dsl}: {problem:?}"),
     }
 }
@@ -511,5 +511,91 @@ async fn a_stored_workout_that_does_not_compile_is_an_error_row() {
             .unwrap()
             .iter()
             .all(|w| w.id != "workout-broken")
+    );
+}
+
+/// The text of each span of `d`'s nodes in its `dsl` (UTF-16 offsets).
+fn heads(d: &crank_core::WorkoutDetail) -> Vec<String> {
+    let units: Vec<u16> = d.dsl.encode_utf16().collect();
+    d.spans
+        .iter()
+        .map(|s| {
+            let (from, len) = (s.offset as usize, s.length as usize);
+            String::from_utf16(&units[from..from + len]).expect("a span on chars")
+        })
+        .collect()
+}
+
+/// ADR-0011 §2.3: `workout_get` answers the head span of each node in its text, as parsing that
+/// text answers them, for the built-ins and the rider's workouts; a target the athlete's FTP has
+/// since made implausible does not stop it (positions do not depend on the FTP), while the
+/// editor's own parse at that FTP still reports it.
+#[tokio::test(start_paused = true)]
+async fn workout_get_answers_each_nodes_span_in_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    core.athlete_set("ftp".into(), 250., None).await.unwrap();
+    for w in core.workouts_list().await.unwrap() {
+        let d = core.workout_get(w.id.clone()).await.unwrap();
+        let DslParse::Parsed { spans, .. } = core.parse_dsl(d.dsl.clone(), 250.).await.unwrap()
+        else {
+            panic!("{} reads back", w.id)
+        };
+        assert!(!d.spans.is_empty(), "{}", w.id);
+        assert_eq!(d.spans, spans, "{}", w.id);
+    }
+    let id = core
+        .workout_save(
+            None,
+            draft(
+                &core,
+                "Sets",
+                "$on = 1m\n\n\"Go 🚲\" 2m 70%, 3x[!last](\"On\" $on 120%, 1m 50%)",
+            )
+            .await,
+        )
+        .await
+        .unwrap();
+    let d = core.workout_get(id).await.unwrap();
+    assert_eq!(heads(&d), ["2m 70%", "3x[!last]", "$on 120%", "1m 50%"]);
+
+    let hard = core
+        .workout_save(None, draft(&core, "Hard", "5s 700w, 10m 50%").await)
+        .await
+        .unwrap();
+    core.athlete_set("ftp".into(), 170., None).await.unwrap();
+    let d = core.workout_get(hard).await.expect("opens");
+    assert_eq!(heads(&d), ["5s 700w", "10m 50%"]);
+    assert!(matches!(
+        core.parse_dsl(d.dsl.clone(), 170.).await.unwrap(),
+        DslParse::Invalid { .. }
+    ));
+}
+
+/// A tree that compiles can print to a text that does not read back (printing rounds to what
+/// the DSL writes: a 0.4 s step prints `0s`, which the parser refuses). `workout_get` still
+/// answers it, with no spans, so the editor and a ride (Ride.tsx reads `workout_get`) open it.
+#[tokio::test(start_paused = true)]
+async fn workout_get_answers_a_tree_whose_text_does_not_read_back_without_spans() {
+    use crank_domain::workout::{Num, StepEnd};
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path())).unwrap();
+    let mut d = draft(&core, "Blip", "1s 120%, 10m 50%").await;
+    let WorkoutNode::Step(s) = &mut d.nodes[0] else {
+        panic!("a step")
+    };
+    s.end = StepEnd::Time { s: Num::Lit(0.4) };
+    let id = core.workout_save(None, d).await.expect("it compiles");
+    let got = core.workout_get(id).await.expect("it loads");
+    assert!(got.dsl.starts_with("0s 120%"), "{}", got.dsl);
+    assert!(matches!(
+        core.parse_dsl(got.dsl.clone(), 250.).await.unwrap(),
+        DslParse::Invalid { .. }
+    ));
+    assert!(got.spans.is_empty());
+    assert_eq!(
+        got.compiled.blocks.len(),
+        2,
+        "its compiled view is answered"
     );
 }

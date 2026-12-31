@@ -163,12 +163,16 @@ async fn the_editor_parses_prints_and_compiles_drafts() {
     let core = Core::open(config(dir.path())).unwrap();
     let parse = |text: &str| core.parse_dsl(text.into(), 250.0);
 
-    let DslParse::Parsed { nodes, .. } = parse("\"Warm-up\" 90s 50%; 2x(1m 100%, 1m 50%)")
+    let DslParse::Parsed { nodes, spans, .. } = parse("\"Warm-up\" 90s 50%; 2x(1m 100%, 1m 50%)")
         .await
         .unwrap()
     else {
         panic!("parses");
     };
+    // Each node's head, in pre-order, in UTF-16 offsets (ADR-0011 §2.3): label excluded, a
+    // repeat's count without its body.
+    let span = |offset, length| crank_core::NodeSpan { offset, length };
+    assert_eq!(spans, [span(10, 7), span(19, 2), span(22, 7), span(31, 6)]);
     let ids = |nodes: &[crank_core::WorkoutNode]| {
         serde_json::to_value(nodes)
             .unwrap()
@@ -241,7 +245,8 @@ async fn the_editor_sees_values_pins_and_inlines() {
     let dir = tempfile::tempdir().unwrap();
     let core = Core::open(config(dir.path())).unwrap();
     let text = "$thr = 95%\n$on = 4m\n$rest = $on / 2\n\n\"Warm-up\" 10m ramp 45%-auto\n\"On\" $on $thr\n\"Off\" $rest 50%";
-    let DslParse::Parsed { nodes, vars } = core.parse_dsl(text.into(), 250.0).await.unwrap() else {
+    let DslParse::Parsed { nodes, vars, .. } = core.parse_dsl(text.into(), 250.0).await.unwrap()
+    else {
         panic!("parses");
     };
     let workout = Workout {

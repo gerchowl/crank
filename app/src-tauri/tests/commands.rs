@@ -410,9 +410,11 @@ async fn the_editor_commands_agree_with_the_library() {
             .unwrap();
         let wire = serde_json::to_value(&parsed).expect("serialisable");
         assert_eq!(wire["outcome"], "parsed", "{}", w.id);
-        let DslParse::Parsed { nodes, vars } = parsed else {
+        let DslParse::Parsed { nodes, vars, spans } = parsed else {
             unreachable!("tagged parsed")
         };
+        // The detail's spans are the ones the editor would read from its text (ADR-0011 §2.3).
+        assert_eq!(spans, d.spans, "{}", w.id);
         assert_eq!(
             cmd::print_dsl(core.clone(), vars, nodes).await.unwrap(),
             d.dsl,

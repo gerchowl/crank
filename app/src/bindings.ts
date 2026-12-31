@@ -574,7 +574,9 @@ nodes: WorkoutNode[];
  *  The text's variable declarations, in order (ADR-0008 §2.6); empty for a text
  *  without variables.
  */
-vars?: VarDecl[] } | 
+vars?: VarDecl[]; 
+/**  The head span of each node, in pre-order of `nodes` (ADR-0011 §2.3). */
+spans: NodeSpan[] } | 
 /**  The text does not parse. */
 { outcome: "invalid"; 
 /**  The first problem in the text. */
@@ -1088,6 +1090,19 @@ export type MmpPoint = {
 	startS: number,
 	/**  Every second of the window is self-paced (§2.3.2); only such a point feeds a fit. */
 	selfPaced: boolean,
+};
+
+/**
+ *  The UTF-16 span of a node's head in its text (ADR-0011 §2.3): a step from its end token to
+ *  its last attribute, its label excluded; a repeat its count and options, not its body. The
+ *  boundary owns this type: `crank-domain`'s `NodeSpan` holds `usize`, which TypeScript cannot
+ *  carry without precision loss, so it is converted with a checked cast, as `DslProblem`'s span.
+ */
+export type NodeSpan = {
+	/**  UTF-16 offset of the head in the text, as in JavaScript strings. */
+	offset: number,
+	/**  Its UTF-16 length. */
+	length: number,
 };
 
 /**
@@ -2080,6 +2095,13 @@ export type WorkoutDetail = {
 	compiled: CompiledView,
 	/**  One of crank's own workouts: read-only (`workout_save` and `workout_delete` refuse its id). */
 	builtin: boolean,
+	/**
+	 *  The head span of each node of `workout` in `dsl`, in pre-order (ADR-0011 §2.3): the
+	 *  editor opens with them, to place compile issues on their block. Empty for no nodes, and
+	 *  empty for a tree that compiles but whose printed `dsl` does not read back (a 0.4 s step
+	 *  prints `0s`): the core logs a WARN for it and the workout still loads.
+	 */
+	spans: NodeSpan[],
 };
 
 /**

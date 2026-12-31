@@ -8,11 +8,12 @@
 //! frozen one for `ride_load`. Its FTP, HR max, resting HR and weight are used; an HR-bearing step
 //! at an HR value that is not measured carries a warning naming it. A stored tree's own `ftp`
 //! (`workout.ftp_at_creation`) is informative only.
-use crate::dto::{CompiledView, WorkoutDetail, WorkoutDraft, WorkoutSummary};
+use crate::dto::{CompiledView, NodeSpan, WorkoutDetail, WorkoutDraft, WorkoutSummary};
 use crate::error::{ApiError, ErrorCode};
 use crank_domain::athlete::AthleteSnapshot;
 use crank_domain::workout::{
-    CompileOptions, CompiledWorkout, Severity, Workout, compile_workout, parse_dsl, print_dsl,
+    CompileOptions, CompiledWorkout, Severity, Workout, compile_workout, node_spans, parse_dsl,
+    print_dsl,
 };
 use crank_store::{Store, StoredWorkout, WorkoutTreeJson};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -236,10 +237,17 @@ impl Library {
         }
         Ok(out)
     }
-    /// One workout with its canonical text and compiled view, at `at`.
+    /// One workout with its canonical text, the head span of each node in that text (ADR-0011
+    /// §2.3) and its compiled view, at `at`.
+    ///
+    /// The spans never fail the load: a tree that compiles can print to a text that does not
+    /// read back, because printing rounds to what the DSL writes (docs/DSL.md, "round trips
+    /// require DSL-representable trees"; a 0.4 s step prints `0s`, which the parser refuses).
+    /// Such a workout is answered with no spans and a WARN log naming it, the parser's error
+    /// kind and its offset: the editor then places no issue on a block, and the ride still loads.
     ///
     /// # Errors
-    /// As [`Library::get`]; `Internal` if a block index exceeds `u32`.
+    /// As [`Library::get`]; `Internal` if a block index or a span exceeds `u32`.
     pub(crate) fn detail(
         &self,
         store: &Store,
@@ -247,8 +255,22 @@ impl Library {
         at: &CompileAt,
     ) -> Result<WorkoutDetail, ApiError> {
         let e = self.get(store, id, at)?;
+        let dsl = print_dsl(&e.workout.vars, &e.workout.nodes);
+        let spans = match node_spans(&dsl) {
+            Ok(spans) => NodeSpan::all(&spans)?,
+            Err(err) => {
+                tracing::warn!(
+                    workout = %id,
+                    kind = ?err.kind,
+                    offset = err.offset,
+                    "the workout's printed text does not read back: answered without spans"
+                );
+                Vec::new()
+            }
+        };
         Ok(WorkoutDetail {
-            dsl: print_dsl(&e.workout.vars, &e.workout.nodes),
+            spans,
+            dsl,
             compiled: CompiledView::new(&e.compiled, at.ftp, &e.workout.vars)?,
             workout: e.workout,
             builtin: e.builtin,

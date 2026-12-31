@@ -697,6 +697,8 @@ export function installRide(over: Partial<RideWorld> = {}, ui: UiOptions = {}) {
             ftpW: 250,
             vars: [],
           },
+          // No nodes, so no spans (library.rs `Library::detail`).
+          spans: [],
         } as unknown as WorkoutDetail;
       }
       default:

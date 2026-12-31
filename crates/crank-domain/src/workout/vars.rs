@@ -6,6 +6,7 @@
 //! checks are exact comparisons. A value is rounded only where a block uses it, to the
 //! printer's precision for that position, and converted to `f64` by reading the rounded decimal
 //! with the DSL's own number parser.
+use super::dsl::vocab::{DURATION_UNITS, PCT, WATTS};
 use super::dsl::{format_duration, number, parse_duration_word};
 use super::{
     MAX_NESTING_DEPTH, PowerTarget, Progression, RepeatNode, StepEnd, StepNode, Trigger, Until,
@@ -373,14 +374,14 @@ pub(crate) fn duration_seconds(word: &str) -> Option<Result<Rational, ArithError
     parse_duration_word(word)?;
     let mut rest = word;
     let mut total: i128 = 0;
-    for (unit, scale) in [('h', 3600), ('m', 60), ('s', 1)] {
+    for (unit, scale) in DURATION_UNITS {
         if let Some((n, tail)) = rest.split_once(unit) {
             let Some(Ok(n)) = decimal(n) else {
                 return Some(Err(ArithError::Overflow));
             };
             let Some(t) = n
                 .to_integer()
-                .checked_mul(scale)
+                .checked_mul(i128::from(scale))
                 .and_then(|p| total.checked_add(p))
             else {
                 return Some(Err(ArithError::Overflow));
@@ -1049,8 +1050,8 @@ fn print_expr_into(e: &Expr, out: &mut String) {
                     out.push_str(value);
                 }
                 match unit {
-                    Unit::Pct => out.push('%'),
-                    Unit::Watts => out.push('w'),
+                    Unit::Pct => out.push_str(PCT),
+                    Unit::Watts => out.push_str(WATTS),
                     _ => {}
                 }
             }

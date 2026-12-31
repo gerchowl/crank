@@ -4,11 +4,133 @@ use super::vars::{
 };
 use super::{
     Cadence, DslDoc, DslError, DslErrorKind, Expr, MAX_EXPRESSION_DEPTH, MAX_VARIABLE_NAME,
-    MAX_VARIABLES, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode, StepEnd, StepNode,
-    Trigger, Unit, Until, VarDecl, WorkoutNode,
+    MAX_VARIABLES, NodeSpan, Num, OnUnreachable, Op, PowerTarget, Progression, RepeatNode, StepEnd,
+    StepNode, Trigger, Unit, Until, VarDecl, WorkoutNode,
 };
 /// Maximum number of enclosing repeats accepted from untrusted text.
 pub const MAX_NESTING_DEPTH: usize = 32;
+/// The words of the DSL, one table per position (ADR-0011 §2.5). The parser matches its
+/// keywords and units against these tables, case-insensitively, and the editor's suggestions
+/// and completion read the same ones, so a keyword cannot exist in one and not the others.
+/// Every entry is written in lower case, as canonical printing writes it.
+///
+/// Canonical printing writes the same entries, so each word is spelled in this module alone.
+/// A table of one kind of word that the parser and the printer dispatch over carries what each
+/// entry means (`DURATION_UNITS`' seconds, `TARGET_UNITS`' target, `PROGRESSION_UNITS`' unit,
+/// `RECOVERY_FLAGS`' policy) and both read it by that meaning; a table derived from another is
+/// built from it (`END_UNITS` from `DURATION_UNITS`); the other tables are made of the named
+/// words that the parser and the printer read.
+pub mod vocab {
+    use super::{OnUnreachable, Unit};
+    /// The step end that waits for the rider's lap button: `lap 50%`.
+    pub const LAP: &str = "lap";
+    /// The prefix of a heart-rate recovery end, `hr<140 2m..4m`.
+    pub const HR_BELOW: &str = "hr<";
+    /// Step ends written as a keyword (`lap`) or a keyword prefix (`hr<140`).
+    pub const END_KEYWORDS: [&str; 2] = [LAP, HR_BELOW];
+    /// The unit of a step that ends after an amount of work: `10kj`.
+    pub const KJ: &str = "kj";
+    /// The duration units, with their length in seconds, in the order a duration writes them
+    /// (`1h30m`, `1m30s`): the parser, the exact seconds of a declaration and the printer read
+    /// this table.
+    pub const DURATION_UNITS: [(&str, u32); 3] = [("h", 3600), ("m", 60), ("s", 1)];
+    /// Units after a number at a step's end: the durations' (from [`DURATION_UNITS`]) and kJ.
+    pub const END_UNITS: [&str; 4] = [
+        DURATION_UNITS[0].0,
+        DURATION_UNITS[1].0,
+        DURATION_UNITS[2].0,
+        KJ,
+    ];
+    /// A ramp between two powers: `ramp 50-75%`.
+    pub const RAMP: &str = "ramp";
+    /// A step without a power target (the trainer does not hold one): `5m free`.
+    pub const FREE: &str = "free";
+    /// Power targets written as a keyword.
+    pub const TARGET_KEYWORDS: [&str; 2] = [RAMP, FREE];
+    /// Percent of FTP: `95%`, and a range's or a ramp's ends (`50-75%`).
+    pub const PCT: &str = "%";
+    /// Watts: `250w`.
+    pub const WATTS: &str = "w";
+    /// A heart-rate target: `140bpm`.
+    pub const BPM: &str = "bpm";
+    /// What a number with a [`TARGET_UNITS`] unit targets.
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum TargetUnit {
+        /// Percent of FTP, a decimal: `92.5%`.
+        Pct,
+        /// Watts, a whole number: `250w`.
+        Watts,
+        /// Beats per minute, a whole number: `140bpm`.
+        Bpm,
+    }
+    impl TargetUnit {
+        /// Whether the number before this unit may have a fraction (`92.5%`; not `250.5w`).
+        #[must_use]
+        pub const fn decimal(self) -> bool {
+            matches!(self, Self::Pct)
+        }
+        /// This unit's word in [`TARGET_UNITS`].
+        #[must_use]
+        pub fn word(self) -> &'static str {
+            TARGET_UNITS
+                .iter()
+                .find(|(_, u)| *u == self)
+                .map_or("", |(w, _)| w)
+        }
+    }
+    /// Units after a number at a step's target, with what each targets; the parser matches a
+    /// target number against this table and the printer writes its unit from it.
+    pub const TARGET_UNITS: [(&str, TargetUnit); 3] = [
+        (PCT, TargetUnit::Pct),
+        (WATTS, TargetUnit::Watts),
+        (BPM, TargetUnit::Bpm),
+    ];
+    /// Cadence: `90rpm`, `85-95rpm`.
+    pub const RPM: &str = "rpm";
+    /// Units of a step's cadence.
+    pub const CADENCE_UNITS: [&str; 1] = [RPM];
+    /// The flags of an `hr<` recovery step, with what each does when the heart rate is not
+    /// reached (the default `!lower` first, which canonical printing leaves out); the parser
+    /// matches a flag against this table and the printer writes it from it.
+    pub const RECOVERY_FLAGS: [(&str, OnUnreachable); 3] = [
+        ("!lower", OnUnreachable::LowerPower),
+        ("!cap", OnUnreachable::Cap),
+        ("!coach", OnUnreachable::AskCoach),
+    ];
+    /// A ramp end the compiler pins to its neighbour (ADR-0008 §2.1): `ramp auto-75%`.
+    pub const AUTO: &str = "auto";
+    /// Keywords that stand for a ramp end.
+    pub const RAMP_ENDS: [&str; 1] = [AUTO];
+    /// The repeat option that drops the last repetition's final rest: `3x[!last](…)`.
+    pub const SKIP_LAST: &str = "!last";
+    /// Repeat options written as a keyword.
+    pub const REPEAT_FLAGS: [&str; 1] = [SKIP_LAST];
+    /// A ranged repeat's end condition, the prefix of `hr>=170` (ADR-0010 §2.3).
+    pub const HR_AT_LEAST: &str = "hr>=";
+    /// End conditions of a ranged repeat's options.
+    pub const REPEAT_TRIGGERS: [&str; 1] = [HR_AT_LEAST];
+    /// Units of a repeat's progression after a sign and a number (`+5w`, `-2%`), with the
+    /// unit each adds per repetition, in the order canonical printing writes them; the parser
+    /// matches an option against this table and the printer writes it from it.
+    pub const PROGRESSION_UNITS: [(&str, Unit); 2] = [(WATTS, Unit::Watts), (PCT, Unit::Pct)];
+    /// The mark of a repeat after its count: `3x(…)`, `$n x(…)`.
+    pub const REPEAT_MARK: &str = "x";
+    /// The separator of a rep range's two ends: `3..10x[hr>=170](…)` (ADR-0010 §2.3), and of
+    /// an `hr<` step's two durations (`2m..4m`).
+    pub const RANGE_MARK: &str = "..";
+}
+use vocab::{
+    AUTO, CADENCE_UNITS, DURATION_UNITS, FREE, HR_AT_LEAST, HR_BELOW, KJ, LAP, PCT,
+    PROGRESSION_UNITS, RAMP, RANGE_MARK, RECOVERY_FLAGS, REPEAT_MARK, RPM, SKIP_LAST, TARGET_UNITS,
+    TargetUnit, WATTS,
+};
+/// `s` without its case-insensitive suffix `mark`, if it ends with it.
+fn strip_mark<'a>(s: &'a str, mark: &str) -> Option<&'a str> {
+    let cut = s.len().checked_sub(mark.len())?;
+    s.get(cut..)
+        .filter(|tail| tail.eq_ignore_ascii_case(mark))
+        .map(|_| &s[..cut])
+}
 // The route grade-profile grammar (ADR-0005 §2.2.5) shares this lexer and its number rules.
 #[derive(Clone)]
 pub(crate) struct Token {
@@ -163,19 +285,26 @@ pub(crate) fn lex(src: &str) -> Result<Vec<Token>, DslError> {
 fn is_numeric_token(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     if let Some(body) = lower.strip_prefix(['+', '-']) {
-        let digits = body.strip_suffix(['w', '%']).unwrap_or("");
+        let digits = PROGRESSION_UNITS
+            .iter()
+            .find_map(|(unit, _)| body.strip_suffix(unit))
+            .unwrap_or("");
         return digits.starts_with(|c: char| c.is_ascii_digit())
             && digits.chars().all(|c| c.is_ascii_digit() || c == '.');
     }
-    let body = lower.strip_prefix("hr<").unwrap_or(&lower);
-    let body = ["kj", "bpm", "rpm", "x", "w", "%"]
-        .iter()
+    let body = lower.strip_prefix(HR_BELOW).unwrap_or(&lower);
+    let body = [KJ, REPEAT_MARK]
+        .into_iter()
+        .chain(TARGET_UNITS.map(|(unit, _)| unit))
+        .chain(CADENCE_UNITS)
         .find_map(|unit| body.strip_suffix(unit))
         .unwrap_or(body);
     body.starts_with(|c: char| c.is_ascii_digit())
-        && body
-            .chars()
-            .all(|c| c.is_ascii_digit() || matches!(c, '.' | '-' | 'h' | 'm' | 's'))
+        && body.chars().all(|c| {
+            c.is_ascii_digit()
+                || matches!(c, '.' | '-')
+                || DURATION_UNITS.iter().any(|(unit, _)| unit.contains(c))
+        })
 }
 pub(crate) fn number(s: &str, decimal: bool) -> Option<f64> {
     let mut parts = s.split('.');
@@ -203,9 +332,9 @@ pub fn parse_duration_word(word: &str) -> Option<f64> {
     let word = word.to_ascii_lowercase();
     let mut rest = word.as_str();
     let mut total = 0.0;
-    for (unit, scale) in [('h', 3600.0), ('m', 60.0), ('s', 1.0)] {
+    for (unit, scale) in DURATION_UNITS {
         if let Some((n, tail)) = rest.split_once(unit) {
-            total += number(n, false)? * scale;
+            total += number(n, false)? * f64::from(scale);
             rest = tail;
         }
     }
@@ -215,10 +344,13 @@ struct Parser<'a> {
     ids: &'a mut dyn FnMut() -> String,
     tokens: Vec<Token>,
     i: usize,
-    ftp: f64,
+    /// The reference FTP of the implausible-power check; `None` reads without that check.
+    ftp: Option<f64>,
     /// Declarations so far, with their values.
     decls: Vec<VarDecl>,
     env: Env,
+    /// The head span of each node read so far, in pre-order (ADR-0011 §2.3).
+    spans: Vec<NodeSpan>,
 }
 /// An expression as read: its tree, its value and its tree depth.
 struct Read {
@@ -253,11 +385,10 @@ impl RangeHead {
 /// each end is digits or a `$` word (ADR-0010 §2.3). `None` for any other word, which keeps
 /// today's meaning (a step's end, or its error).
 fn range_parts(word: &str) -> Option<(&str, &str)> {
-    let (lo, hi) = word.split_once("..")?;
+    let (lo, hi) = word.split_once(RANGE_MARK)?;
     let end =
         |p: &str| p.starts_with('$') || (!p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
-    let bare = hi
-        .strip_suffix(['x', 'X'])
+    let bare = strip_mark(hi, REPEAT_MARK)
         .filter(|h| !h.starts_with('$'))
         .unwrap_or(hi);
     (end(lo) && end(bare)).then_some((lo, hi))
@@ -310,9 +441,6 @@ fn arith_kind(e: ArithError) -> DslErrorKind {
         ArithError::Units { op: Op::Div, .. } => DslErrorKind::InvalidQuotient,
     }
 }
-/// `NUMBER "%"` on its own (`60%`), as a % FTP value.
-/// The keyword of a pinned ramp end (ADR-0008 §2.1), printed lower case.
-const AUTO: &str = "auto";
 /// The bytes of an `auto` in a target word outside `ramp`: the whole word, or one side of
 /// its `-` (`auto-80%`), which a ramp alone may hold.
 fn auto_part(word: &str) -> Option<(usize, usize)> {
@@ -344,8 +472,25 @@ fn unknown_word(a: &Token) -> DslError {
         format!("Unknown token '{}'", a.text),
     )
 }
+/// The field of `p` that a progression in `unit` (a [`PROGRESSION_UNITS`] entry) sets.
+fn per_rep(p: &Progression, unit: Unit) -> Option<&Option<Num>> {
+    match unit {
+        Unit::Watts => Some(&p.watts_per_rep),
+        Unit::Pct => Some(&p.pct_per_rep),
+        Unit::Seconds | Unit::Number => None,
+    }
+}
+/// [`per_rep`], to set.
+fn per_rep_mut(p: &mut Progression, unit: Unit) -> Option<&mut Option<Num>> {
+    match unit {
+        Unit::Watts => Some(&mut p.watts_per_rep),
+        Unit::Pct => Some(&mut p.pct_per_rep),
+        Unit::Seconds | Unit::Number => None,
+    }
+}
+/// `NUMBER "%"` on its own (`60%`), as a % FTP value.
 fn pct_literal(text: &str) -> Option<f64> {
-    suffix(&text.to_ascii_lowercase(), "%", true)
+    suffix(&text.to_ascii_lowercase(), PCT, true)
 }
 impl Parser<'_> {
     fn peek(&self) -> &Token {
@@ -357,6 +502,14 @@ impl Parser<'_> {
             self.i += 1;
         }
         t
+    }
+    /// The span from `start` (a UTF-16 offset) to the end of the last word read.
+    fn span_from(&self, start: usize) -> NodeSpan {
+        let last = &self.tokens[self.i.saturating_sub(1)];
+        NodeSpan {
+            offset: start,
+            length: (last.offset + last.length).saturating_sub(start),
+        }
     }
     /// Whether the next word starts a declaration: `$name =`, or a `$` word holding `=`.
     fn at_declaration(&self) -> bool {
@@ -445,7 +598,11 @@ impl Parser<'_> {
         if let Some(head) = self.repeat_head(&t, depth)? {
             self.repeat(head, &t, label, depth).map(WorkoutNode::Repeat)
         } else {
-            self.step(&t, label).map(WorkoutNode::Step)
+            let step = self.step(&t, label)?;
+            // A step has no children, so its span comes right after its parent's: pre-order.
+            let span = self.span_from(t.offset);
+            self.spans.push(span);
+            Ok(WorkoutNode::Step(step))
         }
     }
     /// A repeat's count and the words that wrote it: `3x`, or `$n x` (two words, ADR-0008
@@ -457,7 +614,7 @@ impl Parser<'_> {
             Self::nesting(t, depth)?;
             return self.range_head(t, lo, hi).map(Some);
         }
-        if let Some(count) = suffix(&t.text.to_ascii_lowercase(), "x", false) {
+        if let Some(count) = suffix(&t.text.to_ascii_lowercase(), REPEAT_MARK, false) {
             Self::nesting(t, depth)?;
             if count < 1.0 {
                 return Err(t.error(
@@ -473,7 +630,7 @@ impl Parser<'_> {
         }
         if t.text.starts_with('$')
             && self.peek().kind == 'w'
-            && self.peek().text.eq_ignore_ascii_case("x")
+            && self.peek().text.eq_ignore_ascii_case(REPEAT_MARK)
         {
             Self::nesting(t, depth)?;
             let count = self.use_var(t, 0, t.text.len(), Slot::Count)?;
@@ -515,9 +672,9 @@ impl Parser<'_> {
     /// A rep range `lo..hi` (the word `t`, ADR-0010 §2.3): `x` glued after a number upper end,
     /// spaced after a variable one, as for a count (ADR-0008 §2.9); `1 ≤ min < max`.
     fn range_head(&mut self, t: &Token, lo: &str, hi: &str) -> Result<Head, DslError> {
-        let spaced = self.peek().kind == 'w' && self.peek().text.eq_ignore_ascii_case("x");
+        let spaced = self.peek().kind == 'w' && self.peek().text.eq_ignore_ascii_case(REPEAT_MARK);
         let hi_start = t.text.len() - hi.len();
-        let (hi, glued) = match hi.strip_suffix(['x', 'X']) {
+        let (hi, glued) = match strip_mark(hi, REPEAT_MARK) {
             Some(h) if !hi.starts_with('$') => (h, true),
             _ => (hi, false),
         };
@@ -617,6 +774,9 @@ impl Parser<'_> {
                 trigger,
             });
         }
+        // The head, count and options, is read: its span goes before its children's.
+        let span = self.span_from(t.offset);
+        self.spans.push(span);
         let open = self.next();
         if open.kind != '(' {
             return Err(open.error(
@@ -720,11 +880,14 @@ impl Parser<'_> {
                 };
                 Some(factor * suffix(tail, unit, true)?)
             };
-            if let Some(w) = signed("w") {
-                prog.watts_per_rep = Some(Num::Lit(w));
-            } else if let Some(p) = signed("%") {
-                prog.pct_per_rep = Some(Num::Lit(p));
-            } else if x == "!last" {
+            let step = PROGRESSION_UNITS
+                .iter()
+                .find_map(|&(word, unit)| Some((unit, signed(word)?)));
+            if let Some((field, v)) =
+                step.and_then(|(unit, v)| Some((per_rep_mut(&mut prog, unit)?, v)))
+            {
+                *field = Some(Num::Lit(v));
+            } else if x == SKIP_LAST {
                 node.skip_last_rest = Some(true);
             } else {
                 return Err(o.error(
@@ -741,7 +904,7 @@ impl Parser<'_> {
     /// A repeat option that is an end condition, `hr>=N` or `hr>=$v` (ADR-0010 §2.3); `None`
     /// for any other word.
     fn trigger(&self, o: &Token) -> Result<Option<Trigger>, DslError> {
-        const HR: &str = "hr>=";
+        const HR: &str = HR_AT_LEAST;
         if !o
             .text
             .get(..HR.len())
@@ -785,15 +948,15 @@ impl Parser<'_> {
                 Ok(StepEnd::Time { s: Num::Lit(s) })
             };
         }
-        if let Some(kj) = suffix(&w, "kj", true) {
+        if let Some(kj) = suffix(&w, KJ, true) {
             return Ok(StepEnd::Kj { kj });
         }
-        if w == "lap" {
+        if w == LAP {
             return Ok(StepEnd::Lap);
         }
-        if let Some(target_bpm) = w.strip_prefix("hr<").and_then(|s| number(s, false)) {
+        if let Some(target_bpm) = w.strip_prefix(HR_BELOW).and_then(|s| number(s, false)) {
             let rt = self.peek().clone();
-            let bounds = match rt.text.split_once("..").filter(|_| rt.kind == 'w') {
+            let bounds = match rt.text.split_once(RANGE_MARK).filter(|_| rt.kind == 'w') {
                 Some((lo, hi)) => {
                     let lo = self.bound(&rt, 0, lo)?;
                     let hi = self.bound(&rt, rt.text.len() - hi.len(), hi)?;
@@ -1273,14 +1436,14 @@ impl Parser<'_> {
             });
         }
         let lower = body.to_ascii_lowercase();
-        let unit_lit = |unit: char| {
+        let unit_lit = |unit: &str| {
             lower
                 .strip_suffix(unit)
                 .and_then(|n| decimal(n).map(|r| (canonical_decimal(n), r)))
         };
-        let (unit, (text, r)) = if let Some(l) = unit_lit('%') {
+        let (unit, (text, r)) = if let Some(l) = unit_lit(PCT) {
             (Unit::Pct, l)
-        } else if let Some(l) = unit_lit('w') {
+        } else if let Some(l) = unit_lit(WATTS) {
             (Unit::Watts, l)
         } else if let Some(r) = duration_seconds(&lower) {
             let text = r
@@ -1302,7 +1465,7 @@ impl Parser<'_> {
     /// The ends after `ramp` (the token `a`): today's `45-75%`, or the variable form.
     fn ramp(&mut self, a: &Token) -> Result<(PowerTarget, Token), DslError> {
         let r = self.next();
-        let pt = if let Some((from, to)) = range(&r.text, "%", true).filter(|_| r.kind == 'w') {
+        let pt = if let Some((from, to)) = range(&r.text, PCT, true).filter(|_| r.kind == 'w') {
             PowerTarget::Ramp {
                 from: Num::Lit(from),
                 to: Num::Lit(to),
@@ -1327,13 +1490,13 @@ impl Parser<'_> {
         while self.peek().kind == 'w' {
             let a = self.next();
             let x = a.text.to_ascii_lowercase();
-            let pt = if x == "ramp" {
+            let pt = if x == RAMP {
                 let (pt, r) = self.ramp(&a)?;
                 target_tok = r;
                 pt
             } else if a.text.contains('$') {
                 self.var_target(&a)?
-            } else if let Some((lo, hi)) = range(&x, "%", true) {
+            } else if let Some((lo, hi)) = range(&x, PCT, true) {
                 if lo > hi {
                     return Err(a.error(
                         DslErrorKind::ReversedPowerRange,
@@ -1344,20 +1507,23 @@ impl Parser<'_> {
                     lo: Num::Lit(lo),
                     hi: Num::Lit(hi),
                 }
-            } else if let Some(value) = suffix(&x, "%", true) {
-                PowerTarget::PctFtp {
-                    value: Num::Lit(value),
+            } else if let Some((unit, value)) = TARGET_UNITS
+                .iter()
+                .find_map(|&(word, unit)| Some((unit, suffix(&x, word, unit.decimal())?)))
+            {
+                match unit {
+                    TargetUnit::Pct => PowerTarget::PctFtp {
+                        value: Num::Lit(value),
+                    },
+                    TargetUnit::Watts => PowerTarget::Watts {
+                        value: Num::Lit(value),
+                    },
+                    TargetUnit::Bpm => PowerTarget::Hr { bpm: value },
                 }
-            } else if let Some(value) = suffix(&x, "w", false) {
-                PowerTarget::Watts {
-                    value: Num::Lit(value),
-                }
-            } else if let Some(bpm) = suffix(&x, "bpm", false) {
-                PowerTarget::Hr { bpm }
-            } else if x == "free" {
+            } else if x == FREE {
                 PowerTarget::Free
             } else if let Some((lo, hi)) =
-                range(&x, "rpm", false).or_else(|| suffix(&x, "rpm", false).map(|n| (n, n)))
+                range(&x, RPM, false).or_else(|| suffix(&x, RPM, false).map(|n| (n, n)))
             {
                 if cadence.is_some() {
                     return Err(a.error(DslErrorKind::DuplicateCadence, "Duplicate cadence"));
@@ -1370,18 +1536,14 @@ impl Parser<'_> {
                 }
                 cadence = Some(Cadence { lo, hi });
                 continue;
-            } else if matches!(x.as_str(), "!cap" | "!lower" | "!coach") {
+            } else if let Some(&(_, flag)) = RECOVERY_FLAGS.iter().find(|(word, _)| x == *word) {
                 let StepEnd::HrRecovery { on_unreachable, .. } = &mut end else {
                     return Err(a.error(
                         DslErrorKind::RecoveryFlagNotApplicable,
                         format!("'{}' only applies to hr< recovery steps", a.text),
                     ));
                 };
-                *on_unreachable = match x.as_str() {
-                    "!cap" => OnUnreachable::Cap,
-                    "!coach" => OnUnreachable::AskCoach,
-                    _ => OnUnreachable::LowerPower,
-                };
+                *on_unreachable = flag;
                 continue;
             } else if let Some(pt) = self.pair(&a, false)? {
                 // `60%-80%`: refused by `pair` with the spelling to use.
@@ -1390,10 +1552,10 @@ impl Parser<'_> {
                 return Err(unknown_word(&a));
             };
             if target.is_some() {
-                return Err(if x == "ramp" { &target_tok } else { &a }
+                return Err(if x == RAMP { &target_tok } else { &a }
                     .error(DslErrorKind::DuplicatePowerTarget, "Duplicate power target"));
             }
-            if x != "ramp" {
+            if x != RAMP {
                 target_tok = a;
             }
             target = Some(pt);
@@ -1404,7 +1566,9 @@ impl Parser<'_> {
                 "Missing power target (e.g. 120%, 250w, 50-75%, ramp 50-75%, 140bpm, free)",
             )
         })?;
-        let pct = vars::max_pct(&self.resolved(&target), self.ftp);
+        let pct = self
+            .ftp
+            .map_or(0.0, |ftp| vars::max_pct(&self.resolved(&target), ftp));
         if pct > 400.0 {
             return Err(target_tok.error(
                 DslErrorKind::ImplausiblePower { pct },
@@ -1436,6 +1600,16 @@ pub fn parse_dsl(
     ftp: f64,
     ids: &mut impl FnMut() -> String,
 ) -> Result<DslDoc, DslError> {
+    parse_with_spans(text, Some(ftp), ids).map(|(doc, _)| doc)
+}
+/// [`parse_dsl`] with the head span of each node, in pre-order (ADR-0011 §2.3): the one parser
+/// `parse_dsl`, [`super::parse_dsl_report`] and [`super::node_spans`] run. With `ftp` `None`
+/// the implausible-power check, the one check that depends on the FTP, is not made.
+pub(crate) fn parse_with_spans(
+    text: &str,
+    ftp: Option<f64>,
+    ids: &mut impl FnMut() -> String,
+) -> Result<(DslDoc, Vec<NodeSpan>), DslError> {
     let mut p = Parser {
         ids,
         tokens: lex(text)?,
@@ -1443,12 +1617,16 @@ pub fn parse_dsl(
         ftp,
         decls: Vec::new(),
         env: Env::default(),
+        spans: Vec::new(),
     };
     let nodes = p.seq(None, 0)?;
-    Ok(DslDoc {
-        vars: p.decls,
-        nodes,
-    })
+    Ok((
+        DslDoc {
+            vars: p.decls,
+            nodes,
+        },
+        p.spans,
+    ))
 }
 // Math.round breaks ties towards positive infinity. Adding 0.5 first loses
 // precision immediately below a half-integer (and for large integers).
@@ -1473,17 +1651,15 @@ pub fn format_duration(s: f64) -> String {
         return "0s".into();
     }
     let mut text = String::new();
-    for (n, unit) in [
-        (s / 3600.0).floor(),
-        ((s % 3600.0) / 60.0).floor(),
-        s % 60.0,
-    ]
-    .into_iter()
-    .zip(['h', 'm', 's'])
-    .filter(|(n, _)| *n > 0.0)
-    {
-        text.push_str(&n.to_string());
-        text.push(unit);
+    let mut rest = s;
+    for (unit, scale) in DURATION_UNITS {
+        let scale = f64::from(scale);
+        let n = (rest / scale).floor();
+        rest %= scale;
+        if n > 0.0 {
+            text.push_str(&n.to_string());
+            text.push_str(unit);
+        }
     }
     text
 }
@@ -1512,30 +1688,34 @@ fn num_text(n: &Num, lit: impl Fn(f64) -> String) -> String {
 /// Two % FTP ends: today's `lo-hi%` for two numbers, else each number with its own `%`.
 fn pct_pair(a: &Num, b: &Num) -> String {
     if let (Num::Lit(a), Num::Lit(b)) = (a, b) {
-        format!("{}-{}%", fmt_num(*a), fmt_num(*b))
+        format!("{}-{}{PCT}", fmt_num(*a), fmt_num(*b))
     } else {
-        let end = |n: &Num| num_text(n, |v| format!("{}%", fmt_num(v)));
+        let end = |n: &Num| num_text(n, |v| format!("{}{PCT}", fmt_num(v)));
         format!("{}-{}", end(a), end(b))
     }
 }
 /// A step's target as the DSL writes it (`120%`, `ramp auto-40%`).
 pub(crate) fn print_target(t: &PowerTarget) -> String {
     match t {
-        PowerTarget::PctFtp { value } => num_text(value, |v| format!("{}%", fmt_num(v))),
-        PowerTarget::Watts { value } => num_text(value, |v| format!("{}w", fmt_whole(v))),
+        PowerTarget::PctFtp { value } => num_text(value, |v| {
+            format!("{}{}", fmt_num(v), TargetUnit::Pct.word())
+        }),
+        PowerTarget::Watts { value } => num_text(value, |v| {
+            format!("{}{}", fmt_whole(v), TargetUnit::Watts.word())
+        }),
         PowerTarget::Range { lo, hi } => pct_pair(lo, hi),
-        PowerTarget::Ramp { from, to } => format!("ramp {}", pct_pair(from, to)),
+        PowerTarget::Ramp { from, to } => format!("{RAMP} {}", pct_pair(from, to)),
         PowerTarget::AutoRamp { from, to } => {
             let end = |n: &Option<Num>| {
                 n.as_ref().map_or_else(
                     || AUTO.to_owned(),
-                    |n| num_text(n, |v| format!("{}%", fmt_num(v))),
+                    |n| num_text(n, |v| format!("{}{PCT}", fmt_num(v))),
                 )
             };
-            format!("ramp {}-{}", end(from), end(to))
+            format!("{RAMP} {}-{}", end(from), end(to))
         }
-        PowerTarget::Hr { bpm } => format!("{}bpm", fmt_whole(*bpm)),
-        PowerTarget::Free => "free".into(),
+        PowerTarget::Hr { bpm } => format!("{}{}", fmt_whole(*bpm), TargetUnit::Bpm.word()),
+        PowerTarget::Free => FREE.into(),
     }
 }
 pub(crate) fn print_node(node: &WorkoutNode) -> String {
@@ -1550,7 +1730,10 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
         WorkoutNode::Repeat(n) => {
             let mut opts = Vec::new();
             if let Some(p) = &n.progression {
-                for (value, unit) in [(&p.watts_per_rep, 'w'), (&p.pct_per_rep, '%')] {
+                for (unit, value) in PROGRESSION_UNITS
+                    .iter()
+                    .filter_map(|&(unit, kind)| Some((unit, per_rep(p, kind)?)))
+                {
                     match value {
                         Some(Num::Lit(v)) => opts.push(format!(
                             "{}{}{unit}",
@@ -1563,11 +1746,11 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
                 }
             }
             if n.skip_last_rest == Some(true) {
-                opts.push("!last".into());
+                opts.push(SKIP_LAST.into());
             }
             if let Some(u) = &n.until {
                 let Trigger::HrAtLeast { bpm } = &u.trigger;
-                opts.insert(0, format!("hr>={}", num_text(bpm, fmt_whole)));
+                opts.insert(0, format!("{HR_AT_LEAST}{}", num_text(bpm, fmt_whole)));
             }
             let options = if opts.is_empty() {
                 String::new()
@@ -1575,11 +1758,11 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
                 format!("[{}]", opts.join(", "))
             };
             let min = n.until.as_ref().map_or_else(String::new, |u| {
-                format!("{}..", num_text(&u.min, |c| c.to_string()))
+                format!("{}{RANGE_MARK}", num_text(&u.min, |c| c.to_string()))
             });
             let count = match &n.count {
-                Num::Lit(c) => format!("{min}{c}x"),
-                Num::Var { var } => format!("{min}${var} x"),
+                Num::Lit(c) => format!("{min}{c}{REPEAT_MARK}"),
+                Num::Var { var } => format!("{min}${var} {REPEAT_MARK}"),
             };
             format!(
                 "{label}{count}{options}({})",
@@ -1591,24 +1774,27 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
             )
         }
         WorkoutNode::Step(n) => {
-            let mut flag = "";
+            let mut flag = String::new();
             let end = match &n.end {
                 StepEnd::Time { s } => num_text(s, format_duration),
-                StepEnd::Kj { kj } => format!("{}kj", fmt_num(*kj)),
-                StepEnd::Lap => "lap".into(),
+                StepEnd::Kj { kj } => format!("{}{KJ}", fmt_num(*kj)),
+                StepEnd::Lap => LAP.into(),
                 StepEnd::HrRecovery {
                     target_bpm,
                     min_s,
                     max_s,
                     on_unreachable,
                 } => {
-                    flag = match on_unreachable {
-                        OnUnreachable::Cap => " !cap",
-                        OnUnreachable::AskCoach => " !coach",
-                        OnUnreachable::LowerPower => "",
-                    };
+                    // The default policy, the table's first flag, is not written.
+                    if let Some((word, _)) = RECOVERY_FLAGS
+                        .iter()
+                        .skip(1)
+                        .find(|(_, policy)| policy == on_unreachable)
+                    {
+                        flag = format!(" {word}");
+                    }
                     format!(
-                        "hr<{} {}..{}",
+                        "{HR_BELOW}{} {}{RANGE_MARK}{}",
                         fmt_whole(*target_bpm),
                         num_text(min_s, format_duration),
                         num_text(max_s, format_duration)
@@ -1618,9 +1804,9 @@ pub(crate) fn print_node(node: &WorkoutNode) -> String {
             let target = print_target(&n.target);
             let cad = n.cadence.as_ref().map_or_else(String::new, |c| {
                 if c.lo.partial_cmp(&c.hi) == Some(std::cmp::Ordering::Equal) {
-                    format!(" {}rpm", c.lo + 0.0)
+                    format!(" {}{RPM}", c.lo + 0.0)
                 } else {
-                    format!(" {}-{}rpm", c.lo + 0.0, c.hi + 0.0)
+                    format!(" {}-{}{RPM}", c.lo + 0.0, c.hi + 0.0)
                 }
             });
             format!("{label}{end} {target}{cad}{flag}")
