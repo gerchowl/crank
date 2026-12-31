@@ -561,6 +561,58 @@ export type Distance = {
 	excludedS: number,
 };
 
+/**  A replacement of a UTF-16 span of the text as parsed (ADR-0011 §2.3): length 0 inserts. */
+export type DslEdit = {
+	/**  UTF-16 offset of the replaced span. */
+	offset: number,
+	/**  Its UTF-16 length. */
+	length: number,
+	/**  The text put in its place; empty deletes the span. */
+	insert: string,
+};
+
+/**
+ *  A fix the core has checked (ADR-0011 §2.3, §2.5): `edits` (sorted, neither overlapping nor
+ *  touching, in the original text's coordinates) give `result.text`, and `result` is its
+ *  parse, which the editor commits as one undo step without parsing again (§2.2).
+ */
+export type DslFix = {
+	/**
+	 *  What the fix writes ("ramp", "hr>=170"), for "Did you mean ramp?"; for a hint's fix what
+	 *  it removes ("Remove $b, $a").
+	 */
+	label: string,
+	/**  The edits. */
+	edits: DslEdit[],
+	/**  The parse of the fixed text. */
+	result: FixedText,
+};
+
+/**  A hint on a text that parses (ADR-0011 §2.8): faint, never in the Summary, never blocking. */
+export type DslHint = {
+	/**  What it is about. */
+	kind: DslHintKind,
+	/**
+	 *  Display text ("$x is declared but not used"); it says why there is no fix when an
+	 *  answer could have offered one (past 3 Remove fixes, or a text over 64 KiB).
+	 */
+	message: string,
+	/**  UTF-16 offset of the declaration's `$name`. */
+	offset: number,
+	/**  Its UTF-16 length. */
+	length: number,
+	/**
+	 *  Its checked Remove fix (removing the declaration and the unused ones that depend on
+	 *  it), or none.
+	 */
+	fixes: DslFix[],
+};
+
+/**  What a hint is about (ADR-0011 §2.8). */
+export type DslHintKind = 
+/**  A declaration no block uses, directly or through a used declaration (ADR-0008 §2.6). */
+"unused_variable";
+
 /**
  *  Answer of `parse_dsl`. A text that does not parse is an answer, not a failed command:
  *  the editor keeps the draft and shows the problem (DESIGN §5.7, #111).
@@ -576,7 +628,9 @@ nodes: WorkoutNode[];
  */
 vars?: VarDecl[]; 
 /**  The head span of each node, in pre-order of `nodes` (ADR-0011 §2.3). */
-spans: NodeSpan[] } | 
+spans: NodeSpan[]; 
+/**  One unused-variable hint per unused declaration, in order (ADR-0011 §2.8). */
+hints: DslHint[] } | 
 /**  The text does not parse. */
 { outcome: "invalid"; 
 /**  The first problem in the text. */
@@ -596,6 +650,11 @@ export type DslProblem = {
 	offset: number,
 	/**  Its UTF-16 length; zero selects the end of the input. */
 	length: number,
+	/**
+	 *  The checked fixes of this problem (ADR-0011 §2.5): each one's whole fixed text parses;
+	 *  at most 3, and none for a text over 64 KiB or a problem whose intent is not in the text.
+	 */
+	fixes: DslFix[],
 };
 
 /**  A workout tree with its declarations: the answer of `inline_var` (ADR-0008 §2.12). */
@@ -762,6 +821,20 @@ minCutoff: number | null;
 beta: number | null } | 
 /**  Replace missing samples with the last value, initially missing. */
 { kind: "hold" };
+
+/**  The fixed text of a [`DslFix`] and its parse (ADR-0011 §2.3). */
+export type FixedText = {
+	/**  The text with the fix applied. */
+	text: string,
+	/**  Its workout tree; every node has a fresh id. */
+	nodes: WorkoutNode[],
+	/**  Its declarations, in order (ADR-0008 §2.6). */
+	vars: VarDecl[],
+	/**  The head span of each node, in pre-order of `nodes`. */
+	spans: NodeSpan[],
+	/**  Its hints, each without a fix: a fix's result is one level deep. */
+	hints: DslHint[],
+};
 
 /**  Fixed-bin histograms (ADR-0009 §2.2.3 `ride_hist`): power 10 W, HR 5 bpm, cadence 5 rpm. */
 export type Histograms = {

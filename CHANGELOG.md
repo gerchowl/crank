@@ -10,6 +10,14 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
 
 ### Added
 
+- Editor diagnostics in the core, second part (ADR-0011 §2.5, §2.6, §2.8; 2 of 2 for #757): "did you mean" for the
+  first parse error, by `strsim`'s `osa_distance` against the words valid in that position (rustc's threshold, at most
+  3 suggestions), and the spelling fixes the ADR-0008 and ADR-0010 messages name (`$thr=95%` → `$thr = 95%`,
+  `5..5x[hr>=170]` → `5x`, `$hix` → `$hi x`). A fix is offered only when the whole fixed text parses, and carries that
+  parse; at most 3 check parses per answer, none past 64 KiB. An unused variable is a hint with a checked Remove fix
+  that also removes the unused declarations depending on it (at most 3 per answer). Contract: `DslParse.parsed` gains
+  `hints`, `DslProblem` gains `fixes` (`DslFix { label, edits, result }`); the app ignores them until #760.
+  `just bench-editor` times the answer against §2.6's budget ([#757](https://github.com/gerchowl/crank/issues/757))
 - Editor diagnostics in the core, first part (ADR-0011 §2.3, §2.5; 1 of 2 for #757): the workout language's keywords
   and units are one table per position (`crank_domain::workout::vocab`), which the parser matches against and the
   coming suggestions and completion will read; canonical printing writes from the same tables. `parse_dsl_report` answers the parse with the UTF-16 span of each

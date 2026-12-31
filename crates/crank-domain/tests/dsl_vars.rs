@@ -1662,7 +1662,7 @@ proptest! {
                 format!("n:{next}")
             }
         });
-        let DslReport::Parsed { nodes, vars, spans } = report else {
+        let DslReport::Parsed { nodes, vars, spans, .. } = report else {
             return Err(TestCaseError::fail(format!("does not parse\n{text}")));
         };
         let back = parse(&text).map_err(|e| TestCaseError::fail(format!("{e}\n{text}")))?;

@@ -14,7 +14,7 @@ use crate::analysis::{self, Executor};
 use crate::backend::{Backend, DeviceMode};
 use crate::dto::{
     AthleteModel, AthleteParamState, AthleteProposalView, AthleteSnapshotView, CompiledView,
-    CoreInfo, DeviceLinkInfo, DeviceRole, DslParse, DslProblem, DslTree, EstimateView,
+    CoreInfo, DeviceLinkInfo, DeviceRole, DslHint, DslParse, DslProblem, DslTree, EstimateView,
     HistoryEntry, KnownDevice, LinkIntent, LinkPhase, LinksId, NodeSpan, PairedDevice,
     ReleaseReason, ResolvedView, RideAnalysisView, RideEnding, RideLoaded, RideOutcome, RidePlan,
     RideRecord, RideStatusView, RideSummary, ScannedDevice, UiChannelId, UiState, WorkoutDetail,
@@ -1887,11 +1887,13 @@ impl Core {
     /// Parse workout DSL text (docs/DSL.md) for the editor, with `ftp` as the reference FTP
     /// for implausible-intensity checks. Every node of a parsed tree gets a fresh `dsl-<n>`
     /// id, unique for the core's life: the domain has no id source (docs/DSL.md, "Ids"), the
-    /// core owns it. A parsed answer carries each node's head span (ADR-0011 §2.3). A text that
-    /// does not parse is the `invalid` answer with its problem.
+    /// core owns it. A parsed answer carries each node's head span (ADR-0011 §2.3) and its
+    /// unused-variable hints (§2.8). A text that does not parse is the `invalid` answer with its
+    /// problem and that problem's checked fixes (§2.5); fixes and Remove fixes are checked
+    /// with the same id source, so their trees commit as they are.
     ///
     /// # Errors
-    /// `Internal` if the problem's or a node's span exceeds `u32`.
+    /// `Internal` if a span of the problem, a node, a hint or a fix exceeds `u32`.
     #[expect(
         clippy::unused_async,
         reason = "every facade method is async (ADR-0001 §4)"
@@ -1899,13 +1901,19 @@ impl Core {
     pub async fn parse_dsl(&self, text: String, ftp: f64) -> Result<DslParse, ApiError> {
         let mut ids = || format!("dsl-{}", self.0.dsl_ids.fetch_add(1, Ordering::Relaxed));
         Ok(match parse_dsl_report(&text, ftp, &mut ids) {
-            DslReport::Parsed { nodes, vars, spans } => DslParse::Parsed {
+            DslReport::Parsed {
+                nodes,
+                vars,
+                spans,
+                hints,
+            } => DslParse::Parsed {
                 nodes,
                 vars,
                 spans: NodeSpan::all(&spans)?,
+                hints: DslHint::all(&hints)?,
             },
-            DslReport::Invalid { error } => DslParse::Invalid {
-                problem: DslProblem::try_from(&error)?,
+            DslReport::Invalid { error, fixes } => DslParse::Invalid {
+                problem: DslProblem::new(&error, &fixes)?,
             },
         })
     }

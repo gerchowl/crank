@@ -25,7 +25,7 @@ fn utf16_slice(text: &str, span: NodeSpan) -> String {
 fn heads(text: &str) -> Vec<String> {
     match parse_dsl_report(text, FTP, &mut ids()) {
         DslReport::Parsed { spans, .. } => spans.iter().map(|s| utf16_slice(text, *s)).collect(),
-        DslReport::Invalid { error } => panic!("{text}: {error}"),
+        DslReport::Invalid { error, .. } => panic!("{text}: {error}"),
     }
 }
 
@@ -307,6 +307,8 @@ fn each_typed_entry_parses_to_its_meaning_and_prints_as_its_word() {
             "{word}"
         );
     }
+    // The seconds unit is the table's one-second entry.
+    assert!(vocab::DURATION_UNITS.contains(&(vocab::SECONDS, 1)));
     for (i, (word, _)) in vocab::RECOVERY_FLAGS.iter().enumerate() {
         let text = format!("hr<140 2m..4m 50% {word}");
         let doc = parse_dsl(&text, FTP, &mut ids()).unwrap();
@@ -386,7 +388,9 @@ fn spans_count_utf16_code_units() {
 fn the_report_is_parse_dsl_with_spans() {
     for text in golden_texts() {
         let doc = parse_dsl(&text, FTP, &mut ids()).unwrap();
-        let DslReport::Parsed { nodes, vars, spans } = parse_dsl_report(&text, FTP, &mut ids())
+        let DslReport::Parsed {
+            nodes, vars, spans, ..
+        } = parse_dsl_report(&text, FTP, &mut ids())
         else {
             panic!("{text} parses")
         };
@@ -401,11 +405,13 @@ fn the_report_is_parse_dsl_with_spans() {
         "\"open",
     ] {
         let error = parse_dsl(text, FTP, &mut ids()).unwrap_err();
-        assert_eq!(
-            parse_dsl_report(text, FTP, &mut ids()),
-            DslReport::Invalid { error },
-            "{text}"
-        );
+        let DslReport::Invalid {
+            error: reported, ..
+        } = parse_dsl_report(text, FTP, &mut ids())
+        else {
+            panic!("{text} does not parse")
+        };
+        assert_eq!(reported, error, "{text}");
     }
 }
 

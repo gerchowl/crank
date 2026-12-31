@@ -1,6 +1,7 @@
 # ADR-0011: Workout text editor: diagnostics with fixes, "did you mean", and completion from the core
 
-- **Status:** Accepted (owner, 2026-11-27: all 10 items approved as written); not implemented yet
+- **Status:** Accepted (owner, 2026-11-27: all 10 items approved as written); domain and core implemented (#757);
+  architect ruling 2027-01-01 on the hint's Remove fix and the hint check cap (§2.2, §2.5, §2.6)
 - **Date:** 2026-11-27
 - **Issue:** #732
 - **Related:** DESIGN §5.7 (editor, undo groups, outline edits #653), §5.9 (desk keys), `docs/DSL.md` (grammar, errors),
@@ -175,6 +176,10 @@ the Tauri bundle, so this is load and memory, not network; the implementation PR
   the fix. So Cmd+Z after a fix undoes exactly the fix, and history keeps holding parsed states only (`model.ts`: "History holds saved states only"). **Rejected:** history
   steps for unparsed text (a fix whose result still has an error): undo would restore drafts with no tree, which the
   outline, Save and the compiled view cannot show, a larger change to the model than #732 needs.
+- **A fix's result is one level deep** (architect ruling, 2027-01-01, #757): `FixedText.hints` are the fixed text's
+  hints with `fixes: []`. The fixed text is not checked again for its own fixes, so an answer never nests trees, and
+  the editor recomputes the hints' fixes from the next answer, as for any committed text. `FixedText` also carries the
+  fixed text's `vars` (ADR-0008 landed before this ADR was implemented, and a committed tree needs its declarations).
 - **The AI rewrite lock** (#112, `model.ts` `lock`): the view becomes read-only (`EditorState.readOnly` and
   `EditorView.editable` in a compartment), fix buttons and completion are disabled, selection and copy still work.
   The model already refuses every edit while locked; this keeps the view from showing keys the model drops.
@@ -315,6 +320,13 @@ variables declared above that position with the right type, never against keywor
 The core's `message` stays as it is (the TS-parity text, docs/DSL.md "Errors"); suggestions are not appended to it. The
 UI writes "Did you mean ramp?" from the fix's `label`, and the fix's button reads "Change to ramp".
 
+**A hint's Remove fix** (architect ruling, 2027-01-01, #757): it deletes the declaration **and every unused declaration
+that depends on it**, directly or through another one removed with it, so the result always parses: removing `$b`
+while an unused `$a = $b * 2` uses it removes `$a` too, and is labelled `Remove $b, $a`, rather than being dropped by
+its check. Each deletion runs from the declaration's `$name` to the end of the separator after it (its newline, or a
+`,` / `;` with the spaces after it); a comment on its line goes with it, blank lines stay. Touching deletions are one
+edit. The hint's span is the `$name`.
+
 **A fix is checked before it is offered:** the core applies each candidate fix's edits to the text (last to first,
 so every offset stays in the original text's coordinates) and parses the result with the core's own id source (the same as `parse_dsl`'s, so the ids are fresh and the tree
 can be committed as it is, §2.2); the fix
@@ -365,6 +377,12 @@ all of them. Options follow table order; a typed prefix filters them (CodeMirror
   not parse gets the core's message and no fix, so the answer at 256 KiB stays one error and no trees. **Rejected:**
   sending a fix's result lazily on acceptance: a round-trip after the click brings back the fix-then-type race
   that §2.2's synchronous commit removes.
+  **Hint fix checks** (architect ruling, 2027-01-01, #757): a text that parses can carry N unused variables, each with a
+  Remove fix to check, so they get the same 64 KiB limit and a cap of their own, **3 Remove fixes per answer**
+  (`MAX_HINT_FIXES`): an answer then costs at most one parse plus three check parses whether the text parses or not,
+  the cost the 4 ms budget above was sized on. A hint past the cap, or on a text over 64 KiB, is listed without a fix,
+  and its message says so ("…; no Remove fix: it is offered for the first 3 unused variables only", "…: the text is over
+  64 KiB"). A result's own hints are not checked (§2.2: one level).
   CodeMirror's completion source is one-in-flight with abort by itself. The announcement waits for `GROUP_MS` (§2.7).
   If the benchmark misses the budget, the implementation PR says so with its numbers and is a design question, not a
   silent debounce.

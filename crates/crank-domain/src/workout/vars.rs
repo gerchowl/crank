@@ -6,7 +6,7 @@
 //! checks are exact comparisons. A value is rounded only where a block uses it, to the
 //! printer's precision for that position, and converted to `f64` by reading the rounded decimal
 //! with the DSL's own number parser.
-use super::dsl::vocab::{DURATION_UNITS, PCT, WATTS};
+use super::dsl::vocab::{DURATION_UNITS, PCT, SECONDS, WATTS};
 use super::dsl::{format_duration, number, parse_duration_word};
 use super::{
     MAX_NESTING_DEPTH, PowerTarget, Progression, RepeatNode, StepEnd, StepNode, Trigger, Until,
@@ -15,6 +15,7 @@ use super::{
 use num_rational::Ratio;
 use num_traits::{CheckedAdd, CheckedDiv, CheckedMul, CheckedSub};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 /// Most declarations a workout may hold (ADR-0008 §2.14).
 pub const MAX_VARIABLES: usize = 100;
@@ -889,41 +890,67 @@ pub(crate) fn max_pct(target: &PowerTarget, ftp: f64) -> f64 {
 
 /// Whether any field of `nodes` holds a reference; iterative, so safe at any depth.
 pub(crate) fn has_refs(nodes: &[WorkoutNode]) -> bool {
-    let is_var = |n: &Num| matches!(n, Num::Var { .. });
+    !node_refs(nodes).is_empty()
+}
+/// The names the fields of `nodes` refer to; iterative, so safe at any depth.
+pub(crate) fn node_refs(nodes: &[WorkoutNode]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    let mut add = |n: &Num| {
+        if let Num::Var { var } = n {
+            out.insert(var.clone());
+        }
+    };
     let mut stack = vec![nodes];
     while let Some(level) = stack.pop() {
         for n in level {
             match n {
                 WorkoutNode::Step(s) => {
-                    let end = match &s.end {
-                        StepEnd::Time { s } => is_var(s),
-                        StepEnd::HrRecovery { min_s, max_s, .. } => is_var(min_s) || is_var(max_s),
-                        StepEnd::Kj { .. } | StepEnd::Lap => false,
-                    };
-                    if end || !target_vars(&s.target).is_empty() {
-                        return true;
+                    match &s.end {
+                        StepEnd::Time { s } => add(s),
+                        StepEnd::HrRecovery { min_s, max_s, .. } => {
+                            add(min_s);
+                            add(max_s);
+                        }
+                        StepEnd::Kj { .. } | StepEnd::Lap => {}
+                    }
+                    for var in target_vars(&s.target) {
+                        add(&Num::Var { var });
                     }
                 }
                 WorkoutNode::Repeat(r) => {
-                    let prog = r.progression.as_ref().is_some_and(|p| {
-                        p.watts_per_rep.as_ref().is_some_and(is_var)
-                            || p.pct_per_rep.as_ref().is_some_and(is_var)
-                    });
-                    let until = r.until.as_ref().is_some_and(|u| {
-                        is_var(&u.min)
-                            || match &u.trigger {
-                                Trigger::HrAtLeast { bpm } => is_var(bpm),
-                            }
-                    });
-                    if is_var(&r.count) || prog || until {
-                        return true;
+                    add(&r.count);
+                    if let Some(p) = &r.progression {
+                        p.watts_per_rep
+                            .iter()
+                            .chain(&p.pct_per_rep)
+                            .for_each(&mut add);
+                    }
+                    if let Some(u) = &r.until {
+                        add(&u.min);
+                        let Trigger::HrAtLeast { bpm } = &u.trigger;
+                        add(bpm);
                     }
                     stack.push(&r.children);
                 }
             }
         }
     }
-    false
+    out
+}
+/// The names `e` refers to, added to `out`; an expression nests at most
+/// [`MAX_EXPRESSION_DEPTH`] levels, so the recursion is bounded.
+pub(crate) fn expr_refs(e: &Expr, out: &mut BTreeSet<String>) {
+    match e {
+        Expr::Lit { .. } => {}
+        Expr::Var { name } => {
+            out.insert(name.clone());
+        }
+        Expr::Neg { expr } => expr_refs(expr, out),
+        Expr::Bin { l, r, .. } => {
+            expr_refs(l, out);
+            expr_refs(r, out);
+        }
+    }
 }
 
 /// Evaluate the declarations top to bottom and return the workout with every reference
@@ -1064,7 +1091,7 @@ fn print_expr_into(e: &Expr, out: &mut String) {
                     out.push_str(&format_duration(s));
                 } else {
                     out.push_str(value);
-                    out.push('s');
+                    out.push_str(SECONDS);
                 }
             }
         },
