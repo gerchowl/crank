@@ -567,7 +567,7 @@ mod tests {
                 vec![
                     ("api_command", s("ride_start")),
                     ("code", s("storage")),
-                    ("error", s("cannot open the record /Users/x/crank.db")),
+                    ("error", s("cannot open the record /var/data/x/crank.db")),
                 ],
             ),
             &[],
