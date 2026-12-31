@@ -107,6 +107,7 @@ fn one(v: Option<f32>) -> Option<SeriesBucket> {
         max: v,
         mean: v,
         n: 1,
+        missing: 0,
     })
 }
 
@@ -197,9 +198,9 @@ async fn the_workout_axis_leaves_the_pause_out() {
 }
 
 /// §2.4.2, DESIGN §18.7 rule 17 on workout time: a 3 s power dropout inside a 4 s bucket keeps
-/// its positions but adds nothing to `n`, so the bucket is short of its width: a gap.
+/// its positions and counts as `missing`, so the bucket is a gap.
 #[tokio::test]
-async fn a_dropout_inside_a_workout_bucket_is_short_of_its_width() {
+async fn a_dropout_inside_a_workout_bucket_is_a_gap() {
     let (_dir, core) = core();
     let mut rows = steady(40, Some(140.));
     for r in &mut rows[21..24] {
@@ -211,12 +212,53 @@ async fn a_dropout_inside_a_workout_bucket_is_short_of_its_width() {
         .await
         .unwrap();
     assert_eq!((s.bucket_s, s.last_bucket_s), (4., 4.));
-    let n: Vec<u32> = buckets(&s.series[0]).iter().map(|b| b.unwrap().n).collect();
+    let counts: Vec<(u32, u32)> = buckets(&s.series[0])
+        .iter()
+        .map(|b| b.map(|b| (b.n, b.missing)).unwrap())
+        .collect();
+    let mut want = [(4, 0); 10];
+    want[5] = (1, 3);
     assert_eq!(
-        n,
-        [4, 4, 4, 4, 4, 1, 4, 4, 4, 4],
-        "(20, 24] holds one second with data"
+        counts, want,
+        "(20, 24] holds one second with data and three without"
     );
+}
+
+/// The architect's worked example (#721 review, 2026-12-31) through a stored ride: on workout
+/// time the bucket (8, 12] holds the seconds ending at 9, 10, 10.5 (cut by a pause), 10.75 and
+/// 11.75, the last without power. n = 4 = the width, yet the bucket is a gap: `missing` = 1.
+#[tokio::test]
+async fn a_dropout_in_a_full_workout_bucket_is_a_gap() {
+    let (_dir, core) = core();
+    let mut rows: Vec<SecondRow> = (0..10_u32)
+        .map(|s| {
+            #[expect(clippy::cast_precision_loss, reason = "test seconds")]
+            let w = (s + 1) as f32;
+            riding(s, w, None)
+        })
+        .collect();
+    rows.push(riding(10, 10.5, None));
+    rows.push(paused());
+    rows.push(riding(12, 10.75, None));
+    let mut dropped = riding(13, 11.75, None);
+    dropped.power = None;
+    rows.push(dropped);
+    rows.push(riding(14, 12.75, None));
+    record(&core, "r", &rows);
+    let s = core
+        .ride_series(
+            "r".into(),
+            vec![Power],
+            SeriesAxis::Workout,
+            8.,
+            Some(12.),
+            1,
+        )
+        .await
+        .unwrap();
+    assert_eq!((s.bucket_s, s.last_bucket_s), (4., 4.));
+    let b = buckets(&s.series[0])[0].expect("data in the bucket");
+    assert_eq!((b.n, b.missing), (4, 1));
 }
 
 /// §2.4.2's bound: a 5 h ride is 2 000 buckets of 9 s, a 6 h ride 1 964 of 11 s (the last 7 s); every second is
@@ -250,7 +292,8 @@ async fn a_long_ride_stays_within_two_thousand_buckets() {
     let power = buckets(&s.series[0])[0].unwrap();
     assert_eq!((power.min, power.max), (150., 150. + 8. * 3.25));
     let wire = serde_json::to_string(&s).unwrap().len();
-    assert!(wire < 300_000, "three metrics of a 5 h ride: {wire} bytes");
+    // 6 000 buckets of ~57 bytes each (min, max, mean, n and missing as JSON): 340 KB today.
+    assert!(wire < 400_000, "three metrics of a 5 h ride: {wire} bytes");
 
     let rows = steady(6 * 3_600, None);
     record(&core, "six", &rows);

@@ -3410,15 +3410,14 @@ impl Core {
         Ok(RideAnalysisView::of(ride_id, queued, stored))
     }
     /// A stored ride's traces, downsampled (ADR-0009 §2.4.2): per bucket the min, max, mean and
-    /// count of the seconds with data of each of `metrics`, at most `max_points` buckets of
+    /// count of the seconds with data of each of `metrics`, and the count of those without, at most `max_points` buckets of
     /// `⌈(to_s − from_s) / max_points⌉` s each, one per second when the span is shorter.
     ///
     /// `axis` `session` places each second on session time, `workout` on its recorded
     /// `workout_s` (a paused second has none and is left out). `from_s` is floored and `to_s`
     /// ceiled to whole seconds; `to_s` `None` is the end of the record on that axis. A bucket
-    /// without data is `null`; on session time a bucket whose `n` is below its width also holds a
-    /// gap, never bridged (DESIGN §18.7 rule 17); on workout time `n` counts samples and can
-    /// exceed the width, so only a `null` bucket is a gap. A version-2 metric (`target_w`, `adj_rider_pct`,
+    /// without data is `null`. On both axes a bucket is a gap iff it is `null` or its `missing` is
+    /// above 0, never bridged (DESIGN §18.7 rule 17). A version-2 metric (`target_w`, `adj_rider_pct`,
     /// `adj_coach_pct`) of a version-1 ride is a `null` series with `absent: not_recorded`, not
     /// an error. An open ride's record so far is read as it stands.
     ///

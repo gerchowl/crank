@@ -1106,11 +1106,10 @@ pub enum SeriesAxis {
     Session,
     /// Workout time (`workout_s`, the riding time so far): paused seconds have no position and
     /// are left out, so a pause does not shift the blocks. A skip does not move it (it keeps
-    /// counting), so the blocks after a skip sit earlier than planned. Every riding second, with or
-    /// without data, keeps its position and advances it by at most 1 s, so `n` below a bucket's
-    /// width marks a gap here too. A second cut by a pause ends on a fractional position, so a
-    /// bucket's `n` can exceed its width: on this axis `n` at or above the width does not prove
-    /// there is no gap.
+    /// counting), so the blocks after a skip sit earlier than planned. A riding second without
+    /// data keeps its position and counts in its bucket's `missing`. A second cut by a pause ends
+    /// on a fractional position, so a bucket's `n` can exceed its width: compare nothing with
+    /// the width; the gap rule is `SeriesBucket`'s.
     Workout,
 }
 
@@ -1146,7 +1145,13 @@ pub enum RecordMetric {
     Block,
 }
 
-/// One bucket of a metric's series: the seconds in it that have data (ADR-0009 §2.4.2).
+/// One bucket of a metric's series: the seconds in it that have data, summarised, and the count
+/// of those that have none (ADR-0009 §2.4.2).
+///
+/// **The gap rule, on both axes:** a bucket is a gap iff it is `null` or its `missing` is above
+/// 0; a trace breaks its line there, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17).
+/// The recorder writes a row for every session second (a dropout or a trainer loss is a row
+/// without values, never a missing row), so every second of the record is counted.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SeriesBucket {
@@ -1156,11 +1161,12 @@ pub struct SeriesBucket {
     pub max: f32,
     /// Mean value, within `min..=max`.
     pub mean: f32,
-    /// Seconds with data; the mean is over these. On both axes, below the bucket's width
-    /// (`RideSeries::bucket_s`, or `last_bucket_s` for the last bucket) the bucket holds a gap: a
-    /// trace breaks its line there. On workout time `n` can exceed the width, so there `n` at or
-    /// above the width does not prove there is no gap (see `SeriesAxis::Workout`).
+    /// Seconds with data (at least 1); the mean is over these.
     pub n: u32,
+    /// Seconds in the bucket without data for this metric. On workout time a paused second has
+    /// no position, so it is in no bucket and not counted; on session time it is counted like
+    /// any second without data. Above 0, the bucket is a gap.
+    pub missing: u32,
 }
 
 /// Why a metric's series has no buckets.

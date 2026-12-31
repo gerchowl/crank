@@ -703,15 +703,20 @@ omitted is the end of the record on the axis) is cut into fixed buckets of `⌈(
 last ending at `to_s`; `max_points` is 1 to 2 000. A second belongs to the bucket in which it ends (session second `s`
 ends at `s + 1`; on the workout axis, at its recorded `workout_s`; a paused second has no workout position and is in no
 bucket). Each bucket carries the min, max and mean of its seconds **that have data** (the mean over them, never over
-the bucket's width), and `n`, the count of those seconds; a bucket with none is `null`. Nothing is interpolated. A
-second without data still has its position and lands in its bucket, adding nothing to `n`. **On both axes the consumer
-breaks the line wherever `n` is below the bucket's width**, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). On
-**session time** a bucket holds exactly its width of seconds. On **workout time** (`workout_s`, riding ticks / 4) every
-riding second, with or without data, advances the position by at most 1 s, so a bucket within the ride holds at least
-its width of seconds and `n` below it still proves a gap; but a second cut by a pause or a resume ends on a fractional
-position, so two seconds can end in one 1 s bucket and `n` can exceed the width, and there `n` at or above the width
-does not prove there is no gap (flooring the positions would still put both seconds on one whole second; amended in
-#721 review round 3, 2026-12-31). A skip does not move `workout_s` (it keeps counting), so on workout time
+the bucket's width), `n`, the count of those seconds (the weight of the mean), and `missing`, the count of its seconds
+**without data** for that metric; a bucket with no data is `null`. Nothing is interpolated. A second without data
+still has its position (session second `s`, or its recorded `workout_s`) and is counted in its bucket's `missing`.
+**On both axes a bucket is a gap iff it is `null` or its `missing` is above 0**, and the consumer breaks the line
+there, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). No comparison with the bucket's width is made: on
+**workout time** (`workout_s`, riding ticks / 4) a second cut by a pause or a resume ends on a fractional position, so
+two seconds can end in one 1 s bucket, and a bucket with a dropped second can still hold its width of seconds with
+data. A paused second has no workout position: on workout time it is in no bucket and counted nowhere (a pause takes
+no room); on session time it is counted like any second, so a pause is a gap there. **Every second is in the record:**
+the engine's clock ticks through a dropout and a trainer loss (a trainer loss is a pause), the recorder appends every
+session second (`crank_engine::RideRecorder::append_second`, consecutive from 0), and the store refuses a second that is
+not the next one, so a second without data is a row without values, never a missing row; seconds past the record's
+end are not seconds of the ride and count nowhere (architect ruling, #721 review round 5, 2026-12-31: it replaces the
+`n` below the width rule, which missed the dropout of a full workout-time bucket). A skip does not move `workout_s` (it keeps counting), so on workout time
 the blocks after a skip sit earlier than planned; a pause takes no room (amended in #721 review, 2026-12-31). The rule is one pure function,
 `crank_domain::series::downsample`, which #599's backfill reuses. Rejected:
 

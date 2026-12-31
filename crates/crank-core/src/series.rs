@@ -157,6 +157,7 @@ fn bucket(b: Bucket) -> SeriesBucket {
         max: b.max as f32,
         mean: b.mean as f32,
         n: b.n,
+        missing: b.missing,
     }
 }
 

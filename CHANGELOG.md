@@ -21,7 +21,8 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   `assessment`. No ride-screen control yet (#830) ([#761](https://github.com/gerchowl/crank/issues/761))
 - `ride_series` (ADR-0009 §2.4.2): a stored ride's power, cadence, speed, HR, ERG target and adjustment traces,
   downsampled in the core into at most 2 000 fixed buckets (one per second when the span is shorter), each with the
-  min, max and mean of its seconds that have data and their count `n`, `null` without any; on session time or on
+  min, max and mean of its seconds that have data, their count `n` and the count `missing` of those without (a
+  bucket is a gap iff it is `null` or `missing` is above 0), `null` without any data; on session time or on
   workout time, where a pause takes no room. Coded metrics are refused naming the metric, a version-2 metric of a
   version-1 ride is a `null` series with the reason `not_recorded`, an unknown ride is `NotFound`. The downsampling
   rule is the pure `crank_domain::series::downsample`, for the live trace's backfill (#599) to reuse. The ADR
