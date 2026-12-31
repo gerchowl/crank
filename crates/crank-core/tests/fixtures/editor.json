@@ -177,6 +177,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -481,6 +482,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -778,6 +780,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -951,6 +954,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [],
     "printed": "",
     "printedSpans": [],
@@ -961,6 +965,7 @@
   "implausible": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 4,
       "message": "900 % FTP is implausible (max 400 %)",
       "offset": 29
@@ -970,6 +975,7 @@
   "missing-target": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 2,
       "message": "Missing power target (e.g. 120%, 250w, 50-75%, ramp 50-75%, 140bpm, free)",
       "offset": 58
@@ -1212,6 +1218,7 @@
     ],
     "printed": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m -10%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "problem": {
+      "fixes": [],
       "length": 4,
       "message": "Unknown token '-10%'",
       "offset": 46
@@ -1274,6 +1281,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -1439,6 +1447,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -1576,6 +1585,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -1667,6 +1677,74 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": {
+                      "var": "x"
+                    }
+                  },
+                  "id": "n1",
+                  "label": "Sweet spot",
+                  "target": {
+                    "kind": "pct_ftp",
+                    "value": {
+                      "var": "sst"
+                    }
+                  },
+                  "type": "step"
+                }
+              ],
+              "spans": [
+                {
+                  "length": 7,
+                  "offset": 33
+                }
+              ],
+              "text": "$sst = 90%\n\n$x = 1m\n\"Sweet spot\" $x $sst",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                },
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "seconds",
+                    "value": "60"
+                  },
+                  "name": "x"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [
@@ -1899,6 +1977,64 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 900.0
+                  },
+                  "id": "n1",
+                  "label": "Sweet spot",
+                  "target": {
+                    "kind": "pct_ftp",
+                    "value": {
+                      "var": "sst"
+                    }
+                  },
+                  "type": "step"
+                }
+              ],
+              "spans": [
+                {
+                  "length": 8,
+                  "offset": 25
+                }
+              ],
+              "text": "$sst = 90%\n\n\"Sweet spot\" 15m $sst",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [
@@ -2013,6 +2149,7 @@
   "proposal-undeclared": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 4,
       "message": "Unknown variable '$thr' — declare it before the first block, e.g. $thr = 95%",
       "offset": 41
@@ -2022,6 +2159,7 @@
   "proposal-wrong-type": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 4,
       "message": "'$sst' is in % FTP (90%); a duration is expected here, e.g. 4m",
       "offset": 37
@@ -2191,6 +2329,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -2473,6 +2612,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -2755,6 +2895,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -3073,6 +3214,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -3391,6 +3533,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -3673,6 +3816,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -3940,6 +4084,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -4038,6 +4183,7 @@
   },
   "too-long": {
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -4073,6 +4219,362 @@
     ],
     "text": "200h 50%",
     "vars": []
+  },
+  "typo-and-later-error": {
+    "ftp": 250.0,
+    "problem": {
+      "fixes": [],
+      "length": 4,
+      "message": "Unknown token 'rmap'",
+      "offset": 14
+    },
+    "text": "\"Warm-up\" 10m rmap 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m)"
+  },
+  "typo-reversed": {
+    "ftp": 250.0,
+    "problem": {
+      "fixes": [
+        {
+          "edits": [
+            {
+              "insert": "ramp ",
+              "length": 0,
+              "offset": 81
+            }
+          ],
+          "label": "ramp 60-40%",
+          "result": {
+            "hints": [],
+            "nodes": [
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 600.0
+                },
+                "id": "n1",
+                "label": "Warm-up",
+                "target": {
+                  "from": 45.0,
+                  "kind": "ramp",
+                  "to": 70.0
+                },
+                "type": "step"
+              },
+              {
+                "children": [
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 720.0
+                    },
+                    "id": "n3",
+                    "label": "Sweet spot",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 90.0
+                    },
+                    "type": "step"
+                  },
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 240.0
+                    },
+                    "id": "n4",
+                    "label": "Rest",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 55.0
+                    },
+                    "type": "step"
+                  }
+                ],
+                "count": 3.0,
+                "id": "n2",
+                "label": null,
+                "progression": null,
+                "skipLastRest": null,
+                "type": "repeat",
+                "until": null
+              },
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 300.0
+                },
+                "id": "n5",
+                "label": "Cool-down",
+                "target": {
+                  "from": 60.0,
+                  "kind": "ramp",
+                  "to": 40.0
+                },
+                "type": "step"
+              }
+            ],
+            "spans": [
+              {
+                "length": 15,
+                "offset": 10
+              },
+              {
+                "length": 2,
+                "offset": 26
+              },
+              {
+                "length": 7,
+                "offset": 42
+              },
+              {
+                "length": 6,
+                "offset": 58
+              },
+              {
+                "length": 14,
+                "offset": 78
+              }
+            ],
+            "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+            "vars": []
+          }
+        },
+        {
+          "edits": [
+            {
+              "insert": "40-60%",
+              "length": 6,
+              "offset": 81
+            }
+          ],
+          "label": "40-60%",
+          "result": {
+            "hints": [],
+            "nodes": [
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 600.0
+                },
+                "id": "n1",
+                "label": "Warm-up",
+                "target": {
+                  "from": 45.0,
+                  "kind": "ramp",
+                  "to": 70.0
+                },
+                "type": "step"
+              },
+              {
+                "children": [
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 720.0
+                    },
+                    "id": "n3",
+                    "label": "Sweet spot",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 90.0
+                    },
+                    "type": "step"
+                  },
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 240.0
+                    },
+                    "id": "n4",
+                    "label": "Rest",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 55.0
+                    },
+                    "type": "step"
+                  }
+                ],
+                "count": 3.0,
+                "id": "n2",
+                "label": null,
+                "progression": null,
+                "skipLastRest": null,
+                "type": "repeat",
+                "until": null
+              },
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 300.0
+                },
+                "id": "n5",
+                "label": "Cool-down",
+                "target": {
+                  "hi": 60.0,
+                  "kind": "range",
+                  "lo": 40.0
+                },
+                "type": "step"
+              }
+            ],
+            "spans": [
+              {
+                "length": 15,
+                "offset": 10
+              },
+              {
+                "length": 2,
+                "offset": 26
+              },
+              {
+                "length": 7,
+                "offset": 42
+              },
+              {
+                "length": 6,
+                "offset": 58
+              },
+              {
+                "length": 9,
+                "offset": 78
+              }
+            ],
+            "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m 40-60%",
+            "vars": []
+          }
+        }
+      ],
+      "length": 6,
+      "message": "Range low end is above high end (use 'ramp 75-50%' for a descending ramp)",
+      "offset": 81
+    },
+    "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m 60-40%"
+  },
+  "typo-rmap": {
+    "ftp": 250.0,
+    "problem": {
+      "fixes": [
+        {
+          "edits": [
+            {
+              "insert": "ramp",
+              "length": 4,
+              "offset": 14
+            }
+          ],
+          "label": "ramp",
+          "result": {
+            "hints": [],
+            "nodes": [
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 600.0
+                },
+                "id": "n1",
+                "label": "Warm-up",
+                "target": {
+                  "from": 45.0,
+                  "kind": "ramp",
+                  "to": 70.0
+                },
+                "type": "step"
+              },
+              {
+                "children": [
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 720.0
+                    },
+                    "id": "n3",
+                    "label": "Sweet spot",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 90.0
+                    },
+                    "type": "step"
+                  },
+                  {
+                    "cadence": null,
+                    "end": {
+                      "kind": "time",
+                      "s": 240.0
+                    },
+                    "id": "n4",
+                    "label": "Rest",
+                    "target": {
+                      "kind": "pct_ftp",
+                      "value": 55.0
+                    },
+                    "type": "step"
+                  }
+                ],
+                "count": 3.0,
+                "id": "n2",
+                "label": null,
+                "progression": null,
+                "skipLastRest": null,
+                "type": "repeat",
+                "until": null
+              },
+              {
+                "cadence": null,
+                "end": {
+                  "kind": "time",
+                  "s": 300.0
+                },
+                "id": "n5",
+                "label": "Cool-down",
+                "target": {
+                  "from": 60.0,
+                  "kind": "ramp",
+                  "to": 40.0
+                },
+                "type": "step"
+              }
+            ],
+            "spans": [
+              {
+                "length": 15,
+                "offset": 10
+              },
+              {
+                "length": 2,
+                "offset": 26
+              },
+              {
+                "length": 7,
+                "offset": 42
+              },
+              {
+                "length": 6,
+                "offset": 58
+              },
+              {
+                "length": 14,
+                "offset": 78
+              }
+            ],
+            "text": "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+            "vars": []
+          }
+        }
+      ],
+      "length": 4,
+      "message": "Unknown token 'rmap'",
+      "offset": 14
+    },
+    "text": "\"Warm-up\" 10m rmap 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%"
   },
   "unwrapped": {
     "compiled": {
@@ -4159,6 +4661,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -4441,6 +4944,7 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [],
     "inline": {
       "on": {
         "nodes": [
@@ -5085,6 +5589,7 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [],
     "inline": {
       "rest": {
         "nodes": [
@@ -5597,6 +6102,7 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [],
     "inline": {
       "on": {
         "nodes": [
@@ -6068,6 +6574,7 @@
   "vars-thr-duration": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 4,
       "message": "'$thr' is a duration (4m); a power target is expected here, e.g. 95% or 250w",
       "offset": 75
@@ -6077,6 +6584,7 @@
   "vars-thr-slip": {
     "ftp": 250.0,
     "problem": {
+      "fixes": [],
       "length": 1,
       "message": "Expected an operator (+, -, *, /) or the end of the declaration; got '%'",
       "offset": 10
@@ -6246,6 +6754,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -6528,6 +7037,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -6823,6 +7333,135 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 600.0
+                  },
+                  "id": "n1",
+                  "label": "Warm-up",
+                  "target": {
+                    "from": 45.0,
+                    "kind": "ramp",
+                    "to": 70.0
+                  },
+                  "type": "step"
+                },
+                {
+                  "children": [
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 720.0
+                      },
+                      "id": "n3",
+                      "label": "Sweet spot",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": {
+                          "var": "sst"
+                        }
+                      },
+                      "type": "step"
+                    },
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 240.0
+                      },
+                      "id": "n4",
+                      "label": "Rest",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 55.0
+                      },
+                      "type": "step"
+                    }
+                  ],
+                  "count": 3.0,
+                  "id": "n2",
+                  "label": null,
+                  "progression": null,
+                  "skipLastRest": null,
+                  "type": "repeat",
+                  "until": null
+                },
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 300.0
+                  },
+                  "id": "n5",
+                  "label": "Cool-down",
+                  "target": {
+                    "from": 60.0,
+                    "kind": "ramp",
+                    "to": 40.0
+                  },
+                  "type": "step"
+                }
+              ],
+              "spans": [
+                {
+                  "length": 15,
+                  "offset": 22
+                },
+                {
+                  "length": 2,
+                  "offset": 38
+                },
+                {
+                  "length": 8,
+                  "offset": 54
+                },
+                {
+                  "length": 6,
+                  "offset": 71
+                },
+                {
+                  "length": 14,
+                  "offset": 91
+                }
+              ],
+              "text": "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [
@@ -7175,6 +7814,92 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [
+                {
+                  "fixes": [],
+                  "kind": "unused_variable",
+                  "length": 4,
+                  "message": "$sst is declared but not used",
+                  "offset": 0
+                }
+              ],
+              "nodes": [],
+              "spans": [],
+              "text": "$sst = 90%",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      },
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 10,
+                "offset": 12
+              }
+            ],
+            "label": "Remove $sst",
+            "result": {
+              "hints": [
+                {
+                  "fixes": [],
+                  "kind": "unused_variable",
+                  "length": 6,
+                  "message": "$spare is declared but not used",
+                  "offset": 0
+                }
+              ],
+              "nodes": [],
+              "spans": [],
+              "text": "$spare = 5w\n",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "watts",
+                    "value": "5"
+                  },
+                  "name": "spare"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 4,
+        "message": "$sst is declared but not used",
+        "offset": 12
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [],
@@ -7388,6 +8113,116 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 600.0
+                  },
+                  "id": "n1",
+                  "label": "Warm-up",
+                  "target": {
+                    "from": 45.0,
+                    "kind": "ramp",
+                    "to": 70.0
+                  },
+                  "type": "step"
+                },
+                {
+                  "children": [
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 720.0
+                      },
+                      "id": "n3",
+                      "label": "Sweet spot",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": {
+                          "var": "sst"
+                        }
+                      },
+                      "type": "step"
+                    },
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 240.0
+                      },
+                      "id": "n4",
+                      "label": "Rest",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 55.0
+                      },
+                      "type": "step"
+                    }
+                  ],
+                  "count": 3.0,
+                  "id": "n2",
+                  "label": null,
+                  "progression": null,
+                  "skipLastRest": null,
+                  "type": "repeat",
+                  "until": null
+                }
+              ],
+              "spans": [
+                {
+                  "length": 15,
+                  "offset": 22
+                },
+                {
+                  "length": 2,
+                  "offset": 38
+                },
+                {
+                  "length": 8,
+                  "offset": 54
+                },
+                {
+                  "length": 6,
+                  "offset": 71
+                }
+              ],
+              "text": "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m $sst, \"Rest\" 4m 55%)",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [
@@ -7813,6 +8648,7 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [],
     "inline": {
       "sst": {
         "nodes": [
@@ -8195,6 +9031,274 @@
       ]
     },
     "ftp": 250.0,
+    "hints": [
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 12,
+                "offset": 0
+              }
+            ],
+            "label": "Remove $spare",
+            "result": {
+              "hints": [
+                {
+                  "fixes": [],
+                  "kind": "unused_variable",
+                  "length": 4,
+                  "message": "$sst is declared but not used",
+                  "offset": 0
+                }
+              ],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 600.0
+                  },
+                  "id": "n1",
+                  "label": "Warm-up",
+                  "target": {
+                    "from": 45.0,
+                    "kind": "ramp",
+                    "to": 70.0
+                  },
+                  "type": "step"
+                },
+                {
+                  "children": [
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 720.0
+                      },
+                      "id": "n3",
+                      "label": "Sweet spot",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 92.0
+                      },
+                      "type": "step"
+                    },
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 240.0
+                      },
+                      "id": "n4",
+                      "label": "Rest",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 55.0
+                      },
+                      "type": "step"
+                    }
+                  ],
+                  "count": 3.0,
+                  "id": "n2",
+                  "label": null,
+                  "progression": null,
+                  "skipLastRest": null,
+                  "type": "repeat",
+                  "until": null
+                },
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 300.0
+                  },
+                  "id": "n5",
+                  "label": "Cool-down",
+                  "target": {
+                    "from": 60.0,
+                    "kind": "ramp",
+                    "to": 40.0
+                  },
+                  "type": "step"
+                }
+              ],
+              "spans": [
+                {
+                  "length": 15,
+                  "offset": 22
+                },
+                {
+                  "length": 2,
+                  "offset": 38
+                },
+                {
+                  "length": 7,
+                  "offset": 54
+                },
+                {
+                  "length": 6,
+                  "offset": 70
+                },
+                {
+                  "length": 14,
+                  "offset": 90
+                }
+              ],
+              "text": "$sst = 90%\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 92%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "pct",
+                    "value": "90"
+                  },
+                  "name": "sst"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 6,
+        "message": "$spare is declared but not used",
+        "offset": 0
+      },
+      {
+        "fixes": [
+          {
+            "edits": [
+              {
+                "insert": "",
+                "length": 11,
+                "offset": 12
+              }
+            ],
+            "label": "Remove $sst",
+            "result": {
+              "hints": [
+                {
+                  "fixes": [],
+                  "kind": "unused_variable",
+                  "length": 6,
+                  "message": "$spare is declared but not used",
+                  "offset": 0
+                }
+              ],
+              "nodes": [
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 600.0
+                  },
+                  "id": "n1",
+                  "label": "Warm-up",
+                  "target": {
+                    "from": 45.0,
+                    "kind": "ramp",
+                    "to": 70.0
+                  },
+                  "type": "step"
+                },
+                {
+                  "children": [
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 720.0
+                      },
+                      "id": "n3",
+                      "label": "Sweet spot",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 92.0
+                      },
+                      "type": "step"
+                    },
+                    {
+                      "cadence": null,
+                      "end": {
+                        "kind": "time",
+                        "s": 240.0
+                      },
+                      "id": "n4",
+                      "label": "Rest",
+                      "target": {
+                        "kind": "pct_ftp",
+                        "value": 55.0
+                      },
+                      "type": "step"
+                    }
+                  ],
+                  "count": 3.0,
+                  "id": "n2",
+                  "label": null,
+                  "progression": null,
+                  "skipLastRest": null,
+                  "type": "repeat",
+                  "until": null
+                },
+                {
+                  "cadence": null,
+                  "end": {
+                    "kind": "time",
+                    "s": 300.0
+                  },
+                  "id": "n5",
+                  "label": "Cool-down",
+                  "target": {
+                    "from": 60.0,
+                    "kind": "ramp",
+                    "to": 40.0
+                  },
+                  "type": "step"
+                }
+              ],
+              "spans": [
+                {
+                  "length": 15,
+                  "offset": 23
+                },
+                {
+                  "length": 2,
+                  "offset": 39
+                },
+                {
+                  "length": 7,
+                  "offset": 55
+                },
+                {
+                  "length": 6,
+                  "offset": 71
+                },
+                {
+                  "length": 14,
+                  "offset": 91
+                }
+              ],
+              "text": "$spare = 5w\n\n\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 92%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+              "vars": [
+                {
+                  "expr": {
+                    "kind": "lit",
+                    "unit": "watts",
+                    "value": "5"
+                  },
+                  "name": "spare"
+                }
+              ]
+            }
+          }
+        ],
+        "kind": "unused_variable",
+        "length": 4,
+        "message": "$sst is declared but not used",
+        "offset": 12
+      }
+    ],
     "inline": {
       "spare": {
         "nodes": [
@@ -8683,6 +9787,7 @@
       "vars": []
     },
     "ftp": 250.0,
+    "hints": [],
     "nodes": [
       {
         "cadence": null,
@@ -9064,6 +10169,7 @@
     ],
     "printed": "\"Warm-up\" 0s ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
     "problem": {
+      "fixes": [],
       "length": 2,
       "message": "Duration must be > 0",
       "offset": 10

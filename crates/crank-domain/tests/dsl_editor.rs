@@ -25,7 +25,7 @@ fn utf16_slice(text: &str, span: NodeSpan) -> String {
 fn heads(text: &str) -> Vec<String> {
     match parse_dsl_report(text, FTP, &mut ids()) {
         DslReport::Parsed { spans, .. } => spans.iter().map(|s| utf16_slice(text, *s)).collect(),
-        DslReport::Invalid { error } => panic!("{text}: {error}"),
+        DslReport::Invalid { error, .. } => panic!("{text}: {error}"),
     }
 }
 
@@ -386,7 +386,9 @@ fn spans_count_utf16_code_units() {
 fn the_report_is_parse_dsl_with_spans() {
     for text in golden_texts() {
         let doc = parse_dsl(&text, FTP, &mut ids()).unwrap();
-        let DslReport::Parsed { nodes, vars, spans } = parse_dsl_report(&text, FTP, &mut ids())
+        let DslReport::Parsed {
+            nodes, vars, spans, ..
+        } = parse_dsl_report(&text, FTP, &mut ids())
         else {
             panic!("{text} parses")
         };
@@ -401,11 +403,13 @@ fn the_report_is_parse_dsl_with_spans() {
         "\"open",
     ] {
         let error = parse_dsl(text, FTP, &mut ids()).unwrap_err();
-        assert_eq!(
-            parse_dsl_report(text, FTP, &mut ids()),
-            DslReport::Invalid { error },
-            "{text}"
-        );
+        let DslReport::Invalid {
+            error: reported, ..
+        } = parse_dsl_report(text, FTP, &mut ids())
+        else {
+            panic!("{text} does not parse")
+        };
+        assert_eq!(reported, error, "{text}");
     }
 }
 

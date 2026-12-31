@@ -5,7 +5,10 @@ pub use dsl::{
     MAX_NESTING_DEPTH, format_duration, parse_dsl, parse_duration_word, print_dsl, vocab,
 };
 mod lint;
-pub use lint::{DslReport, NodeSpan, node_spans, parse_dsl_report};
+pub use lint::{
+    DslEdit, DslFix, DslHint, DslHintKind, DslReport, FixedText, MAX_FIX_CHECKS, MAX_FIX_TEXT,
+    MAX_HINT_FIXES, NodeSpan, node_spans, parse_dsl_report,
+};
 pub use model::*;
 mod compile;
 mod compiled;

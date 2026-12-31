@@ -351,6 +351,8 @@ struct Parser<'a> {
     env: Env,
     /// The head span of each node read so far, in pre-order (ADR-0011 §2.3).
     spans: Vec<NodeSpan>,
+    /// Where each declaration of `decls` is.
+    decl_spans: Vec<DeclSpan>,
 }
 /// An expression as read: its tree, its value and its tree depth.
 struct Read {
@@ -1276,10 +1278,26 @@ impl Parser<'_> {
             ));
         }
         let read = self.expr(0)?;
+        let line = self.span_from(name_tok.offset);
         let after = self.peek();
         if !matches!(after.kind, ',' | 'e') {
             return Err(expected_operator(after));
         }
+        let line_end = if after.kind == ',' {
+            after.offset + after.length
+        } else {
+            line.offset + line.length
+        };
+        self.decl_spans.push(DeclSpan {
+            name: NodeSpan {
+                offset: name_tok.offset,
+                length: name_tok.length,
+            },
+            line: NodeSpan {
+                offset: line.offset,
+                length: line_end - line.offset,
+            },
+        });
         self.env.insert(name.clone(), read.value);
         self.decls.push(VarDecl {
             name,
@@ -1600,16 +1618,35 @@ pub fn parse_dsl(
     ftp: f64,
     ids: &mut impl FnMut() -> String,
 ) -> Result<DslDoc, DslError> {
-    parse_with_spans(text, Some(ftp), ids).map(|(doc, _)| doc)
+    parse_with_spans(text, Some(ftp), ids).map(|p| p.doc)
 }
-/// [`parse_dsl`] with the head span of each node, in pre-order (ADR-0011 §2.3): the one parser
-/// `parse_dsl`, [`super::parse_dsl_report`] and [`super::node_spans`] run. With `ftp` `None`
-/// the implausible-power check, the one check that depends on the FTP, is not made.
+/// Where a declaration is in its text (UTF-16), for the unused-variable hint (ADR-0011 §2.8).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DeclSpan {
+    /// Its `$name` word.
+    pub(crate) name: NodeSpan,
+    /// What removing it deletes: from its `$name` to the end of the separator after it (its
+    /// newline, `,` or `;`, with any comment before it), or to its last word at the end.
+    pub(crate) line: NodeSpan,
+}
+/// What the parser read, with where it read it.
+pub(crate) struct SpannedDoc {
+    /// The document.
+    pub(crate) doc: DslDoc,
+    /// The head span of each node, in pre-order (ADR-0011 §2.3).
+    pub(crate) spans: Vec<NodeSpan>,
+    /// One per declaration of `doc.vars`, in order.
+    pub(crate) decls: Vec<DeclSpan>,
+}
+/// [`parse_dsl`] with the head span of each node, in pre-order (ADR-0011 §2.3), and where each
+/// declaration is: the one parser `parse_dsl`, [`super::parse_dsl_report`] and
+/// [`super::node_spans`] run. With `ftp` `None` the implausible-power check, the one check
+/// that depends on the FTP, is not made.
 pub(crate) fn parse_with_spans(
     text: &str,
     ftp: Option<f64>,
     ids: &mut impl FnMut() -> String,
-) -> Result<(DslDoc, Vec<NodeSpan>), DslError> {
+) -> Result<SpannedDoc, DslError> {
     let mut p = Parser {
         ids,
         tokens: lex(text)?,
@@ -1618,15 +1655,17 @@ pub(crate) fn parse_with_spans(
         decls: Vec::new(),
         env: Env::default(),
         spans: Vec::new(),
+        decl_spans: Vec::new(),
     };
     let nodes = p.seq(None, 0)?;
-    Ok((
-        DslDoc {
+    Ok(SpannedDoc {
+        doc: DslDoc {
             vars: p.decls,
             nodes,
         },
-        p.spans,
-    ))
+        spans: p.spans,
+        decls: p.decl_spans,
+    })
 }
 // Math.round breaks ties towards positive infinity. Adding 0.5 first loses
 // precision immediately below a half-integer (and for large integers).

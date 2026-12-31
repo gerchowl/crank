@@ -105,6 +105,11 @@ fmt:
 bindings:
     cargo run --locked -p crank-desktop --bin export-bindings
 
+# ADR-0011 §2.6 (#757): the editor's per-keystroke cost, `parse_dsl_report` plus its JSON, in
+# release, against the budget (4 ms at 500 items, 50 ms at 256 KiB). Not a CI gate.
+bench-editor:
+    cargo run --locked --release -p crank-domain --example dsl_editor_bench
+
 # ADR-0001 §3: regenerate frozen TypeScript reference results for Rust ports.
 vectors:
     CRANK_EXPORT_VECTORS=1 pnpm -C shared exec vitest run scripts/export-vectors.test.js scripts/tree-reference.test.js

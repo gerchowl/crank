@@ -209,8 +209,35 @@ async fn the_editor_parses_prints_and_compiles_drafts() {
     assert_eq!(
         serde_json::to_value(parse("3m 60%\n5m 900%").await.unwrap()).unwrap(),
         serde_json::json!({"outcome": "invalid", "problem": {
-            "message": "900 % FTP is implausible (max 400 %)", "offset": 10, "length": 4}})
+            "message": "900 % FTP is implausible (max 400 %)", "offset": 10, "length": 4,
+            "fixes": []}})
     );
+    // ADR-0011 §2.5: a misspelt keyword's checked fix, its tree with fresh ids from the core's
+    // own id source; and §2.8: an unused variable's hint with its checked Remove fix.
+    let DslParse::Invalid { problem } = parse("5m rmap 50-75%").await.unwrap() else {
+        panic!("a typo")
+    };
+    let [fix] = problem.fixes.as_slice() else {
+        panic!("one fix")
+    };
+    assert_eq!(
+        (fix.label.as_str(), fix.result.text.as_str()),
+        ("ramp", "5m ramp 50-75%")
+    );
+    assert_eq!(fix.edits.len(), 1);
+    assert_eq!((fix.edits[0].offset, fix.edits[0].length), (3, 4));
+    assert!(
+        ids(&fix.result.nodes)
+            .iter()
+            .all(|id| id.starts_with("dsl-") && !first.contains(id))
+    );
+    let DslParse::Parsed { hints, .. } = parse("$x = 5m\n\n5m 50%").await.unwrap() else {
+        panic!("parses")
+    };
+    assert_eq!(hints.len(), 1);
+    assert_eq!(hints[0].message, "$x is declared but not used");
+    // The declaration's line goes; the blank line after it stays.
+    assert_eq!(hints[0].fixes[0].result.text, "\n5m 50%");
 
     let workout = |nodes| Workout {
         id: "draft".into(),

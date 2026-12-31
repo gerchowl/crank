@@ -598,7 +598,7 @@ impl CompiledView {
 /// its span (and `DslErrorKind::NestingTooDeep` its bound) as `usize`, which TypeScript cannot
 /// carry without precision loss, so the span is converted with a checked cast. The kind is not
 /// carried: nothing in the UI branches on it (the editor shows the message, DESIGN §5.7).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct DslProblem {
     /// Display text.
@@ -607,19 +607,146 @@ pub struct DslProblem {
     pub offset: u32,
     /// Its UTF-16 length; zero selects the end of the input.
     pub length: u32,
+    /// The checked fixes of this problem (ADR-0011 §2.5): each one's whole fixed text parses;
+    /// at most 3, and none for a text over 64 KiB or a problem whose intent is not in the text.
+    pub fixes: Vec<DslFix>,
 }
-impl TryFrom<&DslError> for DslProblem {
-    type Error = ApiError;
-    fn try_from(e: &DslError) -> Result<Self, ApiError> {
-        let span = |n: usize| {
-            u32::try_from(n)
-                .map_err(|_| ApiError::new(ErrorCode::Internal, "DSL error span exceeds u32"))
-        };
+impl DslProblem {
+    /// The boundary's problem of `e`, with its checked `fixes`.
+    ///
+    /// # Errors
+    /// `Internal` if a span exceeds `u32`.
+    pub fn new(e: &DslError, fixes: &[workout::DslFix]) -> Result<Self, ApiError> {
         Ok(Self {
             message: e.message.clone(),
-            offset: span(e.offset)?,
-            length: span(e.length)?,
+            offset: utf16_u32(e.offset)?,
+            length: utf16_u32(e.length)?,
+            fixes: fixes
+                .iter()
+                .map(DslFix::try_from)
+                .collect::<Result<_, _>>()?,
         })
+    }
+}
+
+/// A replacement of a UTF-16 span of the text as parsed (ADR-0011 §2.3): length 0 inserts.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DslEdit {
+    /// UTF-16 offset of the replaced span.
+    pub offset: u32,
+    /// Its UTF-16 length.
+    pub length: u32,
+    /// The text put in its place; empty deletes the span.
+    pub insert: String,
+}
+
+/// A fix the core has checked (ADR-0011 §2.3, §2.5): `edits` (sorted, neither overlapping nor
+/// touching, in the original text's coordinates) give `result.text`, and `result` is its
+/// parse, which the editor commits as one undo step without parsing again (§2.2).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DslFix {
+    /// What the fix writes ("ramp", "hr>=170"), for "Did you mean ramp?"; for a hint's fix what
+    /// it removes ("Remove $b, $a").
+    pub label: String,
+    /// The edits.
+    pub edits: Vec<DslEdit>,
+    /// The parse of the fixed text.
+    pub result: FixedText,
+}
+
+/// The fixed text of a [`DslFix`] and its parse (ADR-0011 §2.3).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct FixedText {
+    /// The text with the fix applied.
+    pub text: String,
+    /// Its workout tree; every node has a fresh id.
+    pub nodes: Vec<WorkoutNode>,
+    /// Its declarations, in order (ADR-0008 §2.6).
+    pub vars: Vec<VarDecl>,
+    /// The head span of each node, in pre-order of `nodes`.
+    pub spans: Vec<NodeSpan>,
+    /// Its hints, each without a fix: a fix's result is one level deep.
+    pub hints: Vec<DslHint>,
+}
+
+/// What a hint is about (ADR-0011 §2.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum DslHintKind {
+    /// A declaration no block uses, directly or through a used declaration (ADR-0008 §2.6).
+    UnusedVariable,
+}
+
+/// A hint on a text that parses (ADR-0011 §2.8): faint, never in the Summary, never blocking.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DslHint {
+    /// What it is about.
+    pub kind: DslHintKind,
+    /// Display text ("$x is declared but not used"); it says why there is no fix when an
+    /// answer could have offered one (past 3 Remove fixes, or a text over 64 KiB).
+    pub message: String,
+    /// UTF-16 offset of the declaration's `$name`.
+    pub offset: u32,
+    /// Its UTF-16 length.
+    pub length: u32,
+    /// Its checked Remove fix (removing the declaration and the unused ones that depend on
+    /// it), or none.
+    pub fixes: Vec<DslFix>,
+}
+impl TryFrom<&workout::DslFix> for DslFix {
+    type Error = ApiError;
+    fn try_from(f: &workout::DslFix) -> Result<Self, ApiError> {
+        Ok(Self {
+            label: f.label.clone(),
+            edits: f
+                .edits
+                .iter()
+                .map(|e| {
+                    Ok(DslEdit {
+                        offset: utf16_u32(e.offset)?,
+                        length: utf16_u32(e.length)?,
+                        insert: e.insert.clone(),
+                    })
+                })
+                .collect::<Result<_, ApiError>>()?,
+            result: FixedText {
+                text: f.result.text.clone(),
+                nodes: f.result.nodes.clone(),
+                vars: f.result.vars.clone(),
+                spans: NodeSpan::all(&f.result.spans)?,
+                hints: DslHint::all(&f.result.hints)?,
+            },
+        })
+    }
+}
+impl DslHint {
+    /// The boundary's hints of `hints`, in their order.
+    ///
+    /// # Errors
+    /// `Internal` if a span exceeds `u32`.
+    pub fn all(hints: &[workout::DslHint]) -> Result<Vec<Self>, ApiError> {
+        hints
+            .iter()
+            .map(|h| {
+                Ok(Self {
+                    kind: match h.kind {
+                        workout::DslHintKind::UnusedVariable => DslHintKind::UnusedVariable,
+                    },
+                    message: h.message.clone(),
+                    offset: utf16_u32(h.offset)?,
+                    length: utf16_u32(h.length)?,
+                    fixes: h
+                        .fixes
+                        .iter()
+                        .map(DslFix::try_from)
+                        .collect::<Result<_, _>>()?,
+                })
+            })
+            .collect()
     }
 }
 
@@ -674,6 +801,8 @@ pub enum DslParse {
         vars: Vec<VarDecl>,
         /// The head span of each node, in pre-order of `nodes` (ADR-0011 §2.3).
         spans: Vec<NodeSpan>,
+        /// One unused-variable hint per unused declaration, in order (ADR-0011 §2.8).
+        hints: Vec<DslHint>,
     },
     /// The text does not parse.
     Invalid {

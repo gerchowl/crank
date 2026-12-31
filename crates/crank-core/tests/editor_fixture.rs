@@ -16,7 +16,7 @@ use std::{collections::HashMap, path::Path, sync::Arc};
 const FTP: f64 = 250.0;
 
 /// `(name, text)`: the drafts the app's tests and design scenes type or load.
-const DRAFTS: [(&str, &str); 35] = [
+const DRAFTS: [(&str, &str); 38] = [
     (
         "sweet-spot",
         "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
@@ -154,6 +154,20 @@ const DRAFTS: [(&str, &str); 35] = [
         "proposal-declares",
         "$spare = 5w\n$sst = 90%\n\n$x = 1m\n\"Sweet spot\" $x $sst",
     ),
+    // Typos (ADR-0011 §2.5, #757): a misspelt keyword with its checked fix, a reversed range with
+    // two, and a typo before a later error, which gets none.
+    (
+        "typo-rmap",
+        "\"Warm-up\" 10m rmap 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m ramp 60-40%",
+    ),
+    (
+        "typo-reversed",
+        "\"Warm-up\" 10m ramp 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m 55%)\n\"Cool-down\" 5m 60-40%",
+    ),
+    (
+        "typo-and-later-error",
+        "\"Warm-up\" 10m rmap 45-70%\n3x(\"Sweet spot\" 12m 90%, \"Rest\" 4m)",
+    ),
 ];
 
 /// `(name, draft, pointer, value)`: trees no text gives, the outline's refused edits (#653): the
@@ -185,6 +199,12 @@ fn rename(v: &mut Value, map: &mut HashMap<String, String>) {
             o.values_mut().for_each(|c| rename(c, map));
         }
         _ => {}
+    }
+}
+/// Rename the node ids of each fix's tree in `v` (a problem or a hint), one map per fix.
+fn renamed_fixes(v: &mut Value) {
+    for f in v["fixes"].as_array_mut().expect("fixes") {
+        rename(&mut f["result"]["nodes"], &mut HashMap::new());
     }
 }
 /// Rewrite every `nodeId` through `map`.
@@ -225,16 +245,26 @@ async fn entry(core: &Core, text: &str) -> Value {
         .expect("parse answers")
     {
         DslParse::Invalid { problem } => {
-            out.insert(
-                "problem".into(),
-                serde_json::to_value(problem).expect("serialisable"),
-            );
+            // The fixes' trees, ids renamed per fix, as the nodes are (ADR-0011 §2.5).
+            let mut problem = serde_json::to_value(problem).expect("serialisable");
+            renamed_fixes(&mut problem);
+            out.insert("problem".into(), problem);
         }
-        DslParse::Parsed { nodes, vars, spans } => {
+        DslParse::Parsed {
+            nodes,
+            vars,
+            spans,
+            hints,
+        } => {
             out.insert(
                 "spans".into(),
                 serde_json::to_value(spans).expect("serialisable"),
             );
+            let mut hints = serde_json::to_value(hints).expect("serialisable");
+            for h in hints.as_array_mut().expect("hints") {
+                renamed_fixes(h);
+            }
+            out.insert("hints".into(), hints);
             tree(core, vars, nodes, &mut out).await;
         }
     }

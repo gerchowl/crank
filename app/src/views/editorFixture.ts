@@ -20,6 +20,8 @@
 import type {
   ApiError,
   CompiledView,
+  DslFix,
+  DslHint,
   DslParse,
   DslProblem,
   NodeSpan,
@@ -48,7 +50,7 @@ type Tree = {
  */
 export type Draft = { text: string; ftp: number } & (
   | { problem: DslProblem }
-  | (Tree & { spans: NodeSpan[] })
+  | (Tree & { spans: NodeSpan[]; hints: DslHint[] })
   | ({ problem: DslProblem } & Tree)
 );
 /** The drafts by name (the `DRAFTS` of crates/crank-core/tests/editor_fixture.rs). */
@@ -125,10 +127,17 @@ export function printedSpans(
   return d.printedSpans;
 }
 
-/** The core's editor commands, with a fresh `dsl-<n>` id per parsed node as the core gives (core.rs `Core::parse_dsl`). */
+/**
+ * The core's editor commands, with a fresh `dsl-<n>` id per parsed node as the core gives (core.rs `Core::parse_dsl`):
+ * the text's nodes first, then each checked fix's tree in order (ADR-0011 §2.5, the check parses share the id source).
+ */
 export function editorCommands() {
   let n = 0;
   const fresh = () => `dsl-${++n}`;
+  const freshFix = (f: DslFix): DslFix => ({
+    ...f,
+    result: { ...f.result, nodes: reId(f.result.nodes, fresh) },
+  });
   return {
     parse_dsl(text: string, ftp: number | null): DslParse {
       if (ftp === null)
@@ -140,14 +149,19 @@ export function editorCommands() {
         throw new Error(
           `fixture: ${JSON.stringify(text)} at ${ftp} W is not in editor.json (add it to editor_fixture.rs)`,
         );
-      return "problem" in d
-        ? { outcome: "invalid", problem: d.problem }
-        : {
-            outcome: "parsed",
-            nodes: reId(d.nodes, fresh),
-            vars: d.vars,
-            spans: d.spans,
-          };
+      if ("problem" in d)
+        return {
+          outcome: "invalid",
+          problem: { ...d.problem, fixes: d.problem.fixes.map(freshFix) },
+        };
+      const nodes = reId(d.nodes, fresh);
+      return {
+        outcome: "parsed",
+        nodes,
+        vars: d.vars,
+        spans: d.spans,
+        hints: d.hints.map((h) => ({ ...h, fixes: h.fixes.map(freshFix) })),
+      };
     },
     print_dsl(vars: VarDecl[], nodes: WorkoutNode[]): string {
       return byTree(nodes, vars).printed;
