@@ -2,7 +2,10 @@
 //! source behaves, under every sequence that was thought to strand a reconnect: a scan that
 //! rediscovers the trainer after a drop, the keeper's retry scan after a ride end, a radio
 //! power-off, an empty retrieve while the trainer advertises, and a strap drop beside a
-//! connected trainer. Every connect goes through the production [`resolve`] and drivers.
+//! connected trainer; and under the one that does: a rediscovery between the thread's answer
+//! to the driver's disconnect of its dropped handle and the app's own `DeviceDisconnected`.
+//! Every connect goes through the production [`resolve`] and drivers, and every sighting of a
+//! scan through the production [`crate::handles::sighted`].
 //!
 //! The model keeps btleplug's three maps of a peripheral and changes them where its source does:
 //! - `internal`: the `CoreBluetooth` thread's entry, holding the sender of one notification
@@ -14,10 +17,14 @@
 //!   id from both: `AdapterManager::emit` removes a disconnected peripheral. `DeviceDiscovered`
 //!   adds a new handle over the new channel only when the manager does not list the id, else
 //!   it drops the channel. `RetrievedPeripherals` gives the handle in `handles`, else a new one
-//!   over the new channel, else nothing.
+//!   over the new channel, else nothing, and lists what it gives when the id is not listed.
 //!
 //! A handle is live while `internal` holds the sender of its channel. A connect through a handle
 //! that is not live connects and takes writes (they go by UUID) but hears nothing (btleplug#413).
+//!
+//! A scan reports a sighting only as the adapter emits it: `DeviceDiscovered` for a handle it
+//! has just listed, `DeviceUpdated` for a listed id, or `ServicesAdvertisement` from the task of
+//! a handle that reads the entry's channel. The app's disconnect is [`Handle::release`].
 //!
 //! #832 assumed that the manager keeps a disconnected id. [`Bt::premise_832`] runs the model that
 //! way: the first test's sequence then strands the reconnect, which is what that test detects.
@@ -58,6 +65,9 @@ struct Bt {
     refuse_retrieve: bool,
     /// Run the model as #832 assumed btleplug behaves: a disconnect leaves the id listed.
     premise_832: bool,
+    /// The peripheral whose next app-side `DeviceDisconnected` (an app disconnect the thread
+    /// answered `Ok` for want of an entry) runs only after a scan has rediscovered it.
+    rediscover_before_emit: Option<&'static str>,
     retrieves: usize,
 }
 
@@ -118,17 +128,30 @@ impl Model {
     /// A scan sees `id` (`didDiscoverPeripheral`): `on_discovered_peripheral`, then the
     /// adapter's `DeviceDiscovered`.
     fn discover(&self, id: &'static str) {
+        self.sight(id);
+    }
+    /// [`Model::discover`], and whether the adapter emits an event for the sighting: the
+    /// handle it has just listed, a listed id, or a handle's own `ServicesAdvertisement`.
+    fn sight(&self, id: &'static str) -> bool {
         let mut bt = self.bt.lock().unwrap();
-        if bt.powered_off || bt.internal.contains_key(id) {
-            return; // nothing seen, or `DeviceUpdated` (names only)
+        if bt.powered_off {
+            return false;
+        }
+        if let Some(&at) = bt.internal.get(id) {
+            // `DeviceUpdated` (dropped for an unlisted id), and the handle reading the
+            // entry's channel, if one does, emits `ServicesAdvertisement`.
+            return bt.manager.contains_key(id)
+                || bt.handles.get(id).map(|h| h.channel) == Some(at);
         }
         let channel = self.new_channel(&mut bt);
         bt.internal.insert(id, channel);
-        if !bt.manager.contains_key(id) {
-            let handle = self.new_handle(id, channel);
-            bt.manager.insert(id, handle.clone());
-            bt.handles.insert(id, handle);
-        } // else the adapter drops the channel's receiver
+        if bt.manager.contains_key(id) {
+            return true; // the adapter drops the channel's receiver; `DeviceUpdated` follows
+        }
+        let handle = self.new_handle(id, channel);
+        bt.manager.insert(id, handle.clone());
+        bt.handles.insert(id, handle);
+        true
     }
     /// `retrieve_peripherals([id])`: the thread's half, then `RetrievedPeripherals`.
     fn retrieve(&self, id: &'static str) -> Option<Arc<Handle>> {
@@ -185,38 +208,50 @@ impl Model {
     fn power_on(&self) {
         self.bt.lock().unwrap().powered_off = false;
     }
+    /// The app's own `DeviceDisconnected` (`AdapterManager::emit`): whatever handle the manager
+    /// lists for `id` is unlisted; the entry and the adapter's handles are untouched.
+    fn emit_disconnected(&self, id: &'static str) {
+        let mut bt = self.bt.lock().unwrap();
+        if !bt.premise_832 {
+            bt.manager.remove(id);
+        }
+    }
 }
 impl Advertisements for Model {
-    /// A running scan sees both devices every 100 ms while the radio is on, and each sighting
-    /// is a `didDiscoverPeripheral` ([`Model::discover`]).
+    /// A running scan sees both devices every 100 ms while the radio is on; each sighting is a
+    /// `didDiscoverPeripheral` ([`Model::sight`]). As in `BtleplugAdvertisements`, an event's
+    /// id becomes an advertisement through [`crate::handles::sighted`].
     fn advertisements(&self) -> BoxStream<'static, Advertisement> {
-        let model = self.clone();
+        let (model, central) = (self.clone(), self.clone());
         let ticks = stream::unfold((), |()| async {
             tokio::time::sleep(Duration::from_millis(100)).await;
             Some(((), ()))
         });
         ticks
             .flat_map(move |()| {
-                let on = !model.bt.lock().unwrap().powered_off;
-                let seen: Vec<_> = [(NEO, FEC_SERVICE), (STRAP, HRS_SERVICE)]
+                let events: Vec<_> = [(NEO, FEC_SERVICE), (STRAP, HRS_SERVICE)]
                     .into_iter()
-                    .filter(|_| on)
-                    .map(|(id, service)| {
-                        model.discover(id);
-                        Advertisement {
-                            device: DeviceRef(id.into()),
-                            name: None,
-                            services: vec![service],
-                        }
-                    })
+                    .filter(|&(id, _)| model.sight(id))
                     .collect();
-                stream::iter(seen)
+                stream::iter(events)
+            })
+            .filter_map(move |(id, service)| {
+                let central = central.clone();
+                async move {
+                    let handle = crate::handles::sighted(&central, &id).await.ok()??;
+                    Some(Advertisement {
+                        device: DeviceRef(handle.id.into()),
+                        name: None,
+                        services: vec![service],
+                    })
+                }
             })
             .boxed()
     }
 }
 impl crate::Handles for Model {
     type Handle = Arc<Handle>;
+    type Id = &'static str;
     fn listed(
         &self,
         dev: &DeviceRef,
@@ -224,11 +259,14 @@ impl crate::Handles for Model {
         let listed = self.bt.lock().unwrap().manager.get(dev.0.as_str()).cloned();
         Box::pin(async move { Ok(listed) })
     }
+    fn id(handle: &Arc<Handle>) -> &'static str {
+        handle.id
+    }
     fn retrieve(
         &self,
-        listed: &Arc<Handle>,
+        id: &&'static str,
     ) -> BoxFuture<'static, Result<Option<Arc<Handle>>, DeviceError>> {
-        let handle = self.retrieve(listed.id);
+        let handle = self.retrieve(id);
         Box::pin(async move { Ok(handle) })
     }
 }
@@ -251,21 +289,40 @@ impl Handle {
         (bt.internal.get(self.id) == Some(&self.channel) && bt.linked.contains(self.id))
             .then(|| bt.channels[self.channel].clone())
     }
-    /// The app's disconnect (`cancelPeripheralConnection`): on a link up, the thread's
-    /// `on_peripheral_disconnect` and `DeviceDisconnected`. Otherwise it is answered at once and
-    /// changes nothing the model keeps.
-    fn release(&self) -> Option<Arc<Channel>> {
+    /// The app's disconnect through this handle (`Peripheral::disconnect`,
+    /// `corebluetooth/peripheral.rs`): the thread's `disconnect_peripheral` (`internal.rs`)
+    /// answers; on `Ok` the app's task then emits its own `DeviceDisconnected`
+    /// ([`Model::emit_disconnected`]). Resolves to the live channel this handle had, if it had.
+    /// - The link is up: `cancelPeripheralConnection` ends it, and `on_peripheral_disconnect`
+    ///   removes the entry, the handle and the listing ([`Model::lose`]) and drains the app's
+    ///   future with an error (`confirm_disconnect`), so the app emits nothing.
+    /// - No entry: the thread answers `Ok` at once, and the app's emit unlists the handle the
+    ///   manager lists by then (with `rediscover_before_emit` naming the id, one a scan built
+    ///   in between).
+    /// - An entry with no link up (a rediscovery after the drop): whether `CoreBluetooth`
+    ///   answers a cancel of a peripheral that is not connected is for hardware to show; the
+    ///   model never answers, and the driver's bounded disconnect gives up.
+    fn release(&self) -> BoxFuture<'static, Option<Arc<Channel>>> {
         let live = self.live();
-        if live.is_some() {
-            let mut bt = self.model.bt.lock().unwrap();
-            bt.internal.remove(self.id);
-            bt.linked.remove(self.id);
-            bt.handles.remove(self.id);
-            if !bt.premise_832 {
-                bt.manager.remove(self.id);
-            }
+        let (model, id) = (self.model.clone(), self.id);
+        let mut bt = self.model.bt.lock().unwrap();
+        if bt.linked.contains(id) {
+            drop(bt);
+            model.lose(id);
+            return Box::pin(async move { live });
         }
-        live
+        if bt.internal.contains_key(id) {
+            return Box::pin(futures_util::future::pending());
+        }
+        let rediscover = bt.rediscover_before_emit.take_if(|r| *r == id).is_some();
+        drop(bt);
+        Box::pin(async move {
+            if rediscover {
+                model.discover(id);
+            }
+            model.emit_disconnected(id);
+            None
+        })
     }
 }
 impl FecTransport for Handle {
@@ -290,10 +347,13 @@ impl FecTransport for Handle {
         }
     }
     fn disconnect(&self) -> BoxFuture<'static, Result<(), DeviceError>> {
-        match self.release() {
-            Some(channel) => FecTransport::disconnect(&channel.trainer),
-            None => Box::pin(async { Ok(()) }),
-        }
+        let release = self.release();
+        Box::pin(async move {
+            match release.await {
+                Some(channel) => FecTransport::disconnect(&channel.trainer).await,
+                None => Ok(()),
+            }
+        })
     }
 }
 impl HrTransport for Handle {
@@ -319,8 +379,11 @@ impl HrTransport for Handle {
         Box::pin(async move { notifications.map(|n| (DeviceInfo::default(), n)) })
     }
     fn disconnect(&self) -> BoxFuture<'static, Result<(), DeviceError>> {
-        self.release();
-        Box::pin(async { Ok(()) })
+        let release = self.release();
+        Box::pin(async move {
+            release.await;
+            Ok(())
+        })
     }
 }
 
@@ -487,6 +550,77 @@ async fn a_scan_that_rediscovers_the_trainer_after_a_drop_leaves_the_reconnect_a
     );
     assert!(trainer_pages_flow(model, &mut link).await, "pages flow");
     link.control.send(TrainerCommand::Disconnect).await.unwrap();
+}
+
+/// Waits until the app's own `DeviceDisconnected` has run after the rediscovery it was armed
+/// for, and checks the state it leaves: the scan's new entry and the adapter's handle reading
+/// it, and nothing listed for `id`.
+async fn the_emit_unlisted_the_rediscovered_handle(model: &Model, id: &str) {
+    for _ in 0..1000 {
+        if model.bt.lock().unwrap().rediscover_before_emit.is_none() {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    let bt = model.bt.lock().unwrap();
+    assert_eq!(
+        bt.rediscover_before_emit, None,
+        "the driver disconnected its handle"
+    );
+    let entry = bt
+        .internal
+        .get(id)
+        .copied()
+        .expect("the rediscovery's entry");
+    assert_eq!(bt.handles.get(id).map(|h| h.channel), Some(entry));
+    assert!(!bt.manager.contains_key(id), "unlisted by the app's emit");
+}
+
+/// #832 as it is reachable (btleplug 0.13.5): after the trainer's link drops, the driver
+/// disconnects its handle; with no entry the thread answers `Ok` at once, and a scan's
+/// rediscovery lands before the app's task emits its own `DeviceDisconnected`, which unlists
+/// the rediscovered handle while the entry and the adapter's handles keep it. The scan's later
+/// sightings retrieve the unlisted id ([`crate::handles::sighted`]), so the reconnect's
+/// fallback scan finds the trainer and connects through that live handle.
+#[tokio::test(start_paused = true)]
+async fn a_rediscovery_before_the_apps_disconnect_event_does_not_strand_the_trainer() {
+    let central = Central::new(Model::new());
+    let model = &central.model;
+    model.discover(NEO);
+    let mut link = central.trainer().await;
+    until_ready(&mut link).await.expect("first Ready");
+
+    model.bt.lock().unwrap().rediscover_before_emit = Some(NEO);
+    model.lose(NEO);
+    the_emit_unlisted_the_rediscovered_handle(model, NEO).await;
+
+    let events = until_ready(&mut link).await.expect("Ready after the drop");
+    assert!(
+        events.contains(&TrainerEvent::Reconnecting { attempt: 1 })
+            && !events.contains(&TrainerEvent::Reconnecting { attempt: 2 }),
+        "{events:?}"
+    );
+    assert!(trainer_pages_flow(model, &mut link).await, "pages flow");
+    link.control.send(TrainerCommand::Disconnect).await.unwrap();
+}
+
+/// The same interleaving for the strap: its driver disconnects its dropped handle too.
+#[tokio::test(start_paused = true)]
+async fn a_rediscovery_before_the_apps_disconnect_event_does_not_strand_the_strap() {
+    let central = Central::new(Model::new());
+    let model = &central.model;
+    model.discover(STRAP);
+    let mut strap = central.strap().await;
+    assert!(strap_samples_flow(model, &mut strap).await, "strap first");
+
+    model.bt.lock().unwrap().rediscover_before_emit = Some(STRAP);
+    model.lose(STRAP);
+    the_emit_unlisted_the_rediscovered_handle(model, STRAP).await;
+
+    assert!(
+        strap_samples_flow(model, &mut strap).await,
+        "heart rate flows"
+    );
 }
 
 /// #832 as filed, for contrast: if a disconnect left the id listed, the rediscovery's channel

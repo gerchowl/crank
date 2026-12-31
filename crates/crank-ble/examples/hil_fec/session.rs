@@ -183,7 +183,7 @@ impl Handles for Adapter {
     async fn retrieve(&self, stale: &Peripheral) -> Result<Peripheral> {
         bounded(
             "retrieve the trainer",
-            crank_ble::Handles::retrieve(self, stale),
+            crank_ble::Handles::retrieve(self, &stale.id()),
         )
         .await?
         .ok_or_else(|| "the host no longer knows the trainer (retrieve by its id)".into())

@@ -106,6 +106,8 @@ impl Advertisements for Central {
 }
 impl crate::Handles for Central {
     type Handle = Arc<Handle>;
+    /// The one trainer's id.
+    type Id = &'static str;
     fn listed(
         &self,
         dev: &DeviceRef,
@@ -113,9 +115,12 @@ impl crate::Handles for Central {
         let listed = (dev.0 == "neo").then(|| self.handle(0));
         Box::pin(async move { Ok(listed) })
     }
+    fn id(_: &Arc<Handle>) -> &'static str {
+        "neo"
+    }
     fn retrieve(
         &self,
-        _listed: &Arc<Handle>,
+        _id: &&'static str,
     ) -> BoxFuture<'static, Result<Option<Arc<Handle>>, DeviceError>> {
         let live = {
             let mut state = self.state.lock().unwrap();
