@@ -15,6 +15,7 @@ pub mod metric_error;
 pub mod record;
 pub mod route;
 pub mod scales;
+pub mod series;
 /// Workout trees and text DSL.
 pub mod workout;
 

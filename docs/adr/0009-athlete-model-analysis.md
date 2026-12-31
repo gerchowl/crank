@@ -698,6 +698,39 @@ and mean of each metric (≤ 2 000 buckets; one per second when the span is shor
 chunks. It is the same downsampling rule as #599's live trace (min/max per pixel column), so a stored ride and the
 live ride draw the same vertices; #599's acceptance test (vertices equal the full series at one per second) is reused.
 
+**Buckets and gaps** (amended in #721, architect ruling 2026-12-30). The span `from_s..to_s` (whole seconds; `to_s`
+omitted is the end of the record on the axis) is cut into fixed buckets of `⌈(to_s − from_s) / max_points⌉` s, the
+last ending at `to_s`; `max_points` is 1 to 2 000. A second belongs to the bucket in which it ends (session second `s`
+ends at `s + 1`; on the workout axis, at its recorded `workout_s`; a paused second has no workout position and is in no
+bucket). Each bucket carries the min, max and mean of its seconds **that have data** (the mean over them, never over
+the bucket's width), `n`, the count of those seconds (the weight of the mean), and `missing`, the count of its seconds
+**without data** for that metric; a bucket with no data is `null`. Nothing is interpolated. A second without data
+still has its position (session second `s`, or its recorded `workout_s`) and is counted in its bucket's `missing`.
+**On both axes a bucket is a gap iff it is `null` or its `missing` is above 0**, and the consumer breaks the line
+there, so a gap stays a gap at any zoom (DESIGN §18.7 rule 17). No comparison with the bucket's width is made: on
+**workout time** (`workout_s`, riding ticks / 4) a second cut by a pause or a resume ends on a fractional position, so
+two seconds can end in one 1 s bucket, and a bucket with a dropped second can still hold its width of seconds with
+data. A paused second has no workout position: on workout time it is in no bucket and counted nowhere (a pause takes
+no room); on session time it is counted like any second, so a pause is a gap there. **Every second is in the record:**
+the engine's clock ticks through a dropout and a trainer loss (a trainer loss is a pause), the recorder appends every
+session second (`crank_engine::RideRecorder::append_second`, consecutive from 0), and the store refuses a second that is
+not the next one, so a second without data is a row without values, never a missing row; seconds past the record's
+end are not seconds of the ride and count nowhere (architect ruling, #721 review round 5, 2026-12-31: it replaces the
+`n` below the width rule, which missed the dropout of a full workout-time bucket). A skip does not move `workout_s` (it keeps counting), so on workout time
+the blocks after a skip sit earlier than planned; a pause takes no room (amended in #721 review, 2026-12-31). The rule is one pure function,
+`crank_domain::series::downsample`, which #599's backfill reuses. Rejected:
+
+- *a new bucket at every gap*, so no bucket spans one: exact, but the count is no longer bounded by 2 000 (a strap
+  dropping every other second doubles it) and would need a second bound;
+- *a fixed bucket that is `null` when any of its seconds lacks data*: bounded and simple, but one dropped second
+  blanks a whole bucket, ~11 s of a 6 h ride.
+
+**Metrics.** `power`, `cadence`, `speed`, `hr`, `target_w`, `adj_rider_pct` and `adj_coach_pct`. The coded metrics
+(`compliance`, `block_end`, `block`), whose min and mean mean nothing, and `workout_s`, the workout axis, are refused
+with `InvalidInput` naming the metric. A version-2 metric of a version-1 ride (§2.3.2) is not an error: its series is
+`null` with the reason `not_recorded`. An unknown ride is `NotFound`; a store failure or a record the decoder refuses
+is `Storage`.
+
 #### 2.4.3 Choosing the set
 
 ```rust
