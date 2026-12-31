@@ -1,6 +1,6 @@
 //! Live BLE session over the real `crank-ble` transport; every frame goes to a `.fecap`.
 use btleplug::{
-    api::{Central as _, CentralEvent, Manager as _, Peripheral as _, RetrievePeripheralsOptions},
+    api::{Central as _, CentralEvent, Manager as _, Peripheral as _},
     platform::{Adapter, Manager, Peripheral},
 };
 use crank_ble::{
@@ -163,7 +163,10 @@ pub trait Handles {
 /// notification channel behind it died with the link, and the peripheral's next discovery sends
 /// its new channel nowhere (deviceplug/btleplug#413). A reconnect through that handle connects,
 /// subscribes and writes, and receives nothing (#816): so the central forgets it first and builds
-/// a new one.
+/// a new one. The product retrieves without forgetting ([`crank_ble::Handles`]), because forgetting
+/// cancels every link the central holds (a connected strap); this tool holds one peripheral, and
+/// its parallel scan rediscovers the trainer during a gap, after which btleplug gives a handle
+/// for it only once the central has forgotten the old one.
 ///
 /// # Errors
 ///
@@ -178,17 +181,14 @@ impl Handles for Adapter {
     async fn forget(&self) -> Result<()> {
         bounded("forget the stale peripherals", self.clear_peripherals()).await
     }
+    /// The product's retrieve by identifier ([`crank_ble::Handles`], #817).
     async fn retrieve(&self, stale: &Peripheral) -> Result<Peripheral> {
-        let id = stale.id();
-        let options = RetrievePeripheralsOptions {
-            identifiers: Some(vec![id.clone()]),
-            services: None,
-        };
-        bounded("retrieve the trainer", self.retrieve_peripherals(options))
-            .await?
-            .into_iter()
-            .find(|p| p.id() == id)
-            .ok_or_else(|| "the host no longer knows the trainer (retrieve by its id)".into())
+        bounded(
+            "retrieve the trainer",
+            crank_ble::Handles::retrieve(self, stale),
+        )
+        .await?
+        .ok_or_else(|| "the host no longer knows the trainer (retrieve by its id)".into())
     }
 }
 

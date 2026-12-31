@@ -1,6 +1,7 @@
 //! Thin btleplug 0.13 adapter (ADR-0002 §§4.4, 5, 6). Real-device behaviour is HIL #44.
 use crate::{
-    Advertisement, Advertisements, Clock, FecTransport, HrTransport, Notifications, SCAN_SERVICES,
+    Advertisement, Advertisements, Clock, FecTransport, Handles, HrTransport, Notifications,
+    SCAN_SERVICES,
 };
 use btleplug::{
     api::{
@@ -65,7 +66,7 @@ impl BtleplugTransport {
         self.write_type(bytes, WriteType::WithoutResponse)
     }
 }
-fn gatt(error: btleplug::Error) -> DeviceError {
+pub(crate) fn gatt(error: btleplug::Error) -> DeviceError {
     match error {
         btleplug::Error::PermissionDenied => DeviceError::PermissionDenied,
         other => DeviceError::Gatt(other.to_string()),
@@ -226,17 +227,28 @@ impl BtleplugAdvertisements {
             scan_lock: Arc::default(),
         }
     }
-    /// Resolve a discovered or remembered platform id to its peripheral.
+    /// Resolve a discovered or remembered platform id to the peripheral handle a connect goes
+    /// through: retrieved by identifier, never the one the adapter held from before a drop
+    /// ([`crate::handles::live`], btleplug#413).
     /// # Errors
-    /// `NotFound` if the central has not seen it (scan first).
+    /// `NotFound` if the central has not seen it (scan first) or gives no live handle for it.
     pub async fn peripheral(&self, dev: &DeviceRef) -> Result<Peripheral, DeviceError> {
-        self.adapter
-            .peripherals()
-            .await
-            .map_err(gatt)?
-            .into_iter()
-            .find(|p| p.id().to_string() == dev.0)
-            .ok_or(DeviceError::NotFound)
+        crate::handles::live(&self.adapter, dev).await
+    }
+}
+impl Handles for BtleplugAdvertisements {
+    type Handle = Peripheral;
+    fn listed(
+        &self,
+        dev: &DeviceRef,
+    ) -> BoxFuture<'static, Result<Option<Peripheral>, DeviceError>> {
+        self.adapter.listed(dev)
+    }
+    fn retrieve(
+        &self,
+        listed: &Peripheral,
+    ) -> BoxFuture<'static, Result<Option<Peripheral>, DeviceError>> {
+        self.adapter.retrieve(listed)
     }
 }
 impl Advertisements for BtleplugAdvertisements {

@@ -312,6 +312,15 @@ Releases are cut as described in [RELEASING.md](RELEASING.md); add entries under
   tuning frozen at its load, not the default 45 rpm: `RidePlan` (the `ride_plan` answer) carries `tuning`, the
   defaults then the stored setting `"tuning"` that the engine runs with (ADR-0001 §7.2). Until the plan has arrived
   the line says "spin up" with no number ([#611](https://github.com/gerchowl/crank/issues/611))
+- The trainer and the heart-rate strap reconnect after a Bluetooth drop on macOS: each connect now retrieves the
+  peripheral by its identifier and goes through the handle btleplug builds for it, never the handle held from before
+  the drop. That handle connects and takes writes, but its notifications died with the link (btleplug#413), so every
+  reconnect timed out on page 54. Nothing is cleared, so the other device's link stays up. A scan that rediscovers the
+  device before its reconnect retrieves it is still open (#832). The HIL tool uses the same retrieve
+  (ADR-0002 §6) ([#817](https://github.com/gerchowl/crank/issues/817))
+- A successful trainer or strap reconnect is logged at INFO (`trainer reconnected` / `heart-rate strap reconnected`,
+  with `attempt` and `gap_ms`), so a link loss and its recovery can be read from the logs (ADR-0002 §6.1.5)
+  ([#799](https://github.com/gerchowl/crank/issues/799))
 - A page 71 that reaches the FE-C connect after its observe step but before `Link(Ready)` is ignored, like any later
   copy of the step's reply: it describes the trainer before this connect and is reported only through `ConnectEcho`,
   never as an `Observed` of the new link (ADR-0002 §6.1.1) ([#811](https://github.com/gerchowl/crank/issues/811))

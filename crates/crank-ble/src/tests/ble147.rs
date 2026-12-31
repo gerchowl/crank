@@ -227,6 +227,9 @@ async fn hrs_driver_streams_samples_faults_on_garbage_and_reports_loss() {
 
 #[tokio::test(start_paused = true)]
 async fn hr_strap_dropout_reconnects_on_the_backoff_schedule() {
+    let infos = Arc::new(Mutex::new(Vec::new()));
+    let _scoped =
+        tracing::subscriber::set_default(super::Logged(tracing::Level::INFO, infos.clone()));
     let clock: Arc<dyn Clock> = Arc::new(MonotonicClock::default());
     let (fake, senders) = fake_hr(&clock, 2);
     // Connection 2 is only reachable after two refused attempts.
@@ -266,6 +269,19 @@ async fn hr_strap_dropout_reconnects_on_the_backoff_schedule() {
     assert_eq!(attempts, [1, 2, 3]);
     assert!(events.contains(&HrEvent::Link(LinkState::Lost)));
     assert!(matches!(events.last(), Some(HrEvent::Sample(s)) if s.bpm == Some(80)));
+    // #799: the success is logged once, at INFO, with the attempt and the gap from the loss.
+    let reconnected: Vec<_> = infos
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|m| m.contains("heart-rate strap reconnected"))
+        .cloned()
+        .collect();
+    assert_eq!(reconnected.len(), 1, "{reconnected:?}");
+    assert!(
+        reconnected[0].contains("attempt=3 gap_ms=3500 "),
+        "{reconnected:?}"
+    );
 }
 
 #[tokio::test(start_paused = true)]

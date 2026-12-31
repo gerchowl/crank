@@ -11,12 +11,12 @@
 //! stop waits for that stop to complete, so a late stop never ends a newer scan.
 use crate::{
     Advertisement, Advertisements, BtleplugAdvertisements, BtleplugHrTransport, BtleplugTransport,
-    CaptureDir, ConnectCleanup, FecTrainer, FecTransport, HrsDriver, Pairing, Reconnecting,
-    ReconnectingHr, RideGate, Scanner, classify,
+    CaptureDir, ConnectCleanup, FecTrainer, FecTransport, Handles, HrsDriver, Pairing,
+    Reconnecting, ReconnectingHr, RideGate, Scanner, classify,
 };
 use btleplug::{
     api::Manager as _,
-    platform::{Adapter, Manager, Peripheral},
+    platform::{Adapter, Manager},
 };
 use crank_devices::{
     Clock, DeviceError, DeviceInfo, DeviceRef, DiscoveredDevice, DriverKind, HeartRateDriver,
@@ -55,7 +55,7 @@ pub fn classify_adapter_error(error: &btleplug::Error) -> DeviceError {
 }
 
 /// A scan source that can also turn an id into a connectable peripheral.
-trait Source: Advertisements {
+pub(crate) trait Source: Advertisements {
     type Peripheral: Send + 'static;
     /// The peripheral if the adapter currently lists it.
     fn find(&self, id: DeviceRef) -> BoxFuture<'static, Result<Self::Peripheral, DeviceError>>;
@@ -64,7 +64,7 @@ trait Source: Advertisements {
 /// Resolve `dev` to a peripheral: the stored id first (listed by the adapter only while
 /// it is connected or was seen by a running scan), else a bounded scan until the id is
 /// seen or an advertisement matches the remembered `pairing` by name (ADR-0002 §5).
-async fn resolve<S: Source>(
+pub(crate) async fn resolve<S: Source>(
     source: &S,
     dev: &DeviceRef,
     pairing: Option<&Pairing>,
@@ -111,9 +111,18 @@ async fn resolve<S: Source>(
 
 /// Wraps a source so that all concurrent requesters share one underlying scan.
 #[derive(Clone)]
-struct SharedScan<A> {
+pub(crate) struct SharedScan<A> {
     inner: A,
     shared: Arc<Shared>,
+}
+impl<A> SharedScan<A> {
+    /// Share `inner`'s scan among the central's requesters.
+    pub(crate) fn new(inner: A) -> Self {
+        Self {
+            inner,
+            shared: Arc::default(),
+        }
+    }
 }
 #[derive(Default)]
 struct Shared {
@@ -265,11 +274,14 @@ impl<A: Advertisements + Clone> Advertisements for SharedScan<A> {
         self.inner.stopped()
     }
 }
-impl Source for SharedScan<BtleplugAdvertisements> {
-    type Peripheral = Peripheral;
-    fn find(&self, id: DeviceRef) -> BoxFuture<'static, Result<Peripheral, DeviceError>> {
+/// A connect's lookup goes through the handle retrieved by identifier, never the one the
+/// central held from before a drop ([`crate::handles::live`], #817): for the trainer and the
+/// strap alike, on the first connect and on every reconnect attempt.
+impl<A: Advertisements + Handles + Clone> Source for SharedScan<A> {
+    type Peripheral = A::Handle;
+    fn find(&self, id: DeviceRef) -> BoxFuture<'static, Result<A::Handle, DeviceError>> {
         let inner = self.inner.clone();
-        async move { inner.peripheral(&id).await }.boxed()
+        async move { crate::handles::live(&inner, &id).await }.boxed()
     }
 }
 
@@ -320,10 +332,7 @@ impl BleCentral {
             .next()
             .ok_or(DeviceError::AdapterUnavailable)?;
         Ok(Self {
-            source: SharedScan {
-                inner: BtleplugAdvertisements::new(adapter.clone()),
-                shared: Arc::default(),
-            },
+            source: SharedScan::new(BtleplugAdvertisements::new(adapter.clone())),
             adapter,
             pairings: Arc::default(),
             capture: None,
