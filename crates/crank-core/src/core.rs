@@ -2401,6 +2401,10 @@ impl Core {
     /// `DeviceUnavailable` without a paired or reachable trainer; `Storage` if the stored
     /// setting `"tuning"` does not resolve (ADR-0001 §7.2); `EngineUnresponsive` if the
     /// new engine does not take the ride within 1 s (its devices are then released).
+    ///
+    /// No ride loaded here is an assessment (`RideSetup.assessment` is `false`), so the
+    /// rider's intensity ± is taken on every one, until #705 (ADR-0004 part 4) loads assessment
+    /// rides and sets it.
     pub async fn ride_load(&self, workout_id: Option<String>) -> Result<RideLoaded, ApiError> {
         // Nothing is touched until the request is known to be good: a failed load leaves
         // the previous status as it was.
@@ -2707,7 +2711,8 @@ impl Core {
             cap_w: None,
             tuning,
             athlete: Box::new(*athlete),
-            // No assessment ride is loaded through here until #705 (ADR-0004 part 4).
+            // Always `false` until #705 (ADR-0004 part 4) loads assessment rides: until then
+            // the intensity ± is taken on every ride (see `ride_load`).
             assessment: false,
         })))
         .await;

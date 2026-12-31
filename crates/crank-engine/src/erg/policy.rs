@@ -16,7 +16,8 @@
 //!    `Free` is repaid when the next ERG block starts (§7.5 item 5, #218).
 //! 4. **Target**: the block line (ramps move once per second, §7.3) times (1 + the rider's
 //!    intensity offset), rounded to 1 W ([`crate::intensity`], §7 item 1, #761). A change of
-//!    the offset is a §7.8 (b) discontinuity: 5 s of settle from the tick it applies. A soft
+//!    the offset is a §7.8 (b) discontinuity: 5 s of settle from the tick it applies, the
+//!    first ERG tick after the press (not a paused, released, free or skipped one). A soft
 //!    start running when it changes continues at its progress towards the new target, as a
 //!    block change does (DESIGN §17.3).
 //! 5. **Health cap** (DESIGN §15.2): every ERG command is clamped to `capW`, the ramp from an
@@ -160,8 +161,10 @@ impl ErgPolicy {
         };
     }
     /// The rider's ± changed the target (§7.8 b): 5 s of settle from this tick, the first
-    /// with the new target. Seen on every tick, ERG or not: outside ERG the window excludes
-    /// nothing (a tick without a target is class 0, a paused or released one outranks settle).
+    /// that applies the new offset (ADR-0002 §7 item 1: "from the tick it applies"). Called
+    /// only on ticks that apply an ERG target: a press while paused, released, in a free
+    /// block or with no control sendable is taken by the engine but applies, and starts its
+    /// settle, on the first ERG tick after it.
     fn track_offset(&mut self, ctx: &PolicyContext<'_>) {
         if ctx.rider_pct != self.rider_pct {
             self.rider_pct = ctx.rider_pct;
@@ -286,7 +289,6 @@ fn adjusted(ctx: &PolicyContext<'_>, planned_w: f64, max: u16) -> f64 {
 impl TargetPolicy for ErgPolicy {
     fn desired(&mut self, ctx: &PolicyContext<'_>) -> Option<ControlMode> {
         self.soft_target = None;
-        self.track_offset(ctx);
         // A link epoch (any applied transition, or 8 silent ticks) forgets what was learned
         // on the old link and owes a soft start (#231: 0 W until a new-epoch sample with
         // cadence > 0, then five steps). It never re-engages by itself: a release is left
@@ -348,15 +350,15 @@ impl TargetPolicy for ErgPolicy {
         };
         let (target, max) = line_target(ctx, block);
         // The rider's offset scales both ends alike, so the planned targets decide the boundary.
-        let shown = previous_end.map_or(target, |e| {
-            controlled_line(e, ctx.rider_pct, 0.0).min(f64::from(max))
-        });
+        let shown = previous_end.map_or(target, |e| adjusted(ctx, e, max));
 
         self.update_release(ctx, true);
         if self.released {
             self.account(ctx, (!from_free).then_some(shown));
             return Some(ControlMode::Resistance { pct: 0.0 });
         }
+        // From here the tick applies an ERG target: a changed offset applies, and settles, now.
+        self.track_offset(ctx);
 
         let mut command = target;
         if self.owed {
@@ -403,7 +405,7 @@ impl TargetPolicy for ErgPolicy {
         // No control this tick (the link is not ready, or the previous ride's end mode is still
         // owed): the second still lands in a bucket. In an ERG block it keeps the block's
         // target, so it is never read as a free second (ADR-0009 §2.3.2 self-paced rule).
-        self.track_offset(ctx);
+        // Nothing is applied on the trainer, so a changed offset does not settle yet.
         let target = ctx
             .block
             .filter(|b| b.phase != Phase::Free && !ctx.user_paused)

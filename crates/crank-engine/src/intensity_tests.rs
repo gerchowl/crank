@@ -2,7 +2,9 @@
 //! #761): the step and its bounds, the composition with the coach's change, the states that
 //! take or refuse the command, the ERG target that follows, the cap, the soft start, blocks and
 //! the record. On the manual-clock rig of `tests.rs`.
+use crate::control::{PolicyContext, TargetPolicy};
 use crate::engine::{CommandError, EngineCmd, RideSetup};
+use crate::erg::{ErgPolicy, TrainerFollowing};
 use crate::intensity::{
     IntensityStep::{self, Down, Up},
     MAX_PCT, MIN_PCT, RiderOffset, STEP_PCT, controlled_line,
@@ -377,4 +379,127 @@ fn the_record_carries_the_offset_and_the_adjusted_target_and_the_press_settles_f
             "{classes:?}"
         );
     }
+}
+
+// -- the boundary tick, the recorded bound, the settle's start (review of #844) --
+
+#[test]
+fn the_boundary_tick_records_the_previous_block_end_with_the_offset_rounded() {
+    // 213 W × 1.05 = 223.65 W: the boundary tick keeps the old block's end target (§7.8 a),
+    // with the offset and rounded to 1 W like every other tick, and the trainer is sent 224 W.
+    let mut r = riding(vec![work(10.0, 213.0), work(600.0, 300.0)], 213);
+    press(&mut r, Up).expect("+5 %");
+    ride(&mut r, 24, 79, 224);
+    let modes = r.modes();
+    assert_eq!(modes, vec![erg(224), erg(315)], "{modes:?}");
+    r.engine.command(EngineCmd::Stop).expect("stop");
+    let targets: Vec<_> = r
+        .rows()
+        .iter()
+        .map(|(_, row)| row.control.expect("version 2").target_w)
+        .collect();
+    assert_eq!(
+        targets[9],
+        Some(224.0),
+        "the old block's last second: {targets:?}"
+    );
+    assert_eq!(targets[10], Some(315.0), "{targets:?}");
+    assert!(
+        targets[6..]
+            .iter()
+            .all(|t| t.is_some_and(|w| w.fract() == 0.0)),
+        "every recorded target is whole watts: {targets:?}"
+    );
+}
+
+#[test]
+fn the_recorded_target_never_exceeds_the_health_cap() {
+    // 170 W then 175 W under a 180 W cap, +25 % (212.5 W, 218.75 W): the sum is clamped (§7
+    // item 1), so the record holds the cap on every second, the boundary second included.
+    let mut r = rig();
+    let mut capped = setup(
+        vec![work(10.0, 170.0), work(600.0, 175.0)],
+        Some(180),
+        false,
+    );
+    capped.recorder = Box::new(Recorder(r.log.clone()));
+    r.engine.command(EngineCmd::Load(capped)).expect("load");
+    r.start();
+    ride(&mut r, 0, 23, 170);
+    for _ in 0..5 {
+        press(&mut r, Up).expect("up to +25 %");
+    }
+    ride(&mut r, 24, 79, 180);
+    r.engine.command(EngineCmd::Stop).expect("stop");
+    let targets: Vec<_> = r
+        .rows()
+        .iter()
+        .filter_map(|(_, row)| row.control.expect("version 2").target_w)
+        .collect();
+    assert!(targets.len() >= 19, "{targets:?}");
+    assert!(targets.iter().all(|w| *w <= 180.0), "{targets:?}");
+    assert_eq!(targets.last(), Some(&180.0));
+}
+
+/// The policy alone at tick `k` of a 200 W block, the rider producing `w` W.
+fn policy_ctx(b: &FlatBlock, k: u64, rider_pct: i8, max: u16, w: f64) -> PolicyContext<'_> {
+    PolicyContext {
+        block: Some(b),
+        block_index: 0,
+        block_elapsed_ticks: k,
+        tick: k,
+        link_epoch: 0,
+        flow_start: Some(0),
+        power_3s_w: Some(w),
+        cadence_rpm: Some(90),
+        last_sent: None,
+        riding: true,
+        user_paused: false,
+        following: TrainerFollowing::Following,
+        max_target_w: max,
+        cap_w: None,
+        rider_pct,
+    }
+}
+
+#[test]
+fn the_recorded_target_never_exceeds_the_trainers_range() {
+    // 190 W × 1.25 = 237.5 W on a trainer that takes at most 200 W: the compliance target,
+    // which the record writes, is the clamped sum, the same as the command.
+    let b = work(600.0, 190.0);
+    let mut p = ErgPolicy::settled();
+    for k in 0..8 {
+        let sent = p.desired(&policy_ctx(&b, k, MAX_PCT, 200, 200.0));
+        assert_eq!(sent, Some(erg(200)));
+    }
+    let last = p.status().last_second.expect("a closed second");
+    assert_eq!(last.target_w, Some(200.0));
+}
+
+#[test]
+fn a_press_settles_from_the_first_erg_tick_that_applies_it_not_from_the_press() {
+    // ADR-0002 §7 item 1: 5 s of settle "from the tick it applies". The offset changes on tick
+    // 8 while no control can be sent (`skipped`, nothing reaches the trainer); with no soft
+    // start owed (the same link), ERG applies it on tick 40, and its settle runs 40..60. Were
+    // it started at the press, it would be over by tick 28 and seconds 10..14 counted.
+    let b = work(600.0, 200.0);
+    let mut p = ErgPolicy::settled();
+    for k in 0..8 {
+        p.desired(&policy_ctx(&b, k, 0, 2000, 200.0));
+    }
+    for k in 8..40 {
+        p.skipped(&policy_ctx(&b, k, -5, 2000, 190.0));
+    }
+    let mut classes = vec![];
+    for k in 40..100 {
+        assert_eq!(
+            p.desired(&policy_ctx(&b, k, -5, 2000, 190.0)),
+            Some(erg(190))
+        );
+        if k % 4 == 3 {
+            classes.push(p.status().last_second.expect("a second").class);
+        }
+    }
+    assert_eq!(&classes[..5], &[C::Settling; 5], "{classes:?}");
+    assert!(classes[5..].iter().all(|c| *c == C::Within), "{classes:?}");
 }

@@ -1685,7 +1685,8 @@ policy below lives in `crank-engine::erg`, so it applies to every driver and is 
    sends ERG and carries across blocks. Before Start it is refused (`WrongState`), on an ADR-0004 assessment too
    (`IntensityNotAllowed`), and so is a press past a bound (`IntensityAtBound`, which changes nothing). A press is a
    step, not a value, so the engine owns the step and the bounds. A change of the offset is a §7.8 (b)
-   discontinuity (5 s of settle from the tick it applies). A soft start running at the change continues at its
+   discontinuity (5 s of settle from the tick it applies: the first tick that sends ERG after the press, so a press while
+   paused, released, in a free block or with no control sendable starts its settle when ERG returns). A soft start running at the change continues at its
    progress towards the new target, as at a block change. The coach change is 0 until #248 applies one.
 2. **Steps:** the new target is sent on the block-boundary tick (coalescing in the `control` slot,
    §4.4, means the newest mode always wins). ~~Smoothing a step is the trainer's job~~ superseded by §7.10 (#585):
